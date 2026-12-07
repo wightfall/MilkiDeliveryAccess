@@ -1,0 +1,3 @@
+# Preserve canonical LF line endings for UTF-8 plain-text localization catalogs on Windows checkouts.
+locales/*.txt text eol=lf
+src/MilkiDeliveryAccess.Core/Resources/*.txt text eol=lf
