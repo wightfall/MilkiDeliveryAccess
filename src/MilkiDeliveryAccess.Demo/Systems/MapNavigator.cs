@@ -1,9 +1,10 @@
 using System.Collections.Generic;
-using System.Text;
 using MilkiDeliveryAccess.Core.Help;
 using MilkiDeliveryAccess.Core.Localization;
+using MilkiDeliveryAccess.Core.Settings;
 using MilkiDeliveryAccess.Core.Speech;
 using MilkiDeliveryAccess.Demo.Audio;
+using MilkiDeliveryAccess.Demo.Config;
 using MilkiDeliveryAccess.Demo.Input;
 using MilkiDeliveryAccess.Demo.Reflection;
 using UnityEngine;
@@ -13,22 +14,29 @@ namespace MilkiDeliveryAccess.Demo.Systems
     /// <summary>
     /// Full keyboard and gamepad node-graph navigator for MapUI.
     /// Lists revealed MapPoints (prioritizing directly connected travel targets when opened from a Signpost),
-    /// announces complete location/character/delivery/quest/road/cost details, and triggers travel via Enter/Space/Gamepad South.
+    /// announces complete location/character/delivery/quest/road/cost details using language-aware JoinSentences,
+    /// respects WrapMenus + UiBoundary, and triggers travel via Enter/Space/Gamepad South.
     /// </summary>
     internal sealed class MapNavigator
     {
         private readonly PrismSpeechService _speech;
         private readonly LocalizationManager _loc;
         private readonly AudioBeaconSystem _audio;
+        private readonly ModSettingsData _settings;
 
         private readonly List<MapPoint> _points = new List<MapPoint>();
         private int _index;
 
-        public MapNavigator(PrismSpeechService speech, LocalizationManager loc, AudioBeaconSystem audio)
+        public MapNavigator(
+            PrismSpeechService speech,
+            LocalizationManager loc,
+            AudioBeaconSystem audio,
+            ModSettingsData settings)
         {
             _speech = speech;
             _loc = loc;
             _audio = audio;
+            _settings = settings;
         }
 
         public void OnOpened()
@@ -48,7 +56,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 _index = curIdx >= 0 ? curIdx : 0;
             }
 
-            SelectAndAnnounce();
+            SelectAndAnnounce(SpeechPriority.Queued);
         }
 
         public void Update(ModInput input)
@@ -66,16 +74,16 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Down || input.Right || input.Tab)
             {
-                if (_index + 1 < _points.Count) _index++;
-                else { _index = 0; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                _index = NavigationHelper.StepIndex(_index, +1, _points.Count, _settings.WrapMenus, out bool hitBoundary);
+                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
                 SelectAndAnnounce();
                 return;
             }
 
             if (input.Up || input.Left || input.ShiftTab)
             {
-                if (_index > 0) _index--;
-                else { _index = _points.Count - 1; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                _index = NavigationHelper.StepIndex(_index, -1, _points.Count, _settings.WrapMenus, out bool hitBoundary);
+                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
                 SelectAndAnnounce();
                 return;
             }
@@ -83,6 +91,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (input.Home)
             {
                 _index = 0;
+                _audio.PlayModCue(ModAudioCue.UiBoundary);
                 SelectAndAnnounce();
                 return;
             }
@@ -90,6 +99,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (input.End)
             {
                 _index = _points.Count - 1;
+                _audio.PlayModCue(ModAudioCue.UiBoundary);
                 SelectAndAnnounce();
                 return;
             }
@@ -143,7 +153,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _points.AddRange(others);
         }
 
-        private void SelectAndAnnounce()
+        private void SelectAndAnnounce(SpeechPriority? priorityOverride = null)
         {
             if (_index < 0 || _index >= _points.Count) return;
             var pt = _points[_index];
@@ -152,11 +162,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
             var data = Database.World.GetLocationData(pt.LocationId);
             if (data == null) return;
 
-            var sb = new StringBuilder();
+            var parts = new List<string>(8);
             string locName = data.IsVisited
                 ? _loc.TranslateGameText(data.DataObject.DisplayName)
                 : _loc.TranslateGameText("Undiscovered");
-            sb.Append(locName);
 
             bool isHere = TripManager.CurrentLocationId == pt.LocationId;
             bool isConnected = !isHere && TripManager.CurrentLocationId != ELocationId.None
@@ -164,33 +173,31 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (isHere)
             {
-                sb.Append(", ").Append(_loc.T("mod.dir.here"));
+                parts.Add($"{locName}, {_loc.T("mod.dir.here")}");
             }
             else if (isConnected)
             {
+                parts.Add(locName);
                 var path = Database.World.GetPathData(TripManager.CurrentLocationId, pt.LocationId);
                 if (path != null && path.DataObject != null)
                 {
                     var roadInfo = TripParams.GetRoadTypeInfo(path.DataObject.RoadType);
-                    if (roadInfo.IsRequirementsMet())
-                    {
-                        sb.Append(". ").Append(_loc.T("mod.ui.map_connected"));
-                    }
-                    else
-                    {
-                        sb.Append(". ").Append(_loc.T("mod.ui.map_locked_tires"));
-                    }
-                    sb.Append(" ").Append(_loc.TranslateGameText(roadInfo.DisplayedName));
-                    sb.Append(", ").Append(_loc.T("mod.ui.cost_energy", path.DataObject.EnergyCost));
+                    string reqState = roadInfo.IsRequirementsMet()
+                        ? _loc.T("mod.ui.map_connected")
+                        : _loc.T("mod.ui.map_locked_tires");
+                    string roadDetail = $"{_loc.TranslateGameText(roadInfo.DisplayedName)}, {_loc.T("mod.ui.cost_energy", path.DataObject.EnergyCost)}";
                     if (PlayerData.Energy < path.DataObject.EnergyCost)
                     {
-                        sb.Append(", ").Append(_loc.TranslateGameText("Slow"));
+                        roadDetail = $"{roadDetail}, {_loc.TranslateGameText("Slow")}";
                     }
+                    parts.Add(reqState);
+                    parts.Add(roadDetail);
                 }
             }
             else
             {
-                sb.Append(". ").Append(_loc.T("mod.ui.map_not_connected"));
+                parts.Add(locName);
+                parts.Add(_loc.T("mod.ui.map_not_connected"));
             }
 
             // Character & trust
@@ -201,27 +208,23 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     ? _loc.TranslateGameText(ch.DataObject.DisplayName)
                     : _loc.TranslateGameText("Someone is there");
                 int pct = Mathf.RoundToInt(ch.LoveRatio * 100f);
-                sb.Append(". ").Append(chName);
-                if (data.IsCharacterRevealed)
-                {
-                    sb.Append($" ({pct}%)");
-                }
+                parts.Add(data.IsCharacterRevealed ? $"{chName} ({pct}%)" : chName);
             }
 
             // Delivery & Quest markers
             if (DeliveriesManager.HasDelivery(pt.LocationId) && DayNightManager.DayState != EDayState.Night)
             {
                 var deliv = DeliveriesManager.GetDeliveryInfo(pt.LocationId);
-                sb.Append(". ").Append(_loc.TranslateGameText($"Deliver {deliv.MilkCount} fresh milk"));
+                parts.Add(_loc.TranslateGameText($"Deliver {deliv.MilkCount} fresh milk"));
             }
 
             if (QuestsManager.IsQuestActionAtLocation(pt.LocationId) && DayNightManager.DayState != EDayState.Night)
             {
-                sb.Append(". ").Append(_loc.TranslateGameText("Has an ongoing quest"));
+                parts.Add(_loc.TranslateGameText("Has an ongoing quest"));
             }
 
             // Pickable resources & utilities when revealed
-            if (data.IsActivityRevealed)
+            if (data.IsActivityRevealed && !_settings.ConciseSpeech)
             {
                 if (data.DataObject.PickableItemIds != null && data.DataObject.PickableItemIds.Length > 0)
                 {
@@ -231,7 +234,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         var itemObj = Database.Items.GetItemDataObject(itemId);
                         if (itemObj != null) names.Add(_loc.TranslateGameText(itemObj.DisplayName));
                     }
-                    if (names.Count > 0) sb.Append(". ").Append(string.Join(", ", names));
+                    if (names.Count > 0) parts.Add(string.Join(", ", names));
                 }
 
                 if (data.DataObject.UtilityIds != null && data.DataObject.UtilityIds.Length > 0)
@@ -242,12 +245,17 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         var uInfo = UIParams.GetUtilityInfo(uId);
                         if (!string.IsNullOrEmpty(uInfo.Name)) names.Add(_loc.TranslateGameText(uInfo.Name));
                     }
-                    if (names.Count > 0) sb.Append(". ").Append(string.Join(", ", names));
+                    if (names.Count > 0) parts.Add(string.Join(", ", names));
                 }
             }
 
-            sb.Append(". ").Append(_loc.T("pattern.ratio", _index + 1, _points.Count));
-            _speech.Output(sb.ToString(), interrupt: true);
+            if (_settings.AnnounceRolesAndPositions && !_settings.ConciseSpeech)
+            {
+                parts.Add(_loc.T("pattern.ratio", _index + 1, _points.Count));
+            }
+
+            SpeechPriority priority = priorityOverride ?? (_settings.InterruptOnNavigation ? SpeechPriority.Interrupt : SpeechPriority.Queued);
+            _speech.Enqueue(_loc.JoinSentences(parts.ToArray()), priority);
         }
 
         private void TryTravelToSelected()
@@ -257,14 +265,14 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (!UIManager.Map.IsFromSignpost)
             {
-                _speech.Output(_loc.T("mod.ui.map_browse_only"), interrupt: true);
+                _speech.Enqueue(_loc.T("mod.ui.map_browse_only"), SpeechPriority.Interrupt);
                 return;
             }
 
             if (pt.LocationId == TripManager.CurrentLocationId ||
                 !Database.World.AreLocationsConnected(TripManager.CurrentLocationId, pt.LocationId))
             {
-                _speech.Output(_loc.T("mod.ui.map_not_connected"), interrupt: true);
+                _speech.Enqueue(_loc.T("mod.ui.map_not_connected"), SpeechPriority.Interrupt);
                 return;
             }
 
@@ -274,7 +282,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 var roadInfo = TripParams.GetRoadTypeInfo(path.DataObject.RoadType);
                 if (!roadInfo.IsRequirementsMet())
                 {
-                    _speech.Output(_loc.T("mod.ui.map_locked_tires"), interrupt: true);
+                    _speech.Enqueue(_loc.T("mod.ui.map_locked_tires"), SpeechPriority.Interrupt);
                     return;
                 }
             }

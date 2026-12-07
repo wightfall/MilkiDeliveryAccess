@@ -1,0 +1,518 @@
+using System;
+using System.Collections.Generic;
+using MilkiDeliveryAccess.Core.Localization;
+using MilkiDeliveryAccess.Core.Text;
+
+namespace MilkiDeliveryAccess.Core.Navigation
+{
+    /// <summary>
+    /// Filter categories for the F7 World Scanner.
+    /// </summary>
+    public enum ScannerCategory
+    {
+        All = 0,
+        NpcAndDelivery = 1,
+        Resources = 2,
+        ShopAndStations = 3,
+        TravelAndExits = 4
+    }
+
+    /// <summary>
+    /// Immutable snapshot of a world object discovered by the World Scanner.
+    /// </summary>
+    public sealed class ScannerEntry
+    {
+        public string Id { get; }
+        public string Name { get; }
+        public string TypeLabel { get; }
+        public ScannerCategory Category { get; }
+        public float WorldX { get; }
+        public float DistanceMeters { get; }
+        public RelativeDirection Direction { get; }
+        public bool HasQuest { get; }
+        public bool HasDelivery { get; }
+
+        public int RoundedMeters => (int)Math.Round(Math.Max(0f, DistanceMeters), MidpointRounding.AwayFromZero);
+
+        public ScannerEntry(
+            string id,
+            string name,
+            string typeLabel,
+            ScannerCategory category,
+            float worldX,
+            float distanceMeters,
+            RelativeDirection direction,
+            bool hasQuest = false,
+            bool hasDelivery = false)
+        {
+            Id = id ?? throw new ArgumentNullException(nameof(id));
+            Name = name ?? string.Empty;
+            TypeLabel = typeLabel ?? string.Empty;
+            Category = category;
+            WorldX = worldX;
+            DistanceMeters = distanceMeters < 0f ? 0f : distanceMeters;
+            Direction = direction;
+            HasQuest = hasQuest;
+            HasDelivery = hasDelivery;
+        }
+    }
+
+    /// <summary>
+    /// Result returned by <see cref="WorldScannerModel"/> movement and category-switching operations.
+    /// </summary>
+    public readonly struct ScannerMoveResult
+    {
+        public string Announcement { get; }
+        public ScannerEntry? Entry { get; }
+        public ScannerCategory Category { get; }
+        public bool Moved { get; }
+        public bool HitBoundary { get; }
+
+        public ScannerMoveResult(
+            string announcement,
+            ScannerEntry? entry,
+            ScannerCategory category,
+            bool moved,
+            bool hitBoundary)
+        {
+            Announcement = announcement ?? string.Empty;
+            Entry = entry;
+            Category = category;
+            Moved = moved;
+            HitBoundary = hitBoundary;
+        }
+    }
+
+    /// <summary>
+    /// Pure, testable state machine for the F7 World Scanner.
+    /// Supports category filtering, cycling categories and targets with optional wrapping
+    /// (wired to Mod Settings WrapMenus), boundary detection, and localized Thai-safe announcements.
+    /// </summary>
+    public sealed class WorldScannerModel
+    {
+        public static readonly IReadOnlyList<ScannerCategory> AllCategories = new[]
+        {
+            ScannerCategory.All,
+            ScannerCategory.NpcAndDelivery,
+            ScannerCategory.Resources,
+            ScannerCategory.ShopAndStations,
+            ScannerCategory.TravelAndExits
+        };
+
+        private readonly List<ScannerEntry> _allEntries = new List<ScannerEntry>();
+        private readonly List<ScannerEntry> _filteredEntries = new List<ScannerEntry>();
+        private int _currentIndex = -1;
+
+        public ScannerCategory ActiveCategory { get; private set; } = ScannerCategory.All;
+        public bool WrapNavigation { get; set; } = true;
+        public bool LastHitBoundary { get; private set; }
+        public int CurrentIndex => _currentIndex;
+        public IReadOnlyList<ScannerEntry> AllEntries => _allEntries;
+        public IReadOnlyList<ScannerEntry> FilteredEntries => _filteredEntries;
+        public ScannerEntry? CurrentEntry =>
+            _currentIndex >= 0 && _currentIndex < _filteredEntries.Count
+                ? _filteredEntries[_currentIndex]
+                : null;
+
+        public WorldScannerModel(ScannerCategory initialCategory = ScannerCategory.All, bool wrapNavigation = true)
+        {
+            ActiveCategory = Enum.IsDefined(typeof(ScannerCategory), initialCategory)
+                ? initialCategory
+                : ScannerCategory.All;
+            WrapNavigation = wrapNavigation;
+        }
+
+        /// <summary>
+        /// Replaces the scanned world object list, preserving the currently selected object by <see cref="ScannerEntry.Id"/>
+        /// when still present in the active category filter.
+        /// </summary>
+        public void UpdateEntries(IEnumerable<ScannerEntry>? entries, bool sortLeftToRight = true)
+        {
+            string? previousId = CurrentEntry?.Id;
+
+            _allEntries.Clear();
+            if (entries != null)
+            {
+                if (sortLeftToRight)
+                {
+                    _allEntries.AddRange(NavigationMath.SortLeftToRight(entries, e => e.WorldX, e => e.Id));
+                }
+                else
+                {
+                    _allEntries.AddRange(entries);
+                }
+            }
+
+            RebuildFilteredList(previousId);
+        }
+
+        public void SetCategory(ScannerCategory category)
+        {
+            ActiveCategory = Enum.IsDefined(typeof(ScannerCategory), category)
+                ? category
+                : ScannerCategory.All;
+            LastHitBoundary = false;
+            RebuildFilteredList(preferredId: null);
+        }
+
+        public ScannerMoveResult SetCategory(ScannerCategory category, LocalizationManager loc)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            ScannerCategory normalized = Enum.IsDefined(typeof(ScannerCategory), category)
+                ? category
+                : ScannerCategory.All;
+            bool changed = ActiveCategory != normalized;
+            ActiveCategory = normalized;
+            LastHitBoundary = false;
+            RebuildFilteredList(preferredId: null);
+
+            return new ScannerMoveResult(
+                FormatCategorySwitchedAnnouncement(loc),
+                CurrentEntry,
+                ActiveCategory,
+                moved: changed,
+                hitBoundary: false);
+        }
+
+        public ScannerMoveResult NextCategory(LocalizationManager loc)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            return StepCategory(delta: 1, loc);
+        }
+
+        public ScannerMoveResult PreviousCategory(LocalizationManager loc)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            return StepCategory(delta: -1, loc);
+        }
+
+        public ScannerMoveResult NextItem(LocalizationManager loc)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            return StepItem(delta: 1, loc);
+        }
+
+        public ScannerMoveResult PreviousItem(LocalizationManager loc)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            return StepItem(delta: -1, loc);
+        }
+
+        public ScannerMoveResult FirstItem(LocalizationManager loc)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            if (_filteredEntries.Count == 0)
+            {
+                LastHitBoundary = true;
+                return new ScannerMoveResult(
+                    FormatEmptyCategory(loc),
+                    null,
+                    ActiveCategory,
+                    moved: false,
+                    hitBoundary: true);
+            }
+
+            bool moved = _currentIndex != 0;
+            _currentIndex = 0;
+            LastHitBoundary = false;
+            return new ScannerMoveResult(
+                FormatCurrentAnnouncement(loc),
+                CurrentEntry,
+                ActiveCategory,
+                moved: moved,
+                hitBoundary: false);
+        }
+
+        public ScannerMoveResult LastItem(LocalizationManager loc)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            if (_filteredEntries.Count == 0)
+            {
+                LastHitBoundary = true;
+                return new ScannerMoveResult(
+                    FormatEmptyCategory(loc),
+                    null,
+                    ActiveCategory,
+                    moved: false,
+                    hitBoundary: true);
+            }
+
+            int lastIdx = _filteredEntries.Count - 1;
+            bool moved = _currentIndex != lastIdx;
+            _currentIndex = lastIdx;
+            LastHitBoundary = false;
+            return new ScannerMoveResult(
+                FormatCurrentAnnouncement(loc),
+                CurrentEntry,
+                ActiveCategory,
+                moved: moved,
+                hitBoundary: false);
+        }
+
+        /// <summary>
+        /// Produces a concise localized summary of all objects in the active category, highlighting the nearest object.
+        /// </summary>
+        public string FormatAreaSummary(LocalizationManager loc)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+
+            string categoryName = GetCategoryName(ActiveCategory, loc);
+            if (_filteredEntries.Count == 0)
+            {
+                return FormatEmptyCategory(loc);
+            }
+
+            ScannerEntry nearest = FindNearestEntry(_filteredEntries);
+            string header = loc.T("scanner.summary_header", categoryName, _filteredEntries.Count);
+            string nearestDetail = loc.T("scanner.summary_nearest", FormatEntryAnnouncement(nearest, loc, includePosition: false));
+            return TextSanitizer.JoinSentences(loc.CurrentLanguage, header, nearestDetail);
+        }
+
+        public string FormatCurrentAnnouncement(LocalizationManager loc, bool includePosition = true)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            if (_filteredEntries.Count == 0 || _currentIndex < 0 || _currentIndex >= _filteredEntries.Count)
+            {
+                return FormatEmptyCategory(loc);
+            }
+
+            return FormatEntryAnnouncement(_filteredEntries[_currentIndex], loc, _currentIndex, _filteredEntries.Count, includePosition);
+        }
+
+        public string FormatEntryAnnouncement(
+            ScannerEntry entry,
+            LocalizationManager loc,
+            int index = -1,
+            int total = -1,
+            bool includePosition = true)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+
+            var parts = new List<string>(6);
+
+            string cleanName = TextSanitizer.NormalizeForSpeech(entry.Name, loc.CurrentLanguage);
+            string cleanType = TextSanitizer.NormalizeForSpeech(entry.TypeLabel, loc.CurrentLanguage);
+
+            if (cleanName.Length > 0 && cleanType.Length > 0 &&
+                !string.Equals(cleanName, cleanType, StringComparison.OrdinalIgnoreCase))
+            {
+                parts.Add(loc.T("scanner.name_and_type", cleanName, cleanType));
+            }
+            else if (cleanName.Length > 0)
+            {
+                parts.Add(cleanName);
+            }
+            else if (cleanType.Length > 0)
+            {
+                parts.Add(cleanType);
+            }
+
+            string dirText = entry.Direction switch
+            {
+                RelativeDirection.Here => loc.T("mod.dir.here"),
+                RelativeDirection.Left => loc.T("mod.dir.left", entry.RoundedMeters),
+                RelativeDirection.Right => loc.T("mod.dir.right", entry.RoundedMeters),
+                _ => loc.T("mod.dir.here")
+            };
+            parts.Add(dirText);
+
+            if (entry.HasDelivery)
+            {
+                parts.Add(loc.T("scanner.tag.delivery"));
+            }
+
+            if (entry.HasQuest)
+            {
+                parts.Add(loc.T("scanner.tag.quest"));
+            }
+
+            if (includePosition && index >= 0 && total > 0)
+            {
+                parts.Add(loc.T("scanner.item_position", index + 1, total));
+            }
+
+            return TextSanitizer.JoinSentences(loc.CurrentLanguage, parts.ToArray());
+        }
+
+        public static string GetCategoryNameKey(ScannerCategory category) => category switch
+        {
+            ScannerCategory.All => "scanner.cat.All",
+            ScannerCategory.NpcAndDelivery => "scanner.cat.NpcAndDelivery",
+            ScannerCategory.Resources => "scanner.cat.Resources",
+            ScannerCategory.ShopAndStations => "scanner.cat.ShopAndStations",
+            ScannerCategory.TravelAndExits => "scanner.cat.TravelAndExits",
+            _ => "scanner.cat.All"
+        };
+
+        public static string GetCategoryName(ScannerCategory category, LocalizationManager loc)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            return TextSanitizer.NormalizeForSpeech(loc.T(GetCategoryNameKey(category)), loc.CurrentLanguage);
+        }
+
+        private ScannerMoveResult StepCategory(int delta, LocalizationManager loc)
+        {
+            int count = AllCategories.Count;
+            int idx = 0;
+            for (int i = 0; i < count; i++)
+            {
+                if (AllCategories[i] == ActiveCategory)
+                {
+                    idx = i;
+                    break;
+                }
+            }
+
+            int nextIdx = idx + delta;
+            if (nextIdx < 0 || nextIdx >= count)
+            {
+                if (!WrapNavigation)
+                {
+                    LastHitBoundary = true;
+                    return new ScannerMoveResult(
+                        FormatCategorySwitchedAnnouncement(loc),
+                        CurrentEntry,
+                        ActiveCategory,
+                        moved: false,
+                        hitBoundary: true);
+                }
+
+                nextIdx = ((nextIdx % count) + count) % count;
+            }
+
+            ActiveCategory = AllCategories[nextIdx];
+            LastHitBoundary = false;
+            RebuildFilteredList(preferredId: null);
+
+            return new ScannerMoveResult(
+                FormatCategorySwitchedAnnouncement(loc),
+                CurrentEntry,
+                ActiveCategory,
+                moved: true,
+                hitBoundary: false);
+        }
+
+        private ScannerMoveResult StepItem(int delta, LocalizationManager loc)
+        {
+            int count = _filteredEntries.Count;
+            if (count == 0)
+            {
+                LastHitBoundary = true;
+                return new ScannerMoveResult(
+                    FormatEmptyCategory(loc),
+                    null,
+                    ActiveCategory,
+                    moved: false,
+                    hitBoundary: true);
+            }
+
+            if (_currentIndex < 0 || _currentIndex >= count)
+            {
+                _currentIndex = delta >= 0 ? 0 : count - 1;
+                LastHitBoundary = false;
+                return new ScannerMoveResult(
+                    FormatCurrentAnnouncement(loc),
+                    CurrentEntry,
+                    ActiveCategory,
+                    moved: true,
+                    hitBoundary: false);
+            }
+
+            int nextIdx = _currentIndex + delta;
+            if (nextIdx < 0 || nextIdx >= count)
+            {
+                if (!WrapNavigation)
+                {
+                    LastHitBoundary = true;
+                    return new ScannerMoveResult(
+                        FormatCurrentAnnouncement(loc),
+                        CurrentEntry,
+                        ActiveCategory,
+                        moved: false,
+                        hitBoundary: true);
+                }
+
+                nextIdx = ((nextIdx % count) + count) % count;
+            }
+
+            _currentIndex = nextIdx;
+            LastHitBoundary = false;
+            return new ScannerMoveResult(
+                FormatCurrentAnnouncement(loc),
+                CurrentEntry,
+                ActiveCategory,
+                moved: true,
+                hitBoundary: false);
+        }
+
+        private void RebuildFilteredList(string? preferredId)
+        {
+            _filteredEntries.Clear();
+            for (int i = 0; i < _allEntries.Count; i++)
+            {
+                var entry = _allEntries[i];
+                if (ActiveCategory == ScannerCategory.All || entry.Category == ActiveCategory)
+                {
+                    _filteredEntries.Add(entry);
+                }
+            }
+
+            if (_filteredEntries.Count == 0)
+            {
+                _currentIndex = -1;
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(preferredId))
+            {
+                for (int i = 0; i < _filteredEntries.Count; i++)
+                {
+                    if (string.Equals(_filteredEntries[i].Id, preferredId, StringComparison.Ordinal))
+                    {
+                        _currentIndex = i;
+                        return;
+                    }
+                }
+            }
+
+            _currentIndex = 0;
+        }
+
+        private string FormatCategorySwitchedAnnouncement(LocalizationManager loc)
+        {
+            string categoryName = GetCategoryName(ActiveCategory, loc);
+            if (_filteredEntries.Count == 0)
+            {
+                return FormatEmptyCategory(loc);
+            }
+
+            string header = loc.T("scanner.category_header", categoryName, _filteredEntries.Count);
+            return TextSanitizer.JoinSentences(
+                loc.CurrentLanguage,
+                header,
+                FormatCurrentAnnouncement(loc, includePosition: true));
+        }
+
+        private string FormatEmptyCategory(LocalizationManager loc)
+        {
+            string categoryName = GetCategoryName(ActiveCategory, loc);
+            return TextSanitizer.NormalizeForSpeech(
+                loc.T("scanner.empty_category", categoryName),
+                loc.CurrentLanguage);
+        }
+
+        private static ScannerEntry FindNearestEntry(IReadOnlyList<ScannerEntry> entries)
+        {
+            ScannerEntry best = entries[0];
+            for (int i = 1; i < entries.Count; i++)
+            {
+                if (entries[i].DistanceMeters < best.DistanceMeters)
+                {
+                    best = entries[i];
+                }
+            }
+            return best;
+        }
+    }
+}

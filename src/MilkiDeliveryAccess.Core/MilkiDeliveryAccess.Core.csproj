@@ -7,7 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Resources\mod_en.json" />
-    <EmbeddedResource Include="Resources\mod_th.json" />
+    <EmbeddedResource Include="Resources\mod_en.txt" />
+    <EmbeddedResource Include="Resources\mod_th.txt" />
   </ItemGroup>
 </Project>

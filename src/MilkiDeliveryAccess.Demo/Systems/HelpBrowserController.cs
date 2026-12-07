@@ -1,6 +1,7 @@
 using System;
 using MilkiDeliveryAccess.Core.Help;
 using MilkiDeliveryAccess.Core.Localization;
+using MilkiDeliveryAccess.Core.Settings;
 using MilkiDeliveryAccess.Core.Speech;
 using MilkiDeliveryAccess.Demo.Audio;
 using MilkiDeliveryAccess.Demo.Input;
@@ -11,13 +12,15 @@ namespace MilkiDeliveryAccess.Demo.Systems
 {
     /// <summary>
     /// Manages global screen-reader shortcuts (F1, Shift+F1, F2, F3, F4, F5, Ctrl) and the interactive
-    /// Shift+F1 Key List &amp; Sound Cues Browser overlay (pausing Time.timeScale and preserving EventSystem focus).
+    /// Shift+F1 Key List &amp; Sound Cues Reference Browser overlay with Group-Heading tree navigation,
+    /// global WrapMenus support, and optional silent sound cue previews (AnnounceSoundCuePreview).
     /// </summary>
     internal sealed class HelpBrowserController
     {
         private readonly PrismSpeechService _speech;
         private readonly LocalizationManager _loc;
         private readonly AudioBeaconSystem _audio;
+        private readonly ModSettingsData _settings;
         private readonly Action<string> _onLanguageChangedPersist;
         private readonly ReferenceBrowserModel _model = new ReferenceBrowserModel();
 
@@ -31,42 +34,61 @@ namespace MilkiDeliveryAccess.Demo.Systems
             PrismSpeechService speech,
             LocalizationManager loc,
             AudioBeaconSystem audio,
+            ModSettingsData settings,
             Action<string> onLanguageChangedPersist)
         {
-            _speech = speech;
-            _loc = loc;
-            _audio = audio;
-            _onLanguageChangedPersist = onLanguageChangedPersist;
+            _speech = speech ?? throw new ArgumentNullException(nameof(speech));
+            _loc = loc ?? throw new ArgumentNullException(nameof(loc));
+            _audio = audio ?? throw new ArgumentNullException(nameof(audio));
+            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _onLanguageChangedPersist = onLanguageChangedPersist ?? throw new ArgumentNullException(nameof(onLanguageChangedPersist));
+            _model.WrapNavigation = _settings.WrapMenus;
+        }
+
+        public void SyncSettings()
+        {
+            _model.WrapNavigation = _settings.WrapMenus;
+        }
+
+        public void CloseIfOpen(bool announce = false)
+        {
+            if (_model.IsOpen)
+            {
+                CloseBrowser(announce);
+            }
         }
 
         /// <summary>
-        /// Processes global hotkeys. Returns true if the Help Browser consumed all input this frame.
+        /// Processes global hotkeys (Ctrl, F4, F5, F2, F3, Shift+F1, F1) and Shift+F1 Browser modal input.
+        /// Returns true if the Help Browser consumed all input this frame.
         /// </summary>
-        public bool HandleInput(ModInput input, ScreenId currentScreen)
+        public bool HandleGlobalHotkeys(ModInput input, ScreenId currentScreen, Action? beforeOpenBrowser = null)
         {
-            // Immediate speech silence
+            // Immediate speech silence + queue clear
             if (input.StopSpeechCtrl)
             {
                 _speech.Stop();
             }
 
-            // F4: Cycle language (works anywhere, even inside Help Browser)
+            // F4: Cycle language (works anywhere, even inside overlays)
             if (input.LanguageF4)
             {
                 string code = _loc.CycleLanguage();
+                _settings.Language = code;
+                _speech.LanguageCode = code;
                 _onLanguageChangedPersist(code);
-                _speech.Output(_loc.T("lang.switched", _loc.CurrentLanguageInfo.NativeName), interrupt: true);
+                _speech.Enqueue(_loc.T("lang.switched", _loc.CurrentLanguageInfo.NativeName), SpeechPriority.High);
                 return IsOpen;
             }
 
-            // F5: Reconnect screen reader backend
+            // F5: Explicit manual screen reader backend reconnect
             if (input.ReconnectF5)
             {
-                bool ok = _speech.RefreshBackend();
+                bool ok = _speech.RefreshBackend(onlyIfUnavailableOrFallback: false);
                 string msg = ok
                     ? _loc.T("mod.backend_refreshed", _speech.ActiveBackendName)
                     : _loc.T("mod.backend_unavailable");
-                _speech.Output(msg, interrupt: true);
+                _speech.Enqueue(msg, SpeechPriority.High);
                 return IsOpen;
             }
 
@@ -76,7 +98,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 _historyCursor = -1;
                 if (!_speech.RepeatLast())
                 {
-                    _speech.Output(_loc.T("mod.history_empty"), interrupt: true);
+                    _speech.Enqueue(_loc.T("mod.history_empty"), SpeechPriority.Interrupt);
                 }
                 return IsOpen;
             }
@@ -93,10 +115,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 if (_model.IsOpen)
                 {
-                    CloseBrowser();
+                    CloseBrowser(announce: true);
                 }
                 else
                 {
+                    beforeOpenBrowser?.Invoke();
                     OpenBrowser();
                 }
                 return true;
@@ -107,86 +130,79 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 _historyCursor = -1;
                 string help = HelpRegistry.GetContextHelp(currentScreen, _loc);
-                _speech.Output(help, interrupt: true);
+                _speech.Enqueue(help, SpeechPriority.High);
                 return IsOpen;
             }
 
+            return false;
+        }
+
+        public bool HandleBrowserInput(ModInput input)
+        {
             if (!_model.IsOpen)
             {
                 return false;
             }
 
-            // Help Browser modal navigation (consumes all inputs while open)
+            _model.WrapNavigation = _settings.WrapMenus;
+
             if (input.Cancel)
             {
-                CloseBrowser();
+                CloseBrowser(announce: true);
                 return true;
             }
 
             if (input.PageDown || input.TabNext)
             {
-                _model.NextGroup();
-                _speech.Output($"{_model.FormatCurrentGroupAnnouncement(_loc)} {_model.FormatCurrentEntryAnnouncement(_loc)}", interrupt: true);
+                EmitMoveResult(_model.NextGroup(_loc));
                 return true;
             }
 
             if (input.PageUp || input.TabPrev)
             {
-                _model.PreviousGroup();
-                _speech.Output($"{_model.FormatCurrentGroupAnnouncement(_loc)} {_model.FormatCurrentEntryAnnouncement(_loc)}", interrupt: true);
+                EmitMoveResult(_model.PreviousGroup(_loc));
                 return true;
             }
 
             if (input.Home)
             {
-                _model.First();
+                var res = _model.First(_loc);
                 _audio.PlayModCue(ModAudioCue.UiBoundary);
-                _speech.Output(_model.FormatCurrentEntryAnnouncement(_loc), interrupt: true);
+                EmitMoveResult(res, skipBoundaryCue: true);
                 return true;
             }
 
             if (input.End)
             {
-                _model.Last();
+                var res = _model.Last(_loc);
                 _audio.PlayModCue(ModAudioCue.UiBoundary);
-                _speech.Output(_model.FormatCurrentEntryAnnouncement(_loc), interrupt: true);
+                EmitMoveResult(res, skipBoundaryCue: true);
                 return true;
             }
 
             if (input.Down || input.Right || input.Tab)
             {
-                bool changedGroup = _model.MoveNext();
-                if (changedGroup)
-                {
-                    _audio.PlayModCue(ModAudioCue.UiBoundary);
-                    _speech.Output($"{_model.FormatCurrentGroupAnnouncement(_loc)} {_model.FormatCurrentEntryAnnouncement(_loc)}", interrupt: true);
-                }
-                else
-                {
-                    _speech.Output(_model.FormatCurrentEntryAnnouncement(_loc), interrupt: true);
-                }
+                EmitMoveResult(_model.MoveNext(_loc));
                 return true;
             }
 
             if (input.Up || input.Left || input.ShiftTab)
             {
-                bool changedGroup = _model.MovePrevious();
-                if (changedGroup)
-                {
-                    _audio.PlayModCue(ModAudioCue.UiBoundary);
-                    _speech.Output($"{_model.FormatCurrentGroupAnnouncement(_loc)} {_model.FormatCurrentEntryAnnouncement(_loc)}", interrupt: true);
-                }
-                else
-                {
-                    _speech.Output(_model.FormatCurrentEntryAnnouncement(_loc), interrupt: true);
-                }
+                EmitMoveResult(_model.MovePrevious(_loc));
                 return true;
             }
 
             if (input.Confirm)
             {
-                string msg = _model.Activate(_loc, cue => _audio.PlayReferenceCue(cue));
-                _speech.Output(msg, interrupt: true);
+                string msg = _model.Activate(
+                    _loc,
+                    cue => _audio.PlayReferenceCue(cue),
+                    announceCuePreview: _settings.AnnounceSoundCuePreview);
+
+                if (!string.IsNullOrEmpty(msg))
+                {
+                    _speech.Enqueue(msg, SpeechPriority.Interrupt);
+                }
                 return true;
             }
 
@@ -200,21 +216,39 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 _audio.StopPreview();
                 Time.timeScale = _savedTimeScale;
                 _model.Close(_loc);
+                _savedSelectedObject = null;
+            }
+        }
+
+        private void EmitMoveResult(BrowserMoveResult res, bool skipBoundaryCue = false)
+        {
+            if (!skipBoundaryCue && res.HitBoundary)
+            {
+                _audio.PlayModCue(ModAudioCue.UiBoundary);
+            }
+
+            if (!string.IsNullOrEmpty(res.Announcement))
+            {
+                _speech.Enqueue(
+                    res.Announcement,
+                    _settings.InterruptOnNavigation ? SpeechPriority.Interrupt : SpeechPriority.Queued);
             }
         }
 
         private void OpenBrowser()
         {
+            _model.WrapNavigation = _settings.WrapMenus;
             _savedTimeScale = Time.timeScale;
             _savedSelectedObject = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
             Time.timeScale = 0f;
             _historyCursor = -1;
 
             string msg = _model.Open(_loc);
-            _speech.Output(msg, interrupt: true);
+            _speech.Enqueue(msg, SpeechPriority.Interrupt);
+            MilkiDeliveryAccessPlugin.LogDebug("HelpBrowser opened.");
         }
 
-        private void CloseBrowser()
+        private void CloseBrowser(bool announce)
         {
             _audio.StopPreview();
             string msg = _model.Close(_loc);
@@ -225,7 +259,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 EventSystem.current.SetSelectedGameObject(_savedSelectedObject);
             }
             _savedSelectedObject = null;
-            _speech.Output(msg, interrupt: true);
+
+            if (announce)
+            {
+                _speech.Enqueue(msg, SpeechPriority.Interrupt);
+            }
+            MilkiDeliveryAccessPlugin.LogDebug("HelpBrowser closed.");
         }
 
         private void SpeakNextHistoryItem()
@@ -233,7 +272,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             var history = _speech.GetHistory();
             if (history.Count == 0)
             {
-                _speech.Output(_loc.T("mod.history_empty"), interrupt: true);
+                _speech.Enqueue(_loc.T("mod.history_empty"), SpeechPriority.Interrupt);
                 return;
             }
 
@@ -248,8 +287,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             int displayIndex = history.Count - _historyCursor;
             string item = history[_historyCursor];
-            // Speak without polluting history ordering awkwardly (Speak/Output still works cleanly)
-            _speech.Output(_loc.T("mod.history_item", displayIndex, history.Count, item), interrupt: true);
+            _speech.Enqueue(_loc.T("mod.history_item", displayIndex, history.Count, item), SpeechPriority.High);
         }
     }
 }

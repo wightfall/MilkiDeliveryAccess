@@ -1,10 +1,12 @@
+using System;
 using System.Collections.Generic;
-using System.Text;
 using MilkiDeliveryAccess.Core.Help;
 using MilkiDeliveryAccess.Core.Localization;
+using MilkiDeliveryAccess.Core.Settings;
 using MilkiDeliveryAccess.Core.Speech;
 using MilkiDeliveryAccess.Core.Text;
 using MilkiDeliveryAccess.Demo.Audio;
+using MilkiDeliveryAccess.Demo.Config;
 using MilkiDeliveryAccess.Demo.Input;
 using MilkiDeliveryAccess.Demo.Reflection;
 using TMPro;
@@ -15,41 +17,72 @@ using UnityEngine.UI;
 namespace MilkiDeliveryAccess.Demo.Systems
 {
     /// <summary>
-    /// Guarantees zero focus issues across standard UI screens:
-    /// MainMenu, Settings (incl. SettingBars, TMP_Dropdown, Toggles), Credits, SaveResetModal,
-    /// DemoLetters (TEMP_LettersManager), InGamePauseSettings, InteractionPopup, DeliveryReceipt, and NightSummary.
-    /// Monitors EventSystem.current.currentSelectedGameObject and speaks translated role/state/value/tooltip.
+    /// Guarantees rock-solid keyboard and gamepad focus across all standard UI screens:
+    /// MainMenu (working around empty Panel - Main._selectables + Steam Wishlist button),
+    /// Settings (incl. SettingBars, TMP_Dropdown without double-apply, Toggles),
+    /// Credits (including icon-only Back &amp; developer profile links),
+    /// SaveResetModal (scoped to Panel child with Animator-deferred focus),
+    /// DemoLetters (deduplicated single announcement, stale selection cleared on close),
+    /// InGamePauseSettings (scoped to Canvas/Panel/Buttons excluding _inGameSettings),
+    /// InteractionPopup, DeliveryReceipt, and NightSummary.
     /// </summary>
     internal sealed class FocusManager
     {
         private readonly PrismSpeechService _speech;
         private readonly LocalizationManager _loc;
         private readonly AudioBeaconSystem _audio;
+        private readonly ModSettingsData _settings;
+        private readonly Dictionary<int, string> _labelOverrides = new Dictionary<int, string>();
 
         private GameObject? _lastSelected;
         private string? _lastDropdownOption;
+        private GameObject? _lastAnnouncedLetterPanel;
+        private bool _saveResetPendingFocus;
         private int _creditsIndex;
         private int _settingsIndex;
 
         public bool SuppressNextFocusAnnouncement { get; set; }
 
-        public FocusManager(PrismSpeechService speech, LocalizationManager loc, AudioBeaconSystem audio)
+        public FocusManager(
+            PrismSpeechService speech,
+            LocalizationManager loc,
+            AudioBeaconSystem audio,
+            ModSettingsData settings)
         {
-            _speech = speech;
-            _loc = loc;
-            _audio = audio;
+            _speech = speech ?? throw new ArgumentNullException(nameof(speech));
+            _loc = loc ?? throw new ArgumentNullException(nameof(loc));
+            _audio = audio ?? throw new ArgumentNullException(nameof(audio));
+            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        }
+
+        public void OnSceneReset()
+        {
+            _lastSelected = null;
+            _lastDropdownOption = null;
+            _lastAnnouncedLetterPanel = null;
+            _saveResetPendingFocus = false;
+            SuppressNextFocusAnnouncement = false;
+            _labelOverrides.Clear();
         }
 
         public void OnScreenChanged(ScreenId screen)
         {
+            // Always clear stale suppression so announcements never leak across screens
+            SuppressNextFocusAnnouncement = false;
             _lastSelected = null;
             _creditsIndex = 0;
             _settingsIndex = 0;
+            _saveResetPendingFocus = false;
+
+            if (screen != ScreenId.DemoLetters)
+            {
+                _lastAnnouncedLetterPanel = null;
+            }
 
             switch (screen)
             {
                 case ScreenId.MainMenu:
-                    EnsureMainMenuFocus();
+                    EnsureMainMenuFocus(announce: true, announceQueued: true);
                     break;
                 case ScreenId.Settings:
                     EnsureSettingsFocus();
@@ -61,7 +94,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     EnsureSaveResetFocus();
                     break;
                 case ScreenId.DemoLetters:
-                    AnnounceAndFocusDemoLetter();
+                    AnnounceAndFocusDemoLetter(useQueuedPriority: true);
                     break;
                 case ScreenId.InGamePauseSettings:
                     EnsureInGamePauseFocus();
@@ -110,10 +143,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     HandleNightSummaryScreen(input);
                     break;
                 case ScreenId.Dialogue:
-                    if (input.GamepadSouth && Singleton<UIManager>.HasInstance && UIManager.Dialogue != null)
-                    {
-                        UIManager.Dialogue.ProgressDialogueWithInput();
-                    }
+                    // Handled natively by InputsManager.OnUISubmit -> UIManager.OnSubmit() for Keyboard + Gamepad South
+                    // (do NOT duplicate ProgressDialogueWithInput here or gamepad skips lines).
                     break;
             }
 
@@ -140,7 +171,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             var current = EventSystem.current.currentSelectedGameObject;
             if (current == _lastSelected)
             {
-                // Also watch dropdown value changes while open
+                // Watch dropdown value changes while open
                 if (current != null)
                 {
                     var dd = current.GetComponent<TMP_Dropdown>();
@@ -150,7 +181,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         if (opt != _lastDropdownOption)
                         {
                             _lastDropdownOption = opt;
-                            _speech.Output(_loc.T("mod.ui.dropdown", _loc.TranslateGameText(opt)), interrupt: true);
+                            _speech.Enqueue(
+                                _loc.T("mod.ui.dropdown", _loc.TranslateGameText(opt)),
+                                NavPriority());
                         }
                     }
                 }
@@ -170,62 +203,73 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
         }
 
-        public void AnnounceGameObject(GameObject go, int index = -1, int total = -1)
+        public void AnnounceGameObject(GameObject go, int index = -1, int total = -1, SpeechPriority? priorityOverride = null)
         {
             if (go == null) return;
 
             string label = ExtractControlLabel(go);
-            var sb = new StringBuilder();
-            if (!string.IsNullOrEmpty(label))
-            {
-                sb.Append(_loc.TranslateGameText(label));
-            }
-            else
-            {
-                sb.Append(go.name);
-            }
+            string translatedLabel = !string.IsNullOrEmpty(label)
+                ? _loc.TranslateGameText(label)
+                : go.name;
+
+            var headerParts = new List<string>(4) { translatedLabel };
 
             var toggle = go.GetComponent<Toggle>();
             var dropdown = go.GetComponent<TMP_Dropdown>();
             var button = go.GetComponent<Button>();
             var selectable = go.GetComponent<Selectable>();
 
+            bool includeRolesAndPos = _settings.AnnounceRolesAndPositions && !_settings.ConciseSpeech;
+
             if (toggle != null)
             {
-                sb.Append(", ").Append(_loc.T(toggle.isOn ? "mod.ui.toggle_on" : "mod.ui.toggle_off"));
+                headerParts.Add(_loc.T(toggle.isOn ? "mod.ui.toggle_on" : "mod.ui.toggle_off"));
             }
             else if (dropdown != null)
             {
                 string val = dropdown.captionText != null ? dropdown.captionText.text : string.Empty;
                 _lastDropdownOption = val;
-                sb.Append(", ").Append(_loc.T("mod.ui.dropdown", _loc.TranslateGameText(val)));
+                headerParts.Add(_loc.T("mod.ui.dropdown", _loc.TranslateGameText(val)));
             }
-            else if (button != null)
+            else if (button != null && includeRolesAndPos)
             {
-                sb.Append(", ").Append(_loc.T("mod.ui.button"));
+                headerParts.Add(_loc.T("mod.ui.button"));
             }
 
             if (selectable != null && !selectable.interactable)
             {
-                sb.Append(", ").Append(_loc.T("mod.ui.disabled"));
+                headerParts.Add(_loc.T("mod.ui.disabled"));
             }
 
-            if (index >= 0 && total > 0)
+            if (includeRolesAndPos && index >= 0 && total > 0)
             {
-                sb.Append(", ").Append(_loc.T("pattern.ratio", index + 1, total));
+                headerParts.Add(_loc.T("pattern.ratio", index + 1, total));
             }
 
-            string tooltip = GameReflection.GetTooltipText(go);
-            if (!string.IsNullOrEmpty(tooltip) && !string.Equals(tooltip, label, System.StringComparison.OrdinalIgnoreCase))
+            string primary = string.Join(", ", headerParts);
+            string tooltipSegment = string.Empty;
+            if (_settings.AutoReadTooltips && !_settings.ConciseSpeech)
             {
-                sb.Append(". ").Append(_loc.T("mod.ui.tooltip", _loc.TranslateGameText(tooltip)));
+                string tooltip = GameReflection.GetTooltipText(go);
+                if (!string.IsNullOrEmpty(tooltip) && !string.Equals(tooltip, label, StringComparison.OrdinalIgnoreCase))
+                {
+                    tooltipSegment = _loc.T("mod.ui.tooltip", _loc.TranslateGameText(tooltip));
+                }
             }
 
-            _speech.Output(sb.ToString(), interrupt: true);
+            string finalText = _loc.JoinSentences(primary, tooltipSegment);
+            SpeechPriority priority = priorityOverride ?? NavPriority();
+            _speech.Enqueue(finalText, priority);
+            MilkiDeliveryAccessPlugin.LogDebug($"Focus -> '{go.name}': {finalText}");
         }
 
-        private static string ExtractControlLabel(GameObject go)
+        private string ExtractControlLabel(GameObject go)
         {
+            if (_labelOverrides.TryGetValue(go.GetInstanceID(), out string? forced) && !string.IsNullOrEmpty(forced))
+            {
+                return forced;
+            }
+
             // Check direct or child TMP_Text
             var tmps = go.GetComponentsInChildren<TMP_Text>(includeInactive: false);
             var parts = new List<string>();
@@ -253,8 +297,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 }
             }
 
-            // Fallback to parent sibling label (e.g. toggle or slider whose label is a sibling)
-            if (go.transform.parent != null)
+            // Fallback to parent sibling label only if parent is a small control wrapper (not a Canvas!)
+            if (go.transform.parent != null && go.transform.parent.GetComponent<Canvas>() == null)
             {
                 var siblingTmp = go.transform.parent.GetComponentInChildren<TMP_Text>(includeInactive: false);
                 if (siblingTmp != null)
@@ -272,49 +316,92 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         // ---- Main Menu ----
 
-        public void EnsureMainMenuFocus()
+        public void EnsureMainMenuFocus(bool announce = true, bool announceQueued = false)
         {
             var list = GetMainMenuSelectables();
-            if (list.Count > 0 && EventSystem.current != null)
+            if (list.Count == 0)
             {
+                MilkiDeliveryAccessPlugin.Log?.LogWarning("FocusManager.EnsureMainMenuFocus: GetMainMenuSelectables() returned 0 buttons.");
+                return;
+            }
+
+            if (EventSystem.current != null)
+            {
+                // Clear any stale inactive selection left over from TEMP_LettersManager
+                EventSystem.current.SetSelectedGameObject(null);
+                SuppressNextFocusAnnouncement = true;
                 SetSelection(list[0].gameObject);
+                _lastSelected = list[0].gameObject;
+                if (announce)
+                {
+                    AnnounceGameObject(
+                        list[0].gameObject,
+                        index: 0,
+                        total: list.Count,
+                        priorityOverride: announceQueued ? SpeechPriority.Queued : (SpeechPriority?)null);
+                }
             }
         }
 
-        private static List<Selectable> GetMainMenuSelectables()
+        private List<Selectable> GetMainMenuSelectables()
         {
             var result = new List<Selectable>();
             var mainMenu = GameReflection.GetSingleton<MainMenuManager>();
             if (mainMenu == null) return result;
 
             var panelMain = GameReflection.GetField<MenuPanel>(GameReflection.MainMenu_PanelMain, mainMenu);
+            var panelSettings = GameReflection.GetField<MenuPanel>(GameReflection.MainMenu_PanelSettings, mainMenu);
+            var panelCredits = GameReflection.GetField<MenuPanel>(GameReflection.MainMenu_PanelCredit, mainMenu);
+
+            // NOTE: In Milki Delivery Demo level0, Panel - Main._selectables is an empty array (Length == 0)!
+            // Scan strictly inside Panel - Main (never off-screen Panel - Settings / Panel - Credits which stay active=True).
             if (panelMain != null)
             {
                 var arr = GameReflection.GetField<Selectable[]>(GameReflection.MenuPanel_Selectables, panelMain);
-                if (arr != null)
+                if (arr != null && arr.Length > 0)
                 {
                     for (int i = 0; i < arr.Length; i++)
                     {
-                        if (arr[i] != null && arr[i].gameObject.activeInHierarchy && arr[i].interactable)
+                        if (arr[i] != null && arr[i].gameObject.activeInHierarchy && arr[i].interactable && !result.Contains(arr[i]))
                         {
                             result.Add(arr[i]);
                         }
                     }
                 }
+
+                // Primary reliable discovery for Panel - Main buttons (Play, Settings, Credits, Quit)
+                var panelButtons = panelMain.GetComponentsInChildren<Button>(includeInactive: false);
+                for (int i = 0; i < panelButtons.Length; i++)
+                {
+                    var b = panelButtons[i];
+                    if (b != null && b.gameObject.activeInHierarchy && b.interactable && !result.Contains(b))
+                    {
+                        result.Add(b);
+                    }
+                }
             }
 
-            // Also include any active Wishlist button in MainMenuManager if not in _selectables
+            // Explicitly locate the Steam Wishlist button (GO directly under Canvas with OnSteamButtonClicked listener)
             var allButtons = mainMenu.GetComponentsInChildren<Button>(includeInactive: false);
             for (int i = 0; i < allButtons.Length; i++)
             {
                 var b = allButtons[i];
-                if (b != null && b.interactable && !result.Contains(b) && b.gameObject.activeInHierarchy)
+                if (b == null || !b.gameObject.activeInHierarchy || !b.interactable || result.Contains(b))
                 {
-                    string lbl = ExtractControlLabel(b.gameObject);
-                    if (lbl.IndexOf("Wishlist", System.StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        result.Add(b);
-                    }
+                    continue;
+                }
+
+                // Never include off-screen Settings or Credits buttons
+                if ((panelSettings != null && b.transform.IsChildOf(panelSettings.transform)) ||
+                    (panelCredits != null && b.transform.IsChildOf(panelCredits.transform)))
+                {
+                    continue;
+                }
+
+                if (HasPersistentMethod(b, "OnSteamButtonClicked"))
+                {
+                    _labelOverrides[b.gameObject.GetInstanceID()] = "Wishlist";
+                    result.Add(b);
                 }
             }
 
@@ -366,7 +453,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             var panel = GetActiveSettingsPanel();
             if (panel == null) return;
             _settingsIndex = 0;
-            AnnounceSettingsRow(panel, GetSettingsRows(panel));
+            AnnounceSettingsRow(panel, GetSettingsRows(panel), priorityOverride: SpeechPriority.Queued);
         }
 
         private void HandleSettingsScreen(ModInput input)
@@ -385,16 +472,16 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Down || input.Tab)
             {
-                if (_settingsIndex + 1 < rows.Count) _settingsIndex++;
-                else { _settingsIndex = 0; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                _settingsIndex = NavigationHelper.StepIndex(_settingsIndex, +1, rows.Count, _settings.WrapMenus, out bool hitBoundary);
+                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
                 AnnounceSettingsRow(panel, rows);
                 return;
             }
 
             if (input.Up || input.ShiftTab)
             {
-                if (_settingsIndex > 0) _settingsIndex--;
-                else { _settingsIndex = rows.Count - 1; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                _settingsIndex = NavigationHelper.StepIndex(_settingsIndex, -1, rows.Count, _settings.WrapMenus, out bool hitBoundary);
+                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
                 AnnounceSettingsRow(panel, rows);
                 return;
             }
@@ -409,23 +496,31 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     {
                         if (input.Right || input.KeyPlus)
                         {
-                            int next = (dd.value + 1) % dd.options.Count;
-                            dd.value = next;
-                            dd.RefreshShownValue();
-                            panel.OnResolutionDropdownValueSelected(next);
-                            AnnounceSettingsRow(panel, rows);
+                            int next = NavigationHelper.StepIndex(dd.value, +1, dd.options.Count, _settings.WrapMenus, out bool hitBoundary);
+                            if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                            if (next != dd.value)
+                            {
+                                dd.SetValueWithoutNotify(next);
+                                dd.RefreshShownValue();
+                                panel.OnResolutionDropdownValueSelected(next);
+                            }
+                            AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                         }
                         else if (input.Left || input.KeyMinus)
                         {
-                            int prev = (dd.value - 1 + dd.options.Count) % dd.options.Count;
-                            dd.value = prev;
-                            dd.RefreshShownValue();
-                            panel.OnResolutionDropdownValueSelected(prev);
-                            AnnounceSettingsRow(panel, rows);
+                            int prev = NavigationHelper.StepIndex(dd.value, -1, dd.options.Count, _settings.WrapMenus, out bool hitBoundary);
+                            if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                            if (prev != dd.value)
+                            {
+                                dd.SetValueWithoutNotify(prev);
+                                dd.RefreshShownValue();
+                                panel.OnResolutionDropdownValueSelected(prev);
+                            }
+                            AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                         }
                         else if (input.Confirm)
                         {
-                            AnnounceSettingsRow(panel, rows);
+                            AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                         }
                     }
                     break;
@@ -436,7 +531,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     {
                         bool next = !PlayerPrefsController.IsFullScreen;
                         panel.OnFullscreenToggle(next);
-                        AnnounceSettingsRow(panel, rows);
+                        AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                     }
                     break;
                 }
@@ -444,13 +539,17 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 {
                     if (input.Left || input.KeyMinus)
                     {
+                        int before = PlayerPrefsController.MusicVolume;
                         panel.OnMusicDownClicked();
-                        AnnounceSettingsRow(panel, rows);
+                        if (PlayerPrefsController.MusicVolume == before) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                        AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                     }
                     else if (input.Right || input.KeyPlus || input.Confirm)
                     {
+                        int before = PlayerPrefsController.MusicVolume;
                         panel.OnMusicUpClicked();
-                        AnnounceSettingsRow(panel, rows);
+                        if (PlayerPrefsController.MusicVolume == before) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                        AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                     }
                     break;
                 }
@@ -458,13 +557,17 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 {
                     if (input.Left || input.KeyMinus)
                     {
+                        int before = PlayerPrefsController.SoundsVolume;
                         panel.OnSoundsDownClicked();
-                        AnnounceSettingsRow(panel, rows);
+                        if (PlayerPrefsController.SoundsVolume == before) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                        AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                     }
                     else if (input.Right || input.KeyPlus || input.Confirm)
                     {
+                        int before = PlayerPrefsController.SoundsVolume;
                         panel.OnSoundsUpClicked();
-                        AnnounceSettingsRow(panel, rows);
+                        if (PlayerPrefsController.SoundsVolume == before) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                        AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                     }
                     break;
                 }
@@ -476,7 +579,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         panel.OnToggleAutoClickAnimals(next);
                         var tgl = GameReflection.GetField<Toggle>(GameReflection.SettingsPanel_ToggleAutoClick, panel);
                         tgl?.SetIsOnWithoutNotify(next);
-                        AnnounceSettingsRow(panel, rows);
+                        AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                     }
                     break;
                 }
@@ -488,7 +591,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         panel.OnToggleBigCursor(next);
                         var tgl = GameReflection.GetField<Toggle>(GameReflection.SettingsPanel_ToggleBigCursor, panel);
                         tgl?.SetIsOnWithoutNotify(next);
-                        AnnounceSettingsRow(panel, rows);
+                        AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                     }
                     break;
                 }
@@ -512,12 +615,13 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
         }
 
-        private void AnnounceSettingsRow(MenuPanelSettings panel, List<SettingsRowKind> rows)
+        private void AnnounceSettingsRow(MenuPanelSettings panel, List<SettingsRowKind> rows, SpeechPriority? priorityOverride = null)
         {
             if (_settingsIndex < 0 || _settingsIndex >= rows.Count) return;
             var row = rows[_settingsIndex];
             var levels = GameReflection.GetField<float[]>(GameReflection.SettingsPanel_VolumeLevels, panel);
             int maxLvl = levels != null && levels.Length > 0 ? levels.Length - 1 : 4;
+            bool includeRoles = _settings.AnnounceRolesAndPositions && !_settings.ConciseSpeech;
 
             string text;
             switch (row)
@@ -525,7 +629,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 case SettingsRowKind.Resolution:
                 {
                     var dd = GameReflection.GetField<TMP_Dropdown>(GameReflection.SettingsPanel_ResolutionDropdown, panel);
-                    string cur = dd != null && dd.captionText != null ? dd.captionText.text : "";
+                    string cur = dd != null && dd.captionText != null ? dd.captionText.text : string.Empty;
                     text = $"{_loc.TranslateGameText("Game Resolution")}, {_loc.T("mod.ui.dropdown", cur)}";
                     break;
                 }
@@ -545,14 +649,22 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     text = $"{_loc.TranslateGameText("Bigger cursor")}, {_loc.T(SettingsData.IsBigCursor ? "mod.ui.toggle_on" : "mod.ui.toggle_off")}";
                     break;
                 case SettingsRowKind.ResetSave:
-                    text = $"{_loc.TranslateGameText("Reset Save")}, {_loc.T("mod.ui.button")}";
+                    text = includeRoles
+                        ? $"{_loc.TranslateGameText("Reset Save")}, {_loc.T("mod.ui.button")}"
+                        : _loc.TranslateGameText("Reset Save");
                     break;
                 default:
-                    text = $"{_loc.TranslateGameText("Back")}, {_loc.T("mod.ui.button")}";
+                    text = includeRoles
+                        ? $"{_loc.TranslateGameText("Back")}, {_loc.T("mod.ui.button")}"
+                        : _loc.TranslateGameText("Back");
                     break;
             }
 
-            _speech.Output($"{text}, {_loc.T("pattern.ratio", _settingsIndex + 1, rows.Count)}", interrupt: true);
+            string finalText = includeRoles
+                ? $"{text}, {_loc.T("pattern.ratio", _settingsIndex + 1, rows.Count)}"
+                : text;
+
+            _speech.Enqueue(finalText, priorityOverride ?? NavPriority());
         }
 
         // ---- Credits Panel ----
@@ -569,19 +681,71 @@ namespace MilkiDeliveryAccess.Demo.Systems
         {
             var list = new List<(string, Button?)>();
             var tmps = credits.GetComponentsInChildren<TMP_Text>(includeInactive: false);
-            var seen = new HashSet<string>();
+            var seenText = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenButtons = new HashSet<Button>();
+
             for (int i = 0; i < tmps.Length; i++)
             {
                 string raw = TextSanitizer.Sanitize(tmps[i].text, collapseNewlines: true);
                 if (string.IsNullOrEmpty(raw) || raw == "n" || raw == "New Text") continue;
                 var btn = tmps[i].GetComponentInParent<Button>();
                 string translated = _loc.TranslateGameText(raw);
-                if (seen.Add(translated))
+                if (seenText.Add(translated))
                 {
-                    list.Add((translated, btn != null && btn.interactable ? btn : null));
+                    if (btn != null && btn.interactable)
+                    {
+                        seenButtons.Add(btn);
+                        list.Add((translated, btn));
+                    }
+                    else
+                    {
+                        list.Add((translated, null));
+                    }
                 }
             }
+
+            // Explicitly include icon-only profile link buttons & Back button (no TMP_Text children in level0!)
+            var buttons = credits.GetComponentsInChildren<Button>(includeInactive: false);
+            Button? backButton = null;
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                var btn = buttons[i];
+                if (btn == null || !btn.gameObject.activeInHierarchy || !btn.interactable || seenButtons.Contains(btn))
+                {
+                    continue;
+                }
+
+                if (HasPersistentMethod(btn, "OnButtonBackToMainClicked") ||
+                    btn.gameObject.name.IndexOf("Back", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    backButton = btn;
+                    seenButtons.Add(btn);
+                    continue;
+                }
+
+                string? inferredLabel = InferCreditsButtonLabel(btn);
+                if (!string.IsNullOrEmpty(inferredLabel))
+                {
+                    seenButtons.Add(btn);
+                    list.Add((_loc.TranslateGameText(inferredLabel!), btn));
+                }
+            }
+
+            if (backButton != null)
+            {
+                list.Add((_loc.TranslateGameText("Back"), backButton));
+            }
+
             return list;
+        }
+
+        private static string? InferCreditsButtonLabel(Button btn)
+        {
+            if (HasPersistentMethod(btn, "OnDiscordButtonClicked")) return "Discord";
+            if (HasPersistentMethod(btn, "OnDootButtonClicked")) return "Doot";
+            if (HasPersistentMethod(btn, "OnZakkuButtonClicked")) return "Zakku";
+            if (HasPersistentMethod(btn, "OnBlibloopButtonClicked")) return "Blibloop";
+            return btn.gameObject.name;
         }
 
         private void AnnounceCreditsScreen()
@@ -592,7 +756,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _creditsIndex = 0;
             if (entries.Count > 0)
             {
-                AnnounceCreditEntry(entries);
+                AnnounceCreditEntry(entries, SpeechPriority.Queued);
             }
         }
 
@@ -612,14 +776,14 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Down || input.Tab)
             {
-                if (_creditsIndex + 1 < entries.Count) _creditsIndex++;
-                else { _creditsIndex = 0; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                _creditsIndex = NavigationHelper.StepIndex(_creditsIndex, +1, entries.Count, _settings.WrapMenus, out bool hitBoundary);
+                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
                 AnnounceCreditEntry(entries);
             }
             else if (input.Up || input.ShiftTab)
             {
-                if (_creditsIndex > 0) _creditsIndex--;
-                else { _creditsIndex = entries.Count - 1; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                _creditsIndex = NavigationHelper.StepIndex(_creditsIndex, -1, entries.Count, _settings.WrapMenus, out bool hitBoundary);
+                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
                 AnnounceCreditEntry(entries);
             }
             else if (input.Confirm)
@@ -627,20 +791,23 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 var entry = entries[_creditsIndex];
                 if (entry.ActionButton != null)
                 {
+                    MilkiDeliveryAccessPlugin.LogDebug($"Credits activate -> '{entry.Text}'");
                     entry.ActionButton.onClick.Invoke();
                 }
                 else
                 {
-                    AnnounceCreditEntry(entries);
+                    AnnounceCreditEntry(entries, SpeechPriority.Interrupt);
                 }
             }
         }
 
-        private void AnnounceCreditEntry(List<(string Text, Button? ActionButton)> entries)
+        private void AnnounceCreditEntry(List<(string Text, Button? ActionButton)> entries, SpeechPriority? priorityOverride = null)
         {
             var e = entries[_creditsIndex];
-            string role = e.ActionButton != null ? $", {_loc.T("mod.ui.button")}" : string.Empty;
-            _speech.Output($"{e.Text}{role}, {_loc.T("pattern.ratio", _creditsIndex + 1, entries.Count)}", interrupt: true);
+            bool includeRoles = _settings.AnnounceRolesAndPositions && !_settings.ConciseSpeech;
+            string role = (includeRoles && e.ActionButton != null) ? $", {_loc.T("mod.ui.button")}" : string.Empty;
+            string pos = includeRoles ? $", {_loc.T("pattern.ratio", _creditsIndex + 1, entries.Count)}" : string.Empty;
+            _speech.Enqueue($"{e.Text}{role}{pos}", priorityOverride ?? NavPriority());
         }
 
         // ---- Save Reset Modal ----
@@ -648,22 +815,54 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private SaveReset? GetActiveSaveReset()
         {
             if (!ScreenDetector.IsSaveResetOpen) return null;
-            return Object.FindFirstObjectByType<SaveReset>();
+            return UnityEngine.Object.FindFirstObjectByType<SaveReset>();
+        }
+
+        private List<Button> GetSaveResetModalButtons(SaveReset sr)
+        {
+            // Scope strictly to SaveReset/Panel child so we NEVER include the opener "Button Save Reset/Button - Reset"!
+            Transform? panelChild = sr.transform.Find("Panel");
+            if (panelChild != null)
+            {
+                if (!panelChild.gameObject.activeInHierarchy)
+                {
+                    return new List<Button>();
+                }
+                return GetActiveButtons(panelChild.gameObject);
+            }
+
+            // Fallback if hierarchy changes: exclude any button wired to OnButtonResetOpenClicked
+            var all = GetActiveButtons(sr.gameObject);
+            all.RemoveAll(b => HasPersistentMethod(b, "OnButtonResetOpenClicked"));
+            return all;
         }
 
         private void EnsureSaveResetFocus()
         {
             var sr = GetActiveSaveReset();
             if (sr == null) return;
-            var buttons = GetActiveButtons(sr.gameObject);
+
+            var buttons = GetSaveResetModalButtons(sr);
             if (buttons.Count > 0)
             {
-                // Default focus on "No!" (safe default) if found, otherwise first button
-                var safe = buttons.Find(b => ExtractControlLabel(b.gameObject).IndexOf("No", System.StringComparison.OrdinalIgnoreCase) >= 0) ?? buttons[0];
-                SuppressNextFocusAnnouncement = true;
-                SetSelection(safe.gameObject);
+                SelectSafeSaveResetButton(buttons);
+                _saveResetPendingFocus = false;
             }
-            _speech.Output(_loc.T("mod.ui.save_reset_step1"), interrupt: true);
+            else
+            {
+                // SaveReset/Panel is activated asynchronously by Animator; acquire focus once Panel becomes active.
+                _saveResetPendingFocus = true;
+            }
+
+            _speech.Enqueue(_loc.T("mod.ui.save_reset_step1"), SpeechPriority.Interrupt);
+        }
+
+        private void SelectSafeSaveResetButton(List<Button> buttons)
+        {
+            var safe = buttons.Find(b => ExtractControlLabel(b.gameObject).IndexOf("No", StringComparison.OrdinalIgnoreCase) >= 0) ?? buttons[0];
+            SuppressNextFocusAnnouncement = true;
+            SetSelection(safe.gameObject);
+            _lastSelected = safe.gameObject;
         }
 
         private void HandleSaveResetScreen(ModInput input)
@@ -677,13 +876,23 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return;
             }
 
-            var buttons = GetActiveButtons(sr.gameObject);
+            var buttons = GetSaveResetModalButtons(sr);
+            if (_saveResetPendingFocus && buttons.Count > 0)
+            {
+                SelectSafeSaveResetButton(buttons);
+                _saveResetPendingFocus = false;
+            }
+
             HandleStandardSelectableScreen(input, ToSelectables(buttons), allowCancel: false, onCancel: null);
         }
 
         // ---- Demo Letters / Popups Overlay (TEMP_LettersManager) ----
 
-        public void AnnounceAndFocusDemoLetter()
+        /// <summary>
+        /// Announces and focuses the active TEMP_LettersManager subpanel EXACTLY ONCE per activation.
+        /// Uses Queued priority by default so startup mod.loaded and Demo welcome notice never cut each other off.
+        /// </summary>
+        public void AnnounceAndFocusDemoLetter(bool useQueuedPriority = true)
         {
             var mgr = GameReflection.GetSingleton<TEMP_LettersManager>();
             if (mgr == null || !TEMP_LettersManager.IsActive) return;
@@ -691,30 +900,38 @@ namespace MilkiDeliveryAccess.Demo.Systems
             GameObject? activePanel = GetActiveLetterSubpanel(mgr);
             if (activePanel == null) return;
 
-            var sb = new StringBuilder();
+            // Deduplicate: prevents double-announcement between Harmony postfix and OnScreenChanged on Frame 0!
+            if (_lastAnnouncedLetterPanel == activePanel)
+            {
+                return;
+            }
+            _lastAnnouncedLetterPanel = activePanel;
+
+            var paragraphs = new List<string>();
             var tmps = activePanel.GetComponentsInChildren<TMP_Text>(includeInactive: false);
-            var seen = new HashSet<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < tmps.Length; i++)
             {
                 if (tmps[i].GetComponentInParent<Button>() != null) continue;
                 string txt = TextSanitizer.Sanitize(tmps[i].text, collapseNewlines: true);
                 if (!string.IsNullOrEmpty(txt) && txt != "n" && seen.Add(txt))
                 {
-                    if (sb.Length > 0) sb.Append(" ");
-                    sb.Append(_loc.TranslateGameText(txt));
+                    paragraphs.Add(_loc.TranslateGameText(txt));
                 }
             }
 
             var buttons = GetActiveButtons(activePanel);
             if (buttons.Count > 0)
             {
-                SuppressNextFocusAnnouncement = true;
                 SetSelection(buttons[0].gameObject);
+                _lastSelected = buttons[0].gameObject;
             }
 
-            if (sb.Length > 0)
+            if (paragraphs.Count > 0)
             {
-                _speech.Output(sb.ToString(), interrupt: true);
+                string announcement = _loc.JoinSentences(paragraphs.ToArray());
+                _speech.Enqueue(announcement, useQueuedPriority ? SpeechPriority.Queued : SpeechPriority.Interrupt);
+                MilkiDeliveryAccessPlugin.LogDebug($"DemoLetter announced ('{activePanel.name}'): {announcement}");
             }
         }
 
@@ -725,6 +942,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             GameObject? activePanel = GetActiveLetterSubpanel(mgr);
             if (activePanel == null) return;
+
+            // If subpanel switched while canvas stayed active, announce the new subpanel once
+            if (_lastAnnouncedLetterPanel != activePanel)
+            {
+                AnnounceAndFocusDemoLetter(useQueuedPriority: false);
+            }
 
             if (input.Cancel)
             {
@@ -745,6 +968,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 var curBtn = cur != null ? cur.GetComponent<Button>() : null;
                 if (curBtn != null && buttons.Contains(curBtn))
                 {
+                    MilkiDeliveryAccessPlugin.LogDebug($"DemoLetter confirm button -> '{curBtn.gameObject.name}'");
+                    if (EventSystem.current != null)
+                    {
+                        EventSystem.current.SetSelectedGameObject(null);
+                    }
                     curBtn.onClick.Invoke();
                 }
                 else
@@ -769,6 +997,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         private static void DismissActiveLetter(TEMP_LettersManager mgr)
         {
+            if (EventSystem.current != null)
+            {
+                EventSystem.current.SetSelectedGameObject(null);
+            }
+
             var letter = GameReflection.GetField<GameObject>(GameReflection.Letters_Letter, mgr);
             if (letter != null && letter.activeSelf)
             {
@@ -786,27 +1019,54 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         // ---- In-Game Pause / SettingsUI ----
 
+        private List<Button> GetInGamePauseButtons()
+        {
+            var result = new List<Button>();
+            if (!Singleton<UIManager>.HasInstance || UIManager.Settings == null) return result;
+
+            // Scope strictly to Canvas/Panel/Buttons (and exclude _inGameSettings subpanel even if left active off-screen)
+            Transform? buttonsRoot = UIManager.Settings.transform.Find("Canvas/Panel/Buttons");
+            if (buttonsRoot != null)
+            {
+                return GetActiveButtons(buttonsRoot.gameObject);
+            }
+
+            var inGameSettings = GameReflection.GetField<MenuPanel>(GameReflection.SettingsUI_InGameSettings, UIManager.Settings);
+            var all = GetActiveButtons(UIManager.Settings.gameObject);
+            for (int i = 0; i < all.Count; i++)
+            {
+                if (inGameSettings != null && all[i].transform.IsChildOf(inGameSettings.transform))
+                {
+                    continue;
+                }
+                result.Add(all[i]);
+            }
+            return result;
+        }
+
         private void EnsureInGamePauseFocus()
         {
             if (!Singleton<UIManager>.HasInstance || UIManager.Settings == null) return;
-            var buttons = GetActiveButtons(UIManager.Settings.gameObject);
+            var buttons = GetInGamePauseButtons();
             if (buttons.Count > 0)
             {
                 SuppressNextFocusAnnouncement = true;
                 SetSelection(buttons[0].gameObject);
+                _lastSelected = buttons[0].gameObject;
             }
 
             var saveTxt = GameReflection.GetField<TMP_Text>(GameReflection.SettingsUI_TextSaveTime, UIManager.Settings);
             string saveLine = saveTxt != null ? _loc.TranslateGameText(saveTxt.text) : string.Empty;
             string screenName = HelpRegistry.GetScreenName(ScreenId.InGamePauseSettings, _loc);
             string firstLabel = buttons.Count > 0 ? _loc.TranslateGameText(ExtractControlLabel(buttons[0].gameObject)) : string.Empty;
-            _speech.Output($"{screenName}. {saveLine}. {firstLabel}".Trim(), interrupt: true);
+            string msg = _loc.JoinSentences(screenName, saveLine, firstLabel);
+            _speech.Enqueue(msg, SpeechPriority.Queued);
         }
 
         private void HandleInGamePauseScreen(ModInput input)
         {
             if (!Singleton<UIManager>.HasInstance || UIManager.Settings == null) return;
-            var buttons = GetActiveButtons(UIManager.Settings.gameObject);
+            var buttons = GetInGamePauseButtons();
             HandleStandardSelectableScreen(input, ToSelectables(buttons), allowCancel: false, onCancel: null);
         }
 
@@ -822,6 +1082,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 SuppressNextFocusAnnouncement = true;
                 SetSelection(target.gameObject);
+                _lastSelected = target.gameObject;
             }
         }
 
@@ -860,7 +1121,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 }
                 else
                 {
-                    _speech.Output(_loc.T("mod.ui.cannot_afford"), interrupt: true);
+                    _speech.Enqueue(_loc.T("mod.ui.cannot_afford"), SpeechPriority.Interrupt);
                 }
             }
         }
@@ -883,6 +1144,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 SuppressNextFocusAnnouncement = true;
                 SetSelection(buttons[0].gameObject);
+                _lastSelected = buttons[0].gameObject;
             }
         }
 
@@ -909,8 +1171,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (active != null)
             {
                 var b = active.GetComponentInChildren<Button>();
+                var target = b != null ? b.gameObject : active;
                 SuppressNextFocusAnnouncement = true;
-                SetSelection(b != null ? b.gameObject : active);
+                SetSelection(target);
+                _lastSelected = target;
             }
         }
 
@@ -936,7 +1200,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         // ---- Shared Selectable Navigation Helpers ----
 
-        private void HandleStandardSelectableScreen(ModInput input, List<Selectable> selectables, bool allowCancel, System.Action? onCancel)
+        private void HandleStandardSelectableScreen(ModInput input, List<Selectable> selectables, bool allowCancel, Action? onCancel)
         {
             if (allowCancel && input.Cancel)
             {
@@ -944,7 +1208,14 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return;
             }
 
-            if (selectables.Count == 0) return;
+            if (selectables.Count == 0)
+            {
+                if (input.Up || input.Down || input.Left || input.Right || input.Tab || input.Confirm)
+                {
+                    MilkiDeliveryAccessPlugin.Log?.LogWarning("FocusManager.HandleStandardSelectableScreen: 0 selectables available on input.");
+                }
+                return;
+            }
 
             if (input.Down || input.Right || input.Tab)
             {
@@ -965,19 +1236,22 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 {
                     SetSelection(selectables[0].gameObject);
                     cur = selectables[0].gameObject;
+                    _lastSelected = cur;
                 }
 
                 var btn = cur.GetComponent<Button>();
                 if (btn != null && btn.interactable)
                 {
+                    MilkiDeliveryAccessPlugin.LogDebug($"Activate button -> '{cur.name}'");
                     btn.onClick.Invoke();
                     return;
                 }
                 var tgl = cur.GetComponent<Toggle>();
                 if (tgl != null && tgl.interactable)
                 {
+                    MilkiDeliveryAccessPlugin.LogDebug($"Toggle control -> '{cur.name}'");
                     tgl.isOn = !tgl.isOn;
-                    AnnounceGameObject(cur);
+                    AnnounceGameObject(cur, priorityOverride: SpeechPriority.Interrupt);
                 }
             }
         }
@@ -987,30 +1261,33 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (selectables.Count == 0) return;
             var cur = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
             int idx = selectables.FindIndex(s => s.gameObject == cur);
-            if (idx < 0)
+            int nextIdx = NavigationHelper.StepIndex(idx, forward ? +1 : -1, selectables.Count, _settings.WrapMenus, out bool hitBoundary);
+            if (hitBoundary)
             {
-                idx = forward ? 0 : selectables.Count - 1;
-            }
-            else
-            {
-                int next = forward ? idx + 1 : idx - 1;
-                if (next < 0)
-                {
-                    next = selectables.Count - 1;
-                    _audio.PlayModCue(ModAudioCue.UiBoundary);
-                }
-                else if (next >= selectables.Count)
-                {
-                    next = 0;
-                    _audio.PlayModCue(ModAudioCue.UiBoundary);
-                }
-                idx = next;
+                _audio.PlayModCue(ModAudioCue.UiBoundary);
             }
 
-            var target = selectables[idx].gameObject;
+            var target = selectables[nextIdx].gameObject;
             SuppressNextFocusAnnouncement = true;
             SetSelection(target);
-            AnnounceGameObject(target, idx, selectables.Count);
+            _lastSelected = target;
+            AnnounceGameObject(target, nextIdx, selectables.Count);
+        }
+
+        private SpeechPriority NavPriority() => _settings.InterruptOnNavigation ? SpeechPriority.Interrupt : SpeechPriority.Queued;
+
+        private static bool HasPersistentMethod(Button button, string methodName)
+        {
+            if (button == null || button.onClick == null) return false;
+            int count = button.onClick.GetPersistentEventCount();
+            for (int i = 0; i < count; i++)
+            {
+                if (string.Equals(button.onClick.GetPersistentMethodName(i), methodName, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static void SetSelection(GameObject target)

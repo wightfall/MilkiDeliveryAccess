@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using MilkiDeliveryAccess.Core.Speech;
 using Xunit;
 using Xunit.Abstractions;
@@ -204,20 +206,331 @@ namespace MilkiDeliveryAccess.Tests
         }
     }
 
+    public sealed class SpeechQueueTests
+    {
+        [Fact]
+        public void Constructor_NullEmit_ThrowsArgumentNullException()
+        {
+            Assert.Throws<ArgumentNullException>(() => new SpeechQueue(null!));
+        }
+
+        [Fact]
+        public void QueuedBurst_CoalescesViaJoinSentences_InEnglishAndThai_WithZeroStartupCutoff()
+        {
+            var emitted = new List<(string Text, bool Interrupt)>();
+            long clockMs = 1000;
+            string currentLang = "en";
+
+            var queue = new SpeechQueue(
+                emit: (text, interrupt) => { emitted.Add((text, interrupt)); return true; },
+                stop: () => true,
+                languageCodeProvider: () => currentLang,
+                clockMsProvider: () => clockMs);
+
+            // Simulate startup burst in English: mod loaded + demo popup + focus button
+            Assert.True(queue.Enqueue("Milki Delivery Access loaded.", SpeechPriority.Queued));
+            Assert.True(queue.Enqueue("Demo Notice", SpeechPriority.Queued));
+            Assert.True(queue.Enqueue("Welcome to the demo!", SpeechPriority.Queued));
+            Assert.Equal(3, queue.PendingCount);
+            Assert.Empty(emitted); // Not emitted until FlushPending
+
+            Assert.True(queue.FlushPending());
+            Assert.Equal(0, queue.PendingCount);
+            Assert.Single(emitted);
+            Assert.False(emitted[0].Interrupt); // Non-interrupting! Zero startup cutoff!
+            Assert.Equal("Milki Delivery Access loaded. Demo Notice. Welcome to the demo!", emitted[0].Text);
+            Assert.Equal(emitted[0].Text, queue.LastDispatchedText);
+
+            // Second flush on empty queue returns false
+            Assert.False(queue.FlushPending());
+
+            // Simulate startup burst in Thai: joined with spaces and ZERO ASCII periods!
+            currentLang = "th";
+            clockMs += 500;
+            Assert.True(queue.Enqueue("โหลดม็อดเรียบร้อยแล้ว.", SpeechPriority.Queued));
+            Assert.True(queue.Enqueue("จดหมายแจ้งข่าวเดโม.", SpeechPriority.Queued));
+            Assert.True(queue.Enqueue("เวลา 8:30 น.", SpeechPriority.Queued));
+            Assert.Equal(3, queue.PendingCount);
+
+            Assert.True(queue.FlushPending());
+            Assert.Equal(2, emitted.Count);
+            Assert.False(emitted[1].Interrupt);
+            Assert.Equal("โหลดม็อดเรียบร้อยแล้ว จดหมายแจ้งข่าวเดโม เวลา 8:30 น.", emitted[1].Text);
+        }
+
+        [Fact]
+        public void Interrupt_ClearsPendingQueueAndSpeaksImmediately_WithDuplicateSuppression()
+        {
+            var emitted = new List<(string Text, bool Interrupt)>();
+            long clockMs = 2000;
+
+            var queue = new SpeechQueue(
+                emit: (text, interrupt) => { emitted.Add((text, interrupt)); return true; },
+                clockMsProvider: () => clockMs,
+                duplicateSuppressionMs: 250);
+
+            Assert.True(queue.Enqueue("Stale queued line 1", SpeechPriority.Queued));
+            Assert.True(queue.Enqueue("Stale queued line 2", SpeechPriority.Queued));
+            Assert.Equal(2, queue.PendingCount);
+
+            // Interrupt discards pending queued items and speaks immediately with interrupt=true
+            Assert.True(queue.Enqueue("Play, button, 1 of 5", SpeechPriority.Interrupt));
+            Assert.Equal(0, queue.PendingCount);
+            Assert.Single(emitted);
+            Assert.Equal(("Play, button, 1 of 5", true), emitted[0]);
+
+            // Rapid duplicate within 250ms is suppressed
+            clockMs += 100;
+            Assert.False(queue.Enqueue("Play, button, 1 of 5", SpeechPriority.Interrupt));
+            Assert.Single(emitted);
+
+            // Rapid duplicate Queued when queue is empty is also suppressed
+            clockMs += 50; // elapsed = 150ms < 250ms
+            Assert.False(queue.Enqueue("Play, button, 1 of 5", SpeechPriority.Queued));
+            Assert.Equal(0, queue.PendingCount);
+
+            // Once window expires (>= 250ms), same line is spoken again
+            clockMs += 100; // elapsed = 250ms
+            Assert.True(queue.Enqueue("Play, button, 1 of 5", SpeechPriority.Interrupt));
+            Assert.Equal(2, emitted.Count);
+        }
+
+        [Fact]
+        public void HighPriority_ClearsPendingQueueAndBypassesDuplicateSuppression()
+        {
+            var emitted = new List<(string Text, bool Interrupt)>();
+            long clockMs = 5000;
+
+            var queue = new SpeechQueue(
+                emit: (text, interrupt) => { emitted.Add((text, interrupt)); return true; },
+                clockMsProvider: () => clockMs,
+                duplicateSuppressionMs: 500);
+
+            Assert.True(queue.Enqueue("Alert!", SpeechPriority.Interrupt));
+            Assert.Single(emitted);
+
+            // Enqueue pending item, then fire identical text at High priority at elapsed 0ms
+            Assert.True(queue.Enqueue("Background item", SpeechPriority.Queued));
+            Assert.Equal(1, queue.PendingCount);
+
+            Assert.True(queue.Enqueue("Alert!", SpeechPriority.High));
+            Assert.Equal(0, queue.PendingCount);
+            Assert.Equal(2, emitted.Count);
+            Assert.Equal(("Alert!", true), emitted[1]);
+
+            // allowDuplicate: true on Queued also bypasses suppression
+            Assert.True(queue.Enqueue("Repeat me", SpeechPriority.Queued));
+            Assert.False(queue.Enqueue("Repeat me", SpeechPriority.Queued)); // consecutive dedup
+            Assert.True(queue.Enqueue("Repeat me", SpeechPriority.Queued, allowDuplicate: true));
+            Assert.Equal(2, queue.PendingCount);
+        }
+
+        [Fact]
+        public void ClearQueueAndStop_BehaveDistinctlyAndResetDuplicateSuppressionOnStop()
+        {
+            var emitted = new List<(string Text, bool Interrupt)>();
+            int stopCalls = 0;
+            long clockMs = 100;
+
+            var queue = new SpeechQueue(
+                emit: (text, interrupt) => { emitted.Add((text, interrupt)); return true; },
+                stop: () => { stopCalls++; return true; },
+                clockMsProvider: () => clockMs,
+                duplicateSuppressionMs: 1000);
+
+            queue.Enqueue("Pending A", SpeechPriority.Queued);
+            queue.ClearQueue();
+            Assert.Equal(0, queue.PendingCount);
+            Assert.Equal(0, stopCalls); // ClearQueue does NOT call backend Stop!
+
+            Assert.True(queue.Enqueue("Same phrase", SpeechPriority.Interrupt));
+            Assert.False(queue.Enqueue("Same phrase", SpeechPriority.Interrupt)); // suppressed
+
+            queue.Enqueue("Pending B", SpeechPriority.Queued);
+            Assert.True(queue.Stop());
+            Assert.Equal(0, queue.PendingCount);
+            Assert.Equal(1, stopCalls);
+            Assert.Null(queue.LastDispatchedText);
+
+            // Stop cleared duplicate suppression state, so identical phrase emits immediately at elapsed 0ms
+            Assert.True(queue.Enqueue("Same phrase", SpeechPriority.Interrupt));
+            Assert.Equal(2, emitted.Count);
+        }
+
+        [Fact]
+        public void Output_EmptyWhitespaceTagOnlyAndMaxPendingCap_AreHandledCleanly()
+        {
+            var emitted = new List<(string Text, bool Interrupt)>();
+            long clockMs = 0;
+
+            var queue = new SpeechQueue(
+                emit: (text, interrupt) => { emitted.Add((text, interrupt)); return true; },
+                clockMsProvider: () => clockMs,
+                maxPendingItems: 3);
+
+            foreach (string? blank in new[] { null, "", "   ", "\t\r\n", "<b></b><color=#0000></color>" })
+            {
+                Assert.False(queue.Enqueue(blank, SpeechPriority.Queued));
+                Assert.False(queue.Enqueue(blank, SpeechPriority.Interrupt));
+                Assert.False(queue.Enqueue(blank, SpeechPriority.High));
+                Assert.False(queue.Output(blank, interrupt: true));
+                Assert.False(queue.Output(blank, interrupt: false));
+            }
+            Assert.Empty(emitted);
+            Assert.Equal(0, queue.PendingCount);
+
+            // Cap at maxPendingItems = 3 drops oldest
+            queue.Enqueue("One", SpeechPriority.Queued);
+            queue.Enqueue("Two", SpeechPriority.Queued);
+            queue.Enqueue("Three", SpeechPriority.Queued);
+            queue.Enqueue("Four", SpeechPriority.Queued);
+            Assert.Equal(3, queue.PendingCount);
+
+            // Output(interrupt: false) joins pending queued items with the new text and flushes immediately
+            Assert.True(queue.Output("Five", interrupt: false));
+            Assert.Equal(0, queue.PendingCount);
+            Assert.Single(emitted);
+            Assert.False(emitted[0].Interrupt);
+            Assert.Equal("Three. Four. Five", emitted[0].Text);
+
+            // DuplicateSuppressionMs clamps negative values to 0
+            queue.DuplicateSuppressionMs = -50;
+            Assert.Equal(0, queue.DuplicateSuppressionMs);
+            Assert.True(queue.Output("Direct", interrupt: false));
+            Assert.True(queue.Output("Direct", interrupt: false));
+            Assert.Equal(3, emitted.Count);
+
+            // LanguageCode property normalization & explicit override
+            queue.LanguageCode = "  th  ";
+            Assert.Equal("th", queue.LanguageCode);
+            queue.Enqueue("หนึ่ง.", SpeechPriority.Queued);
+            queue.Enqueue("สอง.", SpeechPriority.Queued);
+            queue.FlushPending();
+            Assert.Equal("หนึ่ง สอง", emitted[3].Text);
+
+            queue.Enqueue("First", SpeechPriority.Queued, langCode: "en");
+            queue.Enqueue("Second", SpeechPriority.Queued, langCode: "en");
+            queue.FlushPending(langCode: "en");
+            Assert.Equal("First. Second", emitted[4].Text);
+        }
+
+        [Fact]
+        public async Task MultiThreadedConcurrencyStress_NeverThrowsOrCorruptsState()
+        {
+            int emitCount = 0;
+            int stopCount = 0;
+            var queue = new SpeechQueue(
+                emit: (text, _) =>
+                {
+                    Assert.False(string.IsNullOrWhiteSpace(text));
+                    Interlocked.Increment(ref emitCount);
+                    return true;
+                },
+                stop: () =>
+                {
+                    Interlocked.Increment(ref stopCount);
+                    return true;
+                },
+                duplicateSuppressionMs: 10,
+                maxPendingItems: 16);
+
+            const int workerCount = 8;
+            const int iterationsPerWorker = 400;
+            var barrier = new Barrier(workerCount);
+            var tasks = new Task[workerCount];
+
+            for (int w = 0; w < workerCount; w++)
+            {
+                int workerId = w;
+                tasks[w] = Task.Run(() =>
+                {
+                    barrier.SignalAndWait();
+                    for (int i = 0; i < iterationsPerWorker; i++)
+                    {
+                        int op = (workerId + i) % 8;
+                        switch (op)
+                        {
+                            case 0:
+                            case 1:
+                                queue.Enqueue($"Worker {workerId} queued {i}", SpeechPriority.Queued, (i & 1) == 0 ? "en" : "th");
+                                break;
+                            case 2:
+                                queue.Enqueue($"Worker {workerId} interrupt {i}", SpeechPriority.Interrupt);
+                                break;
+                            case 3:
+                                queue.Enqueue($"Worker {workerId} high {i}", SpeechPriority.High);
+                                break;
+                            case 4:
+                                queue.Output($"Worker {workerId} out {i}", interrupt: (i & 1) == 0);
+                                break;
+                            case 5:
+                                queue.FlushPending((i & 1) == 0 ? "en" : "th");
+                                break;
+                            case 6:
+                                queue.ClearQueue();
+                                break;
+                            case 7:
+                                if (i % 16 == 0)
+                                {
+                                    queue.Stop();
+                                }
+                                else
+                                {
+                                    _ = queue.PendingCount;
+                                    _ = queue.LastDispatchedText;
+                                }
+                                break;
+                        }
+                    }
+                });
+            }
+
+            await Task.WhenAll(tasks);
+
+            Assert.True(emitCount > 0);
+            Assert.True(stopCount > 0);
+            Assert.True(queue.Stop());
+            Assert.Equal(0, queue.PendingCount);
+            Assert.Null(queue.LastDispatchedText);
+        }
+    }
+
     public sealed class FakeSpeechBackendTests
     {
         private sealed class FakeSpeechBackend : ISpeechBackend
         {
             private readonly List<string> _history = new List<string>();
+            private readonly SpeechQueue _queue;
             private bool _disposed;
 
-            public string ActiveBackendName { get; private set; } = "FakeScreenReader";
-            public bool IsAvailable { get; private set; }
-            public bool IsScreenReaderBackend => true;
+            public string ActiveBackendName { get; set; } = "NVDA";
+            public bool IsAvailable { get; set; }
+            public bool IsScreenReaderBackend { get; set; } = true;
+            public bool ScreenReaderAvailableForUpgrade { get; set; }
             public string? LastSpokenText => _history.Count > 0 ? _history[_history.Count - 1] : null;
             public List<string> BrailleLog { get; } = new List<string>();
             public int StopCount { get; private set; }
             public int RefreshCount { get; private set; }
+            public int RecreateCount { get; private set; }
+            public int PendingCount => _queue.PendingCount;
+
+            public FakeSpeechBackend()
+            {
+                _queue = new SpeechQueue(
+                    emit: (text, _) =>
+                    {
+                        if (_disposed || !IsAvailable) return false;
+                        _history.Add(text);
+                        return true;
+                    },
+                    stop: () =>
+                    {
+                        if (_disposed || !IsAvailable) return false;
+                        StopCount++;
+                        return true;
+                    },
+                    duplicateSuppressionMs: 0);
+            }
 
             public bool Initialize(string? dllSearchDir = null)
             {
@@ -226,10 +539,39 @@ namespace MilkiDeliveryAccess.Tests
                 return true;
             }
 
-            public bool RefreshBackend()
+            public bool RefreshBackend() => RefreshBackend(onlyIfUnavailableOrFallback: false);
+
+            public bool RefreshBackend(bool onlyIfUnavailableOrFallback)
             {
                 if (_disposed) return false;
                 RefreshCount++;
+
+                if (onlyIfUnavailableOrFallback && IsAvailable)
+                {
+                    if (IsScreenReaderBackend)
+                    {
+                        // Leave active dedicated screen reader completely untouched without calling Stop!
+                        return true;
+                    }
+
+                    if (!ScreenReaderAvailableForUpgrade)
+                    {
+                        // Keep fallback engine active without interrupting ongoing speech.
+                        return true;
+                    }
+
+                    StopCount++;
+                    RecreateCount++;
+                    ActiveBackendName = "NVDA";
+                    IsScreenReaderBackend = true;
+                    return true;
+                }
+
+                if (IsAvailable)
+                {
+                    StopCount++;
+                }
+                RecreateCount++;
                 IsAvailable = true;
                 return true;
             }
@@ -243,30 +585,28 @@ namespace MilkiDeliveryAccess.Tests
                 return true;
             }
 
-            public bool Output(string text, bool interrupt = true)
-            {
-                if (_disposed || !IsAvailable || string.IsNullOrWhiteSpace(text)) return false;
-                _history.Add(text);
-                return true;
-            }
+            public bool Output(string text, bool interrupt = true) => _queue.Output(text, interrupt);
 
-            public bool Stop()
-            {
-                if (_disposed || !IsAvailable) return false;
-                StopCount++;
-                return true;
-            }
+            public bool Enqueue(string text, SpeechPriority priority = SpeechPriority.Queued, string? langCode = null)
+                => _queue.Enqueue(text, priority, langCode);
+
+            public bool FlushPending(string? langCode = null) => _queue.FlushPending(langCode);
+
+            public void ClearQueue() => _queue.ClearQueue();
+
+            public bool Stop() => _queue.Stop();
 
             public bool RepeatLast()
             {
                 string? last = LastSpokenText;
-                return last != null && Output(last, interrupt: true);
+                return last != null && _queue.Enqueue(last, SpeechPriority.High, allowDuplicate: true);
             }
 
             public IReadOnlyList<string> GetHistory() => _history.AsReadOnly();
 
             public void Dispose()
             {
+                _queue.ClearQueue();
                 _disposed = true;
                 IsAvailable = false;
                 ActiveBackendName = "None";
@@ -274,27 +614,124 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
-        public void FakeISpeechBackend_SupportsFullLifecycleAndHistory()
+        public void FakeISpeechBackend_SupportsFullV110LifecycleAndQueueContract()
         {
-            using ISpeechBackend speech = new FakeSpeechBackend();
+            using var fake = new FakeSpeechBackend();
+            ISpeechBackend speech = fake;
+
             Assert.False(speech.IsAvailable);
             Assert.True(speech.Initialize());
             Assert.True(speech.IsAvailable);
             Assert.True(speech.IsScreenReaderBackend);
-            Assert.Equal("FakeScreenReader", speech.ActiveBackendName);
+            Assert.Equal("NVDA", speech.ActiveBackendName);
 
             Assert.True(speech.Output("Main Menu"));
             Assert.True(speech.Speak("สวัสดีชาวบ้าน"));
             Assert.True(speech.Braille("Day 1"));
             Assert.Equal("สวัสดีชาวบ้าน", speech.LastSpokenText);
             Assert.True(speech.RepeatLast());
+
+            // Queue burst + flush
+            Assert.True(speech.Enqueue("Mod loaded.", SpeechPriority.Queued, "en"));
+            Assert.True(speech.Enqueue("Demo Notice", SpeechPriority.Queued, "en"));
+            Assert.Equal(2, fake.PendingCount);
+            Assert.True(speech.FlushPending("en"));
+            Assert.Equal(0, fake.PendingCount);
+            Assert.Equal("Mod loaded. Demo Notice", speech.LastSpokenText);
+
+            // ClearQueue discards pending without stopping backend
+            int stopsBeforeClear = fake.StopCount;
+            Assert.True(speech.Enqueue("Will discard", SpeechPriority.Queued, "en"));
+            speech.ClearQueue();
+            Assert.Equal(0, fake.PendingCount);
+            Assert.Equal(stopsBeforeClear, fake.StopCount);
+
+            // Stop clears pending AND stops backend
+            Assert.True(speech.Enqueue("Will stop", SpeechPriority.Queued, "en"));
             Assert.True(speech.Stop());
-            Assert.True(speech.RefreshBackend());
-            Assert.Equal(3, speech.GetHistory().Count);
+            Assert.Equal(0, fake.PendingCount);
+            Assert.Equal(stopsBeforeClear + 1, fake.StopCount);
+
+            Assert.Equal(4, speech.GetHistory().Count);
 
             speech.Dispose();
             Assert.False(speech.IsAvailable);
             Assert.False(speech.Output("After dispose"));
+            Assert.False(speech.RefreshBackend(onlyIfUnavailableOrFallback: true));
+        }
+
+        [Fact]
+        public void RefreshBackend_OnlyIfUnavailableOrFallback_DoesNotStopActiveDedicatedScreenReader()
+        {
+            using var fake = new FakeSpeechBackend { ActiveBackendName = "NVDA", IsScreenReaderBackend = true };
+            Assert.True(fake.Initialize());
+
+            // Active dedicated screen reader: must NOT stop or recreate!
+            Assert.True(fake.RefreshBackend(onlyIfUnavailableOrFallback: true));
+            Assert.Equal(0, fake.StopCount);
+            Assert.Equal(0, fake.RecreateCount);
+            Assert.Equal("NVDA", fake.ActiveBackendName);
+
+            // Explicit unconditional RefreshBackend() DOES stop & recreate (e.g. F5 manual reconnect)
+            Assert.True(fake.RefreshBackend(onlyIfUnavailableOrFallback: false));
+            Assert.Equal(1, fake.StopCount);
+            Assert.Equal(1, fake.RecreateCount);
+
+            // Fallback engine (e.g. OneCore): without new SR available, stays uninterrupted
+            fake.ActiveBackendName = "OneCore";
+            fake.IsScreenReaderBackend = false;
+            fake.ScreenReaderAvailableForUpgrade = false;
+            Assert.True(fake.RefreshBackend(onlyIfUnavailableOrFallback: true));
+            Assert.Equal(1, fake.StopCount);
+            Assert.Equal(1, fake.RecreateCount);
+
+            // Fallback engine: when dedicated SR becomes available, upgrades cleanly
+            fake.ScreenReaderAvailableForUpgrade = true;
+            Assert.True(fake.RefreshBackend(onlyIfUnavailableOrFallback: true));
+            Assert.True(fake.IsScreenReaderBackend);
+            Assert.Equal("NVDA", fake.ActiveBackendName);
+            Assert.Equal(2, fake.RecreateCount);
+        }
+
+        [Fact]
+        public void PrismSpeechService_RefreshBackend_GuardLeavesActiveDedicatedScreenReaderUntouched()
+        {
+            // Verify PrismSpeechService's internal screen-reader guard directly without triggering native calls:
+            // When _context != 0, _backend != 0, and IsScreenReader is set, RefreshBackend(true) must return true
+            // immediately without touching prism_backend_stop or freeing _backend.
+            using var service = new PrismSpeechService();
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            IntPtr sentinelContext = new IntPtr(0x1234);
+            IntPtr sentinelBackend = new IntPtr(0x5678);
+
+            typeof(PrismSpeechService).GetField("_context", flags)!.SetValue(service, sentinelContext);
+            typeof(PrismSpeechService).GetField("_backend", flags)!.SetValue(service, sentinelBackend);
+            typeof(PrismSpeechService).GetField("_features", flags)!.SetValue(service, PrismBackendFeature.IsScreenReader);
+            typeof(PrismSpeechService).GetField("_activeBackendName", flags)!.SetValue(service, "NVDA");
+
+            try
+            {
+                Assert.True(service.IsAvailable);
+                Assert.True(service.IsScreenReaderBackend);
+
+                // If RefreshBackend(true) tried to call prism_backend_stop on sentinelBackend, it would throw/crash.
+                Assert.True(service.RefreshBackend(onlyIfUnavailableOrFallback: true));
+                Assert.Equal(sentinelBackend, (IntPtr)typeof(PrismSpeechService).GetField("_backend", flags)!.GetValue(service)!);
+                Assert.Equal("NVDA", service.ActiveBackendName);
+
+                // Also verify name-based dedicated screen reader detection (when feature bit is absent, e.g. UIA/Narrator)
+                typeof(PrismSpeechService).GetField("_features", flags)!.SetValue(service, PrismBackendFeature.None);
+                typeof(PrismSpeechService).GetField("_activeBackendName", flags)!.SetValue(service, "UIA (Narrator)");
+                Assert.True(service.IsScreenReaderBackend);
+                Assert.True(service.RefreshBackend(onlyIfUnavailableOrFallback: true));
+                Assert.Equal(sentinelBackend, (IntPtr)typeof(PrismSpeechService).GetField("_backend", flags)!.GetValue(service)!);
+            }
+            finally
+            {
+                // Zero sentinel pointers before Dispose so CleanupNativeLocked does not call native free.
+                typeof(PrismSpeechService).GetField("_backend", flags)!.SetValue(service, IntPtr.Zero);
+                typeof(PrismSpeechService).GetField("_context", flags)!.SetValue(service, IntPtr.Zero);
+            }
         }
     }
 
@@ -328,10 +765,31 @@ namespace MilkiDeliveryAccess.Tests
             Assert.False(service.Stop());
             Assert.False(service.RepeatLast());
 
+            // Enqueue / FlushPending / ClearQueue work safely even without native DLL
+            service.LanguageCode = "en";
+            Assert.True(service.Enqueue("First part.", SpeechPriority.Queued));
+            Assert.True(service.Enqueue("Second part.", SpeechPriority.Queued));
+            Assert.Equal(2, service.PendingQueueCount);
+            Assert.False(service.FlushPending()); // emit returns false without native backend, still records coalesced history
+            Assert.Equal(0, service.PendingQueueCount);
+            Assert.Equal("First part. Second part.", service.LastSpokenText);
+
+            service.LanguageCode = "th";
+            Assert.True(service.Enqueue("เมนูหลัก.", SpeechPriority.Queued));
+            Assert.True(service.Enqueue("เล่นเกม.", SpeechPriority.Queued));
+            service.FlushPending();
+            Assert.Equal("เมนูหลัก เล่นเกม", service.LastSpokenText);
+
+            Assert.True(service.Enqueue("To discard", SpeechPriority.Queued));
+            service.ClearQueue();
+            Assert.Equal(0, service.PendingQueueCount);
+
             var history = service.GetHistory();
-            Assert.Equal(2, history.Count);
+            Assert.Equal(4, history.Count);
             Assert.Equal("Welcome to Nodoka Fields!", history[0]);
             Assert.Equal("สวัสดี", history[1]);
+            Assert.Equal("First part. Second part.", history[2]);
+            Assert.Equal("เมนูหลัก เล่นเกม", history[3]);
         }
 
         [Fact]
@@ -371,6 +829,7 @@ namespace MilkiDeliveryAccess.Tests
             Assert.False(service.IsAvailable);
             Assert.False(service.Initialize());
             Assert.False(service.RefreshBackend());
+            Assert.False(service.RefreshBackend(onlyIfUnavailableOrFallback: true));
             Assert.False(service.Stop());
         }
 
@@ -416,21 +875,35 @@ namespace MilkiDeliveryAccess.Tests
             {
                 Assert.True(service.IsAvailable);
                 Assert.NotEqual("None", service.ActiveBackendName);
+
+                // Safe refresh must preserve an active backend cleanly
+                string nameBefore = service.ActiveBackendName;
+                bool wasScreenReader = service.IsScreenReaderBackend;
+                Assert.True(service.RefreshBackend(onlyIfUnavailableOrFallback: true));
+                Assert.True(service.IsAvailable);
+                if (wasScreenReader)
+                {
+                    Assert.Equal(nameBefore, service.ActiveBackendName);
+                }
             }
 
-            // Exercise English and Thai UTF-8 marshaling without crash or corruption.
+            // Exercise English and Thai UTF-8 marshaling + queued coalescing without crash or corruption.
+            service.LanguageCode = "en";
             service.Output("Milki Delivery Access live probe.", interrupt: true);
             service.Stop();
+
+            service.LanguageCode = "th";
             service.Output("ทดสอบภาษาไทย มิลกี้ เดลิเวอรี วันที่ 1", interrupt: true);
             service.Stop();
             Assert.Equal("ทดสอบภาษาไทย มิลกี้ เดลิเวอรี วันที่ 1", service.LastSpokenText);
 
-            // Verify RepeatLast works without crashing and preserves last utterance.
+            // Verify RepeatLast works without crashing (High priority bypasses duplicate suppression) and preserves last utterance.
             service.RepeatLast();
             service.Stop();
             Assert.Equal("ทดสอบภาษาไทย มิลกี้ เดลิเวอรี วันที่ 1", service.LastSpokenText);
 
             // Exercise ring buffer cap of 30 entries cleanly.
+            service.LanguageCode = "en";
             for (int i = 1; i <= 32; i++)
             {
                 service.Output($"Probe item {i}", interrupt: true);
@@ -442,7 +915,7 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Equal("Probe item 3", history[0]);
             Assert.Equal("Probe item 32", history[29]);
 
-            // Verify RefreshBackend and clean Dispose.
+            // Verify explicit RefreshBackend and clean Dispose.
             service.RefreshBackend();
             service.Stop();
             service.Dispose();

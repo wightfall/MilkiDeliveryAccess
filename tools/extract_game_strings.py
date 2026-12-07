@@ -3,14 +3,16 @@
 Extract and categorize all English text strings from Milki Delivery Demo's
 Unity data bundle (data.unity3d) and decompiled C# source files.
 
-Produces a deduplicated, categorized JSON file suitable for localization
-auditing and accessibility mod translation dictionaries.
+Produces a deduplicated, categorized JSON file (and optionally a canonical
+plain-text .txt locale template) suitable for localization auditing and
+accessibility mod translation dictionaries.
 
 Usage:
     python extract_game_strings.py \
         --data "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Milki Delivery Demo\\MilkiDelivery_Data\\data.unity3d" \
         --source "C:\\Users\\User\\MDAccess-work\\decompiled-source" \
-        --out "C:\\Users\\User\\MDAccess-work\\docs\\extracted-game-strings.json"
+        --out "C:\\Users\\User\\MDAccess-work\\docs\\extracted-game-strings.json" \
+        --out-txt "C:\\Users\\User\\MDAccess-work\\MilkiDeliveryAccess\\locales\\game_en_template.txt"
 """
 
 from __future__ import annotations
@@ -660,6 +662,115 @@ def extract_from_unity3d(data_path: Path, source_dir: Path) -> dict[str, Any]:
     return output
 
 
+def escape_locale_txt(text: str) -> str:
+    """
+    Escape a key or value for the canonical plain-text .txt locale format:
+      \\\\ -> \\, \\n -> LF, \\r -> CR, \\t -> TAB, \\= -> =, \\# -> #,
+      and \\s for leading/trailing ASCII spaces so real spaces survive trimming.
+    """
+    if not text:
+        return ""
+
+    # Determine leading and trailing space spans before escaping
+    lead = 0
+    while lead < len(text) and text[lead] == " ":
+        lead += 1
+    trail = 0
+    if lead < len(text):
+        while trail < len(text) - lead and text[len(text) - 1 - trail] == " ":
+            trail += 1
+
+    out: list[str] = []
+    end_mid = len(text) - trail
+    for idx, ch in enumerate(text):
+        if idx < lead or idx >= end_mid:
+            out.append(r"\s")
+        elif ch == "\\":
+            out.append(r"\\")
+        elif ch == "\n":
+            out.append(r"\n")
+        elif ch == "\r":
+            out.append(r"\r")
+        elif ch == "\t":
+            out.append(r"\t")
+        elif ch == "=":
+            out.append(r"\=")
+        elif ch == "#":
+            out.append(r"\#")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def unescape_locale_txt(text: str) -> str:
+    """Inverse of escape_locale_txt for roundtrip verification and parsing."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt == "\\":
+                out.append("\\")
+            elif nxt == "n":
+                out.append("\n")
+            elif nxt == "r":
+                out.append("\r")
+            elif nxt == "t":
+                out.append("\t")
+            elif nxt == "=":
+                out.append("=")
+            elif nxt == "#":
+                out.append("#")
+            elif nxt == "s":
+                out.append(" ")
+            else:
+                raise ValueError(f"Unknown escape sequence: \\{nxt}")
+            i += 2
+        elif ch == "\\":
+            raise ValueError("Dangling trailing backslash in locale line")
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def write_locale_txt_template(result: dict[str, Any], out_txt_path: Path) -> int:
+    """
+    Export deduplicated extracted strings as a UTF-8 (no BOM), LF plain-text .txt
+    locale template using canonical `<escaped-key> = <escaped-value>` lines.
+    """
+    lines: list[str] = [
+        "# Milki Delivery Access - Extracted Game Strings Locale Template",
+        "# Format: <escaped-key> = <escaped-value> (UTF-8 without BOM, LF)",
+        "# Escapes: \\\\ (backslash), \\n (LF), \\r (CR), \\t (TAB), \\= (=), \\# (#), \\s (leading/trailing space)",
+        "# Replace the right-hand side of each line with your translation.",
+        "",
+    ]
+    seen: set[str] = set()
+    written = 0
+    for cat, entries in result["categories"].items():
+        cat_lines: list[str] = []
+        for entry in entries:
+            text = entry["text"]
+            if text in seen:
+                continue
+            seen.add(text)
+            esc = escape_locale_txt(text)
+            cat_lines.append(f"{esc} = {esc}")
+            written += 1
+        if cat_lines:
+            lines.append(f"# --- {cat} ({len(cat_lines)}) ---")
+            lines.extend(cat_lines)
+            lines.append("")
+
+    out_txt_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_txt_path.open("w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines))
+    return written
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Extract all game strings from Milki Delivery Demo.")
     parser.add_argument(
@@ -677,6 +788,11 @@ def main() -> None:
         default=r"C:\Users\User\MDAccess-work\docs\extracted-game-strings.json",
         help="Output JSON file path",
     )
+    parser.add_argument(
+        "--out-txt",
+        default=None,
+        help="Optional output path for canonical plain-text .txt locale template (UTF-8 no BOM, LF)",
+    )
     args = parser.parse_args()
 
     result = extract_from_unity3d(Path(args.data), Path(args.source))
@@ -691,6 +807,11 @@ def main() -> None:
         print(f"  {cat}: {cnt}")
     print(f"Total category entries: {meta['total_category_entries']}")
     print(f"Total unique strings across all categories: {meta['total_unique_strings_across_all_categories']}")
+
+    if args.out_txt:
+        out_txt_path = Path(args.out_txt)
+        txt_count = write_locale_txt_template(result, out_txt_path)
+        print(f"Wrote {out_txt_path} ({txt_count} unique .txt locale entries)")
 
 
 if __name__ == "__main__":

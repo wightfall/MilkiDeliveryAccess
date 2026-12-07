@@ -1,5 +1,6 @@
 using System;
 using MilkiDeliveryAccess.Core.Localization;
+using MilkiDeliveryAccess.Core.Text;
 
 namespace MilkiDeliveryAccess.Core.Help
 {
@@ -11,15 +12,15 @@ namespace MilkiDeliveryAccess.Core.Help
         public static string GetScreenName(ScreenId screen, LocalizationManager loc)
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
-            return loc.T(GetScreenNameKey(screen));
+            return TextSanitizer.NormalizeForSpeech(loc.T(GetScreenNameKey(screen)), loc.CurrentLanguage);
         }
 
         public static string GetContextHelp(ScreenId screen, LocalizationManager loc)
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
             string screenName = GetScreenName(screen, loc);
-            string body = loc.T(GetHelpBodyKey(screen));
-            return loc.T("help.f1_format", screenName, body);
+            string body = TextSanitizer.NormalizeForSpeech(loc.T(GetHelpBodyKey(screen)), loc.CurrentLanguage);
+            return TextSanitizer.JoinSentences(loc.CurrentLanguage, screenName, body);
         }
 
         public static string GetScreenNameKey(ScreenId screen) => screen switch
@@ -46,6 +47,9 @@ namespace MilkiDeliveryAccess.Core.Help
             ScreenId.DeliveryReceipt => "screen.DeliveryReceipt.name",
             ScreenId.NightSummary => "screen.NightSummary.name",
             ScreenId.HelpBrowser => "screen.HelpBrowser.name",
+            ScreenId.ModSettings => "screen.ModSettings.name",
+            ScreenId.WorldScanner => "screen.WorldScanner.name",
+            ScreenId.MenuTransition => "screen.MenuTransition.name",
             _ => "screen.Unknown.name"
         };
 
@@ -73,6 +77,9 @@ namespace MilkiDeliveryAccess.Core.Help
             ScreenId.DeliveryReceipt => "screen.DeliveryReceipt.help",
             ScreenId.NightSummary => "screen.NightSummary.help",
             ScreenId.HelpBrowser => "screen.HelpBrowser.help",
+            ScreenId.ModSettings => "screen.ModSettings.help",
+            ScreenId.WorldScanner => "screen.WorldScanner.help",
+            ScreenId.MenuTransition => "screen.MenuTransition.help",
             _ => "screen.Unknown.help"
         };
     }

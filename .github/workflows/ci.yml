@@ -33,48 +33,155 @@ jobs:
       - name: Run unit tests
         run: dotnet test tests/MilkiDeliveryAccess.Tests/MilkiDeliveryAccess.Tests.csproj -c Release --no-build --verbosity normal
 
-      - name: Validate JSON localization files (UTF-8 & EN/TH key parity)
+      - name: Validate plain-text .txt localization files (UTF-8, format, parity & punctuation)
         shell: python
         run: |
-          import json, pathlib, sys
+          import pathlib, re, sys
 
           root = pathlib.Path('.')
-          json_files = list(root.glob('locales/*.json')) + list(root.glob('src/MilkiDeliveryAccess.Core/Resources/*.json'))
-          if not json_files:
-              print('No localization JSON files found yet; skipping parity check.')
-              sys.exit(0)
+          required_files = [
+              root / 'locales' / 'mod_en.txt',
+              root / 'locales' / 'mod_th.txt',
+              root / 'locales' / 'game_th.txt',
+              root / 'src' / 'MilkiDeliveryAccess.Core' / 'Resources' / 'mod_en.txt',
+              root / 'src' / 'MilkiDeliveryAccess.Core' / 'Resources' / 'mod_th.txt',
+          ]
+          extra_files = sorted(
+              p for p in root.glob('locales/*.txt')
+              if p not in required_files
+          )
+
+          errors = []
+
+          def find_first_unescaped_eq(line: str) -> int:
+              i = 0
+              n = len(line)
+              while i < n:
+                  ch = line[i]
+                  if ch == '\\':
+                      i += 2
+                      continue
+                  if ch == '=':
+                      return i
+                  i += 1
+              return -1
+
+          def unescape(text: str) -> str:
+              out = []
+              i = 0
+              n = len(text)
+              while i < n:
+                  ch = text[i]
+                  if ch == '\\':
+                      if i + 1 >= n:
+                          raise ValueError('dangling trailing backslash')
+                      nxt = text[i + 1]
+                      mapping = {'\\': '\\', 'n': '\n', 'r': '\r', 't': '\t', '=': '=', '#': '#', 's': ' '}
+                      if nxt not in mapping:
+                          raise ValueError(f'unknown escape sequence \\{nxt}')
+                      out.append(mapping[nxt])
+                      i += 2
+                  else:
+                      out.append(ch)
+                      i += 1
+              return ''.join(out)
+
+          def parse_locale_txt(path: pathlib.Path):
+              raw = path.read_bytes()
+              if raw.startswith(b'\xef\xbb\xbf'):
+                  errors.append(f'{path}: contains UTF-8 BOM (must be UTF-8 without BOM)')
+              try:
+                  content = raw.decode('utf-8')
+              except UnicodeDecodeError as exc:
+                  errors.append(f'{path}: invalid UTF-8: {exc}')
+                  return {}
+
+              entries = {}
+              for lineno, line in enumerate(content.splitlines(), start=1):
+                  stripped = line.strip()
+                  if not stripped or stripped.startswith('#'):
+                      continue
+                  eq_idx = find_first_unescaped_eq(line)
+                  if eq_idx < 0:
+                      errors.append(f'{path}:{lineno}: missing unescaped "=" separator')
+                      continue
+                  raw_key = line[:eq_idx].strip(' \t')
+                  raw_val = line[eq_idx + 1:].strip(' \t')
+                  try:
+                      key = unescape(raw_key)
+                      val = unescape(raw_val)
+                  except ValueError as exc:
+                      errors.append(f'{path}:{lineno}: {exc}')
+                      continue
+                  if not key:
+                      errors.append(f'{path}:{lineno}: empty key')
+                      continue
+                  if not val.strip():
+                      errors.append(f'{path}:{lineno}: empty value for key "{key}"')
+                      continue
+                  if key in entries:
+                      errors.append(f'{path}:{lineno}: duplicate key "{key}"')
+                      continue
+                  entries[key] = val
+              return entries
 
           parsed = {}
-          errors = []
-          for f in sorted(json_files):
-              raw = f.read_bytes()
-              if raw.startswith(b'\xef\xbb\xbf'):
-                  errors.append(f'{f}: contains UTF-8 BOM (must be UTF-8 without BOM)')
-              try:
-                  data = json.loads(raw.decode('utf-8'))
-              except Exception as exc:
-                  errors.append(f'{f}: invalid UTF-8 JSON: {exc}')
+          for path in required_files + extra_files:
+              if not path.exists():
+                  errors.append(f'{path}: required localization file is missing')
                   continue
-              if not isinstance(data, dict):
-                  errors.append(f'{f}: top-level JSON must be an object')
-                  continue
-              empty_vals = [k for k, v in data.items() if not isinstance(v, str) or not v.strip()]
-              if empty_vals:
-                  errors.append(f'{f}: {len(empty_vals)} empty/non-string values (e.g. {empty_vals[:5]})')
-              parsed[f.name] = (f, data)
-              print(f'OK: {f} ({len(data)} keys)')
+              data = parse_locale_txt(path)
+              parsed[path] = data
+              print(f'OK: {path} ({len(data)} entries)')
 
-          if 'mod_en.json' in parsed and 'mod_th.json' in parsed:
-              en_keys = set(parsed['mod_en.json'][1].keys())
-              th_keys = set(parsed['mod_th.json'][1].keys())
+          placeholder_re = re.compile(r'\{(\d+)(?:[^}]*)\}')
+          double_dot_re = re.compile(r'(?<!\.)\.\.(?!\.)')
+
+          def check_pair(en_path: pathlib.Path, th_path: pathlib.Path):
+              if en_path not in parsed or th_path not in parsed:
+                  return
+              en_data = parsed[en_path]
+              th_data = parsed[th_path]
+              en_keys = set(en_data.keys())
+              th_keys = set(th_data.keys())
               missing_th = sorted(en_keys - th_keys)
               extra_th = sorted(th_keys - en_keys)
               if missing_th:
-                  errors.append(f'mod_th.json missing {len(missing_th)} keys from mod_en.json: {missing_th[:10]}')
+                  errors.append(f'{th_path}: missing {len(missing_th)} keys from {en_path}: {missing_th[:10]}')
               if extra_th:
-                  errors.append(f'mod_th.json has {len(extra_th)} extra keys not in mod_en.json: {extra_th[:10]}')
+                  errors.append(f'{th_path}: has {len(extra_th)} extra keys not in {en_path}: {extra_th[:10]}')
+              for k in sorted(en_keys & th_keys):
+                  en_ph = sorted(placeholder_re.findall(en_data[k]))
+                  th_ph = sorted(placeholder_re.findall(th_data[k]))
+                  if en_ph != th_ph:
+                      errors.append(f'Placeholder mismatch for "{k}" between {en_path} ({en_ph}) and {th_path} ({th_ph})')
+              for k, v in en_data.items():
+                  if double_dot_re.search(v):
+                      errors.append(f'{en_path}: accidental double period ".." in key "{k}": {v!r}')
+              if not missing_th and not extra_th:
+                  print(f'Parity OK: {en_path} <-> {th_path} ({len(en_keys)} keys)')
+
+          loc_en = root / 'locales' / 'mod_en.txt'
+          loc_th = root / 'locales' / 'mod_th.txt'
+          res_en = root / 'src' / 'MilkiDeliveryAccess.Core' / 'Resources' / 'mod_en.txt'
+          res_th = root / 'src' / 'MilkiDeliveryAccess.Core' / 'Resources' / 'mod_th.txt'
+          game_th = root / 'locales' / 'game_th.txt'
+
+          check_pair(loc_en, loc_th)
+          check_pair(res_en, res_th)
+
+          for a, b in [(loc_en, res_en), (loc_th, res_th)]:
+              if a in parsed and b in parsed:
+                  if parsed[a] != parsed[b]:
+                      errors.append(f'Out of sync: {a} and {b} differ!')
+                  else:
+                      print(f'Sync OK: {a} == {b}')
+
+          if game_th in parsed:
+              if len(parsed[game_th]) < 944:
+                  errors.append(f'{game_th}: expected >= 944 entries, found {len(parsed[game_th])}')
               else:
-                  print(f'Parity OK: mod_en.json <-> mod_th.json ({len(en_keys)} keys)')
+                  print(f'Game catalog OK: {game_th} ({len(parsed[game_th])} entries >= 944)')
 
           if errors:
               for e in errors:

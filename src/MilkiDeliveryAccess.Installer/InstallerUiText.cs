@@ -7,7 +7,7 @@ namespace MilkiDeliveryAccess.Installer
 {
     /// <summary>
     /// Bilingual EN/TH UI text helper for the Installer.
-    /// Delegates standard keys to LocalizationManager (mod_en.json / mod_th.json) and provides
+    /// Delegates standard keys to LocalizationManager (mod_en.txt / mod_th.txt) and provides
     /// clean bilingual labels/mnemonics for Installer-specific controls and dialogs.
     /// </summary>
     internal sealed class InstallerUiText
@@ -23,6 +23,10 @@ namespace MilkiDeliveryAccess.Installer
         public bool IsThai => string.Equals(_loc.CurrentLanguage, "th", StringComparison.OrdinalIgnoreCase);
 
         public string T(string key, params object[] args) => _loc.T(key, args);
+
+        public string JoinSentences(params string?[]? parts) => _loc.JoinSentences(parts);
+
+        public string NormalizeForSpeech(string? text) => _loc.NormalizeForSpeech(text);
 
         public string Bi(string en, string th, params object[] args)
         {
@@ -120,7 +124,10 @@ namespace MilkiDeliveryAccess.Installer
             "  Alt+G             Launch Milki Delivery.\r\n\r\n" +
             "Editions:\r\n" +
             "  - Milki Delivery Demo (Steam AppID 4694360): Supported.\r\n" +
-            "  - Milki Delivery Full (Steam AppID 4259360): Ready for future release.\r\n",
+            "  - Milki Delivery Full (Steam AppID 4259360): Ready for future release.\r\n\r\n" +
+            "Locales:\r\n" +
+            "  Canonical plain-text UTF-8 locale files live in locales\\ (mod_en.txt, mod_th.txt, game_th.txt).\r\n" +
+            "  Drop custom mod_<code>.txt / game_<code>.txt files there to add community languages.\r\n",
             "คู่มือการใช้งานและปุ่มลัด — ตัวติดตั้ง Milki Delivery Access\r\n" +
             "========================================================================\r\n\r\n" +
             "การเลื่อนโฟกัส:\r\n" +
@@ -144,7 +151,10 @@ namespace MilkiDeliveryAccess.Installer
             "  Alt+G             เปิดเกม Milki Delivery\r\n\r\n" +
             "เวอร์ชันที่รองรับ:\r\n" +
             "  - Milki Delivery Demo (Steam AppID 4694360): รองรับแล้ว\r\n" +
-            "  - Milki Delivery เวอร์ชันเต็ม (Steam AppID 4259360): เตรียมพร้อมสำหรับรุ่นถัดไป\r\n");
+            "  - Milki Delivery เวอร์ชันเต็ม (Steam AppID 4259360): เตรียมพร้อมสำหรับรุ่นถัดไป\r\n\r\n" +
+            "ไฟล์ภาษา (Locales):\r\n" +
+            "  ใช้ไฟล์ข้อความธรรมดา UTF-8 ในโฟลเดอร์ locales\\ (mod_en.txt, mod_th.txt, game_th.txt)\r\n" +
+            "  สามารถเพิ่มภาษาอื่นได้โดยวางไฟล์ mod_<รหัส>.txt และ game_<รหัส>.txt ในโฟลเดอร์ดังกล่าว\r\n");
 
         public string ReleaseNotesTitle => Bi("GitHub Release Notes", "รายละเอียดเวอร์ชันบน GitHub");
         public string BtnOpenGitHub => Bi("&Open Release Page in Browser", "เปิดหน้า Release ในเบราว์เซอร์ (&O)");

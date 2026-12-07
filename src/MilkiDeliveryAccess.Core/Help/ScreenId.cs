@@ -1,7 +1,8 @@
 namespace MilkiDeliveryAccess.Core.Help
 {
     /// <summary>
-    /// All 20 verified game screens/modals/states in Milki Delivery Demo plus the mod Help Browser.
+    /// All verified game screens/modals/states in Milki Delivery Demo plus mod overlay screens
+    /// (Help Browser, Mod Settings, World Scanner).
     /// </summary>
     public enum ScreenId
     {
@@ -27,6 +28,9 @@ namespace MilkiDeliveryAccess.Core.Help
         FarmCow = 19,
         DeliveryReceipt = 20,
         NightSummary = 21,
-        HelpBrowser = 22
+        HelpBrowser = 22,
+        ModSettings = 23,
+        WorldScanner = 24,
+        MenuTransition = 25
     }
 }

@@ -16,9 +16,13 @@ namespace MilkiDeliveryAccess.Core.Speech
 
         bool Initialize(string? dllSearchDir = null);
         bool RefreshBackend();
+        bool RefreshBackend(bool onlyIfUnavailableOrFallback);
         bool Speak(string text, bool interrupt = true);
         bool Braille(string text);
         bool Output(string text, bool interrupt = true);
+        bool Enqueue(string text, SpeechPriority priority = SpeechPriority.Queued, string? langCode = null);
+        bool FlushPending(string? langCode = null);
+        void ClearQueue();
         bool Stop();
         bool RepeatLast();
         IReadOnlyList<string> GetHistory();

@@ -65,15 +65,17 @@ namespace MilkiDeliveryAccess.Installer
 
             AcceptButton = _btnClose;
             CancelButton = _btnClose;
+            ActiveControl = _txtHelp;
 
             Shown += (_, _) =>
             {
+                ActiveControl = _txtHelp;
                 _txtHelp.SelectionStart = 0;
                 _txtHelp.SelectionLength = 0;
                 _txtHelp.Focus();
-                speech.Output(ui.Bi(
+                speech.Output(ui.NormalizeForSpeech(ui.Bi(
                     "Installer help opened. Use Up and Down arrows to read shortcuts, or press Escape to close.",
-                    "เปิดหน้าต่างคู่มือตัวติดตั้งแล้ว ใช้ลูกศรขึ้นลงเพื่ออ่านปุ่มลัด หรือกด Escape เพื่อปิด"));
+                    "เปิดหน้าต่างคู่มือตัวติดตั้งแล้ว ใช้ลูกศรขึ้นลงเพื่ออ่านปุ่มลัด หรือกด Escape เพื่อปิด")));
             };
         }
     }

@@ -13,7 +13,12 @@ namespace MilkiDeliveryAccess.Tests
 {
     public sealed class LocalizationTests
     {
+        private const int ExpectedModKeyCount = 388;
+        private const int ExpectedGameThKeyCount = 944;
+
         private static readonly Regex FormatPlaceholderRegex = new Regex(@"\{(\d+)(?:[^}]*)\}", RegexOptions.Compiled);
+        private static readonly Regex AccidentalDoublePeriodRegex = new Regex(@"(?<!\.)\.\.(?!\.)", RegexOptions.Compiled);
+        private static readonly Regex StrayThaiPeriodRegex = new Regex(@"(?<!\.)(?<!\sน)(?<!^น)\.(?=\s|$)", RegexOptions.Compiled);
 
         private static Dictionary<string, string> LoadEmbeddedCatalog(string resourceName)
         {
@@ -21,44 +26,34 @@ namespace MilkiDeliveryAccess.Tests
             using Stream? stream = asm.GetManifestResourceStream(resourceName);
             Assert.NotNull(stream);
             using var reader = new StreamReader(stream!, Encoding.UTF8);
-            return SimpleJson.ParseStringDictionary(reader.ReadToEnd());
+            return LocaleTextFormat.Parse(reader.ReadToEnd(), rejectDuplicateKeys: true);
         }
 
-        private static string? FindGameStringsThaiJson()
+        private static string? FindRepoLocalesDirectory()
         {
             string? dir = AppContext.BaseDirectory;
             for (int depth = 0; depth < 8 && !string.IsNullOrEmpty(dir); depth++)
             {
-                string localesCandidate = Path.Combine(dir!, "locales", "game_th.json");
-                if (File.Exists(localesCandidate))
+                string candidate = Path.Combine(dir!, "locales");
+                if (File.Exists(Path.Combine(candidate, "game_th.txt")))
                 {
-                    return localesCandidate;
+                    return candidate;
                 }
-
-                string docsCandidate = Path.Combine(dir!, "docs", "game-strings-th.json");
-                if (File.Exists(docsCandidate))
-                {
-                    return docsCandidate;
-                }
-
                 dir = Directory.GetParent(dir!)?.FullName;
             }
 
-            const string explicitLocales = @"c:\Users\User\MDAccess-work\MilkiDeliveryAccess\locales\game_th.json";
-            if (File.Exists(explicitLocales)) return explicitLocales;
-
-            const string explicitDocs = @"c:\Users\User\MDAccess-work\docs\game-strings-th.json";
-            return File.Exists(explicitDocs) ? explicitDocs : null;
+            const string explicitLocales = @"c:\Users\User\MDAccess-work\MilkiDeliveryAccess\locales";
+            return File.Exists(Path.Combine(explicitLocales, "game_th.txt")) ? explicitLocales : null;
         }
 
         [Fact]
-        public void EmbeddedModLocales_EnAndTh_HaveIdenticalKeysNonEmptyValuesAndMatchingPlaceholders()
+        public void EmbeddedModLocales_EnAndTh_Have388IdenticalKeysMatchingPlaceholdersAndCleanPunctuation()
         {
-            var en = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_en.json");
-            var th = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_th.json");
+            var en = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_en.txt");
+            var th = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_th.txt");
 
-            Assert.NotEmpty(en);
-            Assert.Equal(en.Count, th.Count);
+            Assert.Equal(ExpectedModKeyCount, en.Count);
+            Assert.Equal(ExpectedModKeyCount, th.Count);
 
             var missingInTh = en.Keys.Except(th.Keys, StringComparer.Ordinal).ToList();
             var extraInTh = th.Keys.Except(en.Keys, StringComparer.Ordinal).ToList();
@@ -74,6 +69,13 @@ namespace MilkiDeliveryAccess.Tests
                 Assert.False(string.IsNullOrWhiteSpace(enVal), $"EN value empty for key '{key}'");
                 Assert.False(string.IsNullOrWhiteSpace(thVal), $"TH value empty for key '{key}'");
 
+                // Zero accidental double periods (..) in mod_en.txt and mod_th.txt (ellipses ... allowed)
+                Assert.False(AccidentalDoublePeriodRegex.IsMatch(enVal), $"Accidental '..' in mod_en.txt key '{key}': '{enVal}'");
+                Assert.False(AccidentalDoublePeriodRegex.IsMatch(thVal), $"Accidental '..' in mod_th.txt key '{key}': '{thVal}'");
+
+                // Zero stray sentence-ending ASCII periods in mod_th.txt (preserves น., MilkiDelivery.exe, ...)
+                Assert.False(StrayThaiPeriodRegex.IsMatch(thVal), $"Stray ASCII '.' in mod_th.txt key '{key}': '{thVal}'");
+
                 var enPlaceholders = ExtractPlaceholderIndices(enVal);
                 var thPlaceholders = ExtractPlaceholderIndices(thVal);
                 Assert.True(
@@ -83,16 +85,19 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
-        public void T_FormattingFallbackAndLanguageSwitching_WorkCorrectly()
+        public void T_FormattingFallbackSpeechHelpersAndLanguageSwitching_WorkCorrectly()
         {
             var loc = new LocalizationManager();
             Assert.Equal("en", loc.CurrentLanguage);
             Assert.Equal("English", loc.CurrentLanguageInfo.EnglishName);
             Assert.Equal(2, loc.AvailableLanguages.Count);
 
-            // Formatting in English
+            // Formatting in English (and automatic punctuation normalization on formatted args!)
             Assert.Equal("Day 3", loc.T("pattern.day", 3));
             Assert.Equal("Language switched to Thai.", loc.T("lang.switched", "Thai"));
+            Assert.Equal("Language switched to Thai.", loc.T("lang.switched", "Thai."));
+            Assert.Equal("Main Menu. Play", loc.JoinSentences("Main Menu.", "Play"));
+            Assert.Equal("Ready. Loading...", loc.NormalizeForSpeech("Ready.. Loading..."));
 
             // Empty key & missing key fallback
             Assert.Equal(string.Empty, loc.T(""));
@@ -116,6 +121,8 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Equal("th", loc.CurrentLanguage);
             Assert.Equal("ไทย", loc.CurrentLanguageInfo.NativeName);
             Assert.Equal("วันที่ 3", loc.T("pattern.day", 3));
+            Assert.Equal("เมนูหลัก เล่นเกม", loc.JoinSentences("เมนูหลัก.", "เล่นเกม."));
+            Assert.Equal("เวลา 8:30 น.", loc.NormalizeForSpeech("เวลา 8:30 น."));
 
             // Fallback to English when active language lacks a key
             loc.LoadModCatalog("en", new Dictionary<string, string> { ["test.en_only"] = "English Only {0}" });
@@ -130,9 +137,9 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
-        public void LoadExternalLocales_DynamicallyDiscoversNewLanguageForFutureExtensibility()
+        public void LoadExternalLocales_LoadsCanonicalTxtCommunityLocaleAndIgnoresMalformedTxt()
         {
-            string tempDir = Path.Combine(Path.GetTempPath(), "mdaccess-locales-" + Guid.NewGuid().ToString("N"));
+            string tempDir = Path.Combine(Path.GetTempPath(), "mdaccess-locales-txt-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempDir);
             try
             {
@@ -147,20 +154,21 @@ namespace MilkiDeliveryAccess.Tests
                 {
                     ["Play"] = "Jouer",
                     ["Settings"] = "Paramètres",
-                    ["I’m Yoyo"] = "Je suis Yoyo"
+                    ["I’m Yoyo"] = "Je suis Yoyo",
+                    ["Line 1\nLine 2"] = "Ligne 1\nLigne 2"
                 };
 
                 File.WriteAllText(
-                    Path.Combine(tempDir, "mod_fr.json"),
-                    SimpleJson.Serialize(mockFrMod, indented: true),
-                    new UTF8Encoding(false));
+                    Path.Combine(tempDir, "mod_fr.txt"),
+                    LocaleTextFormat.Serialize(mockFrMod, "French community mod locale"),
+                    LocaleTextFormat.Utf8NoBom);
                 File.WriteAllText(
-                    Path.Combine(tempDir, "game_fr.json"),
-                    SimpleJson.Serialize(mockFrGame, indented: true),
-                    new UTF8Encoding(false));
+                    Path.Combine(tempDir, "game_fr.txt"),
+                    LocaleTextFormat.Serialize(mockFrGame, "French community game locale"),
+                    LocaleTextFormat.Utf8NoBom);
 
-                // Also drop a malformed json file to verify resilience
-                File.WriteAllText(Path.Combine(tempDir, "mod_broken.json"), "{invalid json", Encoding.UTF8);
+                // Malformed .txt file should be skipped gracefully without crashing
+                File.WriteAllText(Path.Combine(tempDir, "mod_broken.txt"), "not a valid key value line\n", LocaleTextFormat.Utf8NoBom);
 
                 var loc = new LocalizationManager();
                 int loaded = loc.LoadExternalLocales(tempDir);
@@ -172,7 +180,7 @@ namespace MilkiDeliveryAccess.Tests
                 Assert.Equal("Français", frInfo.NativeName);
                 Assert.False(frInfo.IsBuiltIn);
                 Assert.True(loc.HasGameCatalog("fr"));
-                Assert.True(loc.GetGameCatalogCount("fr") >= 3);
+                Assert.True(loc.GetGameCatalogCount("fr") >= 4);
 
                 // Cycle through en -> th -> fr -> en
                 Assert.Equal("th", loc.CycleLanguage());
@@ -181,12 +189,107 @@ namespace MilkiDeliveryAccess.Tests
                 Assert.Equal("Navigateur d'aide fermé.", loc.T("help.browser.closed"));
                 // Missing key in fr falls back to en
                 Assert.Equal("Main Menu", loc.T("screen.MainMenu.name"));
-                // Game text translation in fr (exact + smart quote normalized)
+                // Game text translation in fr (exact, tag-stripped, smart quote normalized, multiline)
                 Assert.Equal("Jouer", loc.TranslateGameText("Play"));
                 Assert.Equal("Paramètres", loc.TranslateGameText("<b>Settings</b>"));
                 Assert.Equal("Je suis Yoyo", loc.TranslateGameText("I'm Yoyo"));
+                Assert.Equal("Ligne 1\nLigne 2", loc.TranslateGameText("Line 1\nLine 2"));
 
                 Assert.Equal("en", loc.CycleLanguage());
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, recursive: true);
+                }
+            }
+        }
+
+        [Fact]
+        public void LoadExternalLocales_LegacyJsonFallbackWorks_AndCanonicalTxtTakesPrecedenceOverJson()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "mdaccess-locales-prec-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                // 1. Legacy .json-only language ("de") MUST still load as read-only fallback
+                File.WriteAllText(
+                    Path.Combine(tempDir, "mod_de.json"),
+                    SimpleJson.Serialize(new Dictionary<string, string>
+                    {
+                        ["lang.english_name"] = "German",
+                        ["lang.native_name"] = "Deutsch",
+                        ["pattern.day"] = "Tag {0}"
+                    }, indented: true),
+                    LocaleTextFormat.Utf8NoBom);
+                File.WriteAllText(
+                    Path.Combine(tempDir, "game_de.json"),
+                    SimpleJson.Serialize(new Dictionary<string, string>
+                    {
+                        ["Play"] = "Spielen"
+                    }, indented: true),
+                    LocaleTextFormat.Utf8NoBom);
+
+                // 2. Language with BOTH .txt and .json ("es"): canonical .txt MUST win and .json MUST be skipped!
+                File.WriteAllText(
+                    Path.Combine(tempDir, "mod_es.txt"),
+                    LocaleTextFormat.Serialize(new Dictionary<string, string>
+                    {
+                        ["lang.english_name"] = "Spanish",
+                        ["lang.native_name"] = "Español",
+                        ["pattern.day"] = "Día {0} (txt)"
+                    }),
+                    LocaleTextFormat.Utf8NoBom);
+                File.WriteAllText(
+                    Path.Combine(tempDir, "mod_es.json"),
+                    SimpleJson.Serialize(new Dictionary<string, string>
+                    {
+                        ["lang.english_name"] = "Spanish JSON",
+                        ["lang.native_name"] = "Español JSON",
+                        ["pattern.day"] = "Día {0} (json)",
+                        ["json.only.key"] = "Should NOT be loaded when mod_es.txt exists"
+                    }, indented: true),
+                    LocaleTextFormat.Utf8NoBom);
+
+                File.WriteAllText(
+                    Path.Combine(tempDir, "game_es.txt"),
+                    LocaleTextFormat.Serialize(new Dictionary<string, string>
+                    {
+                        ["Play"] = "Jugar (txt)"
+                    }),
+                    LocaleTextFormat.Utf8NoBom);
+                File.WriteAllText(
+                    Path.Combine(tempDir, "game_es.json"),
+                    SimpleJson.Serialize(new Dictionary<string, string>
+                    {
+                        ["Play"] = "Jugar (json)",
+                        ["Quit"] = "Salir (json only)"
+                    }, indented: true),
+                    LocaleTextFormat.Utf8NoBom);
+
+                // Also drop a malformed legacy .json to ensure resilience
+                File.WriteAllText(Path.Combine(tempDir, "mod_bad.json"), "{invalid json", Encoding.UTF8);
+
+                var loc = new LocalizationManager();
+                int loaded = loc.LoadExternalLocales(tempDir);
+                // Expected: mod_de.json + game_de.json + mod_es.txt + game_es.txt = 4 (mod_es.json & game_es.json skipped!)
+                Assert.Equal(4, loaded);
+
+                // Verify legacy JSON fallback ("de")
+                Assert.True(loc.SetLanguage("de"));
+                Assert.Equal("Deutsch", loc.CurrentLanguageInfo.NativeName);
+                Assert.Equal("Tag 5", loc.T("pattern.day", 5));
+                Assert.Equal("Spielen", loc.TranslateGameText("Play"));
+
+                // Verify .txt precedence over .json ("es")
+                Assert.True(loc.SetLanguage("es"));
+                Assert.Equal("Spanish", loc.CurrentLanguageInfo.EnglishName);
+                Assert.Equal("Español", loc.CurrentLanguageInfo.NativeName);
+                Assert.Equal("Día 2 (txt)", loc.T("pattern.day", 2));
+                Assert.Equal("json.only.key", loc.T("json.only.key")); // not merged from mod_es.json
+                Assert.Equal("Jugar (txt)", loc.TranslateGameText("Play"));
+                Assert.Equal("Quit", loc.TranslateGameText("Quit")); // not merged from game_es.json
             }
             finally
             {
@@ -252,19 +355,23 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
-        public void All944ThaiGameStrings_LoadAndTranslateCleanlyWithoutExceptions()
+        public void All944ThaiGameStrings_FromCanonicalGameThTxt_LoadAndTranslateCleanly()
         {
-            string? path = FindGameStringsThaiJson();
-            Assert.NotNull(path);
+            string? localesDir = FindRepoLocalesDirectory();
+            Assert.NotNull(localesDir);
 
-            string json = File.ReadAllText(path!, Encoding.UTF8);
-            var rawEntries = SimpleJson.ParseStringDictionary(json);
-            Assert.Equal(944, rawEntries.Count);
+            string gameThPath = Path.Combine(localesDir!, "game_th.txt");
+            Assert.True(File.Exists(gameThPath));
+
+            string content = File.ReadAllText(gameThPath, LocaleTextFormat.Utf8NoBom);
+            var rawEntries = LocaleTextFormat.Parse(content, rejectDuplicateKeys: true);
+            Assert.Equal(ExpectedGameThKeyCount, rawEntries.Count);
 
             var loc = new LocalizationManager();
-            loc.LoadGameCatalog("th", rawEntries);
+            int loaded = loc.LoadExternalLocales(localesDir!);
+            Assert.Equal(3, loaded); // mod_en.txt, mod_th.txt, game_th.txt
             Assert.True(loc.HasGameCatalog("th"));
-            Assert.True(loc.GetGameCatalogCount("th") >= 944);
+            Assert.True(loc.GetGameCatalogCount("th") >= ExpectedGameThKeyCount);
             Assert.True(loc.SetLanguage("th"));
 
             int translatedCount = 0;
@@ -279,38 +386,37 @@ namespace MilkiDeliveryAccess.Tests
                 translatedCount++;
             }
 
-            Assert.Equal(944, translatedCount);
+            Assert.Equal(ExpectedGameThKeyCount, translatedCount);
         }
 
         [Fact]
-        public void ExternalRepoModLocales_MatchEmbeddedResources_WhenPresent()
+        public void ExternalRepoModLocales_MatchEmbeddedTxtResources_100Percent()
         {
-            string? gameThPath = FindGameStringsThaiJson();
-            if (gameThPath == null) return;
-            string? localesDir = Path.GetDirectoryName(gameThPath);
-            if (localesDir == null) return;
+            string? localesDir = FindRepoLocalesDirectory();
+            Assert.NotNull(localesDir);
 
-            string extEnPath = Path.Combine(localesDir, "mod_en.json");
-            string extThPath = Path.Combine(localesDir, "mod_th.json");
-            if (!File.Exists(extEnPath) || !File.Exists(extThPath))
-            {
-                return;
-            }
+            string extEnPath = Path.Combine(localesDir!, "mod_en.txt");
+            string extThPath = Path.Combine(localesDir!, "mod_th.txt");
+            Assert.True(File.Exists(extEnPath), $"Expected {extEnPath}");
+            Assert.True(File.Exists(extThPath), $"Expected {extThPath}");
 
-            var embEn = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_en.json");
-            var embTh = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_th.json");
-            var extEn = SimpleJson.ParseStringDictionary(File.ReadAllText(extEnPath, Encoding.UTF8));
-            var extTh = SimpleJson.ParseStringDictionary(File.ReadAllText(extThPath, Encoding.UTF8));
+            var embEn = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_en.txt");
+            var embTh = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_th.txt");
+            var extEn = LocaleTextFormat.Parse(File.ReadAllText(extEnPath, LocaleTextFormat.Utf8NoBom), rejectDuplicateKeys: true);
+            var extTh = LocaleTextFormat.Parse(File.ReadAllText(extThPath, LocaleTextFormat.Utf8NoBom), rejectDuplicateKeys: true);
 
+            Assert.Equal(ExpectedModKeyCount, embEn.Count);
+            Assert.Equal(ExpectedModKeyCount, embTh.Count);
             Assert.Equal(embEn.Count, extEn.Count);
             Assert.Equal(embTh.Count, extTh.Count);
+
             foreach (var kvp in embEn)
             {
-                Assert.True(extEn.TryGetValue(kvp.Key, out string? v) && v == kvp.Value, $"External mod_en.json out of sync on '{kvp.Key}'");
+                Assert.True(extEn.TryGetValue(kvp.Key, out string? v) && v == kvp.Value, $"External mod_en.txt out of sync on '{kvp.Key}'");
             }
             foreach (var kvp in embTh)
             {
-                Assert.True(extTh.TryGetValue(kvp.Key, out string? v) && v == kvp.Value, $"External mod_th.json out of sync on '{kvp.Key}'");
+                Assert.True(extTh.TryGetValue(kvp.Key, out string? v) && v == kvp.Value, $"External mod_th.txt out of sync on '{kvp.Key}'");
             }
         }
 

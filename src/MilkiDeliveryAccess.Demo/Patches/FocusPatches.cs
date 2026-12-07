@@ -1,17 +1,20 @@
 using HarmonyLib;
+using MilkiDeliveryAccess.Core.Speech;
 using MilkiDeliveryAccess.Demo.Reflection;
 using MilkiDeliveryAccess.Demo.Systems;
+using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 
 namespace MilkiDeliveryAccess.Demo.Patches
 {
     /// <summary>
-    /// Fixes all Unity EventSystem focus-loss bugs in Milki Delivery Demo:
+    /// Fixes all Unity EventSystem focus-loss and input-leakage bugs in Milki Delivery Demo:
     /// - Prevents ButtonToggle (92 instances) and DropdownAutoscroller from clearing EventSystem selection.
-    /// - Restores default selection on MenuPanelMain.Open().
-    /// - Keeps EventSystem navigation active when Demo modals (TEMP_LettersManager, NightPanel, SaveReset, HelpBrowser) are open.
-    /// - Prevents game UI Submit/Cancel/outside-click from interfering with the Shift+F1 Help Browser or keyboard Food Selector.
+    /// - Restores default selection on MenuPanelMain.Open() (unless TEMP_LettersManager is active).
+    /// - Prevents InputSystemUIInputModule from double-processing Arrows/Submit/Cancel alongside mod controllers.
+    /// - Blocks OnUISubmit, OnUICancel, OnPlayerInventory (I), and OnPlayerMap (M) when overlays/modals are open
+    ///   or when the window is unfocused (Steam Overlay / Alt-Tab safety).
     /// </summary>
     internal static class FocusPatches
     {
@@ -19,7 +22,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
         [HarmonyPrefix]
         private static bool ButtonToggle_OnSelect_Prefix()
         {
-            // Skip WaitAndDeselect() so keyboard/controller focus is never cleared!
+            // Skip WaitAndDeselect() so keyboard/controller focus is never cleared
             return false;
         }
 
@@ -27,7 +30,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
         [HarmonyPrefix]
         private static bool DropdownAutoscroller_OnSelect_Prefix()
         {
-            // Skip WaitAndDeselect() so TMP_Dropdown keeps focus!
+            // Skip WaitAndDeselect() so TMP_Dropdown keeps focus
             return false;
         }
 
@@ -39,7 +42,9 @@ namespace MilkiDeliveryAccess.Demo.Patches
             {
                 return;
             }
-            MilkiDeliveryAccessPlugin.Instance?.FocusManager?.EnsureMainMenuFocus();
+            // Set EventSystem focus silently; OnScreenTransition -> FocusManager.OnScreenChanged
+            // owns the single "Main Menu. Play, button, 1 of 5" announcement so Escape never double-speaks.
+            MilkiDeliveryAccessPlugin.Instance?.FocusManager?.EnsureMainMenuFocus(announce: false);
         }
 
         [HarmonyPatch(typeof(InputsManager), "RefreshMenuActions")]
@@ -58,8 +63,9 @@ namespace MilkiDeliveryAccess.Demo.Patches
         [HarmonyPrefix]
         private static bool InputsManager_OnUISubmit_Prefix(InputAction.CallbackContext context)
         {
-            // Suppress base dialogue/UI submit while Shift+F1 Help Browser is open
-            if (MilkiDeliveryAccessPlugin.Instance?.IsHelpBrowserOpen ?? false)
+            if (!Application.isFocused) return false;
+            var plugin = MilkiDeliveryAccessPlugin.Instance;
+            if (plugin != null && plugin.IsAnyModOverlayOpen)
             {
                 return false;
             }
@@ -70,25 +76,29 @@ namespace MilkiDeliveryAccess.Demo.Patches
         [HarmonyPrefix]
         private static bool InputsManager_OnUICancel_Prefix(InputAction.CallbackContext context)
         {
+            if (!Application.isFocused) return false;
             var plugin = MilkiDeliveryAccessPlugin.Instance;
             if (plugin == null) return true;
 
-            // Let HelpBrowser, SaveReset, DemoLetters, Cow Food Selector, Farm Results, and nested in-game Settings consume Escape cleanly first
-            bool isInGameSettingsSubpanel = Singleton<UIManager>.HasInstance
-                && UIManager.Settings != null
-                && UIManager.Settings.State == EMenuState.Opened
-                && (GameReflection.GetField<MenuPanel>(GameReflection.SettingsUI_InGameSettings, UIManager.Settings)?.IsOpened ?? false);
-
-            if (plugin.IsHelpBrowserOpen
-                || ScreenDetector.IsSaveResetOpen
-                || ScreenDetector.IsFarmResultsOpen
-                || plugin.IsSelectingCowFood
-                || isInGameSettingsSubpanel
-                || (Singleton<TEMP_LettersManager>.HasInstance && TEMP_LettersManager.IsActive))
+            if (ShouldBlockGameCancel(plugin))
             {
                 return false;
             }
             return true;
+        }
+
+        [HarmonyPatch(typeof(InputsManager), nameof(InputsManager.OnPlayerInventory))]
+        [HarmonyPrefix]
+        private static bool InputsManager_OnPlayerInventory_Prefix(InputAction.CallbackContext context)
+        {
+            return !ShouldBlockHudHotkeys();
+        }
+
+        [HarmonyPatch(typeof(InputsManager), nameof(InputsManager.OnPlayerMap))]
+        [HarmonyPrefix]
+        private static bool InputsManager_OnPlayerMap_Prefix(InputAction.CallbackContext context)
+        {
+            return !ShouldBlockHudHotkeys();
         }
 
         [HarmonyPatch(typeof(SaveReset), "Open")]
@@ -96,6 +106,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
         private static void SaveReset_Open_Postfix()
         {
             ScreenDetector.IsSaveResetOpen = true;
+            MilkiDeliveryAccessPlugin.LogDebug("SaveReset opened.");
         }
 
         [HarmonyPatch(typeof(SaveReset), "Close")]
@@ -103,6 +114,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
         private static void SaveReset_Close_Postfix()
         {
             ScreenDetector.IsSaveResetOpen = false;
+            MilkiDeliveryAccessPlugin.LogDebug("SaveReset closed.");
         }
 
         [HarmonyPatch(typeof(SaveReset), nameof(SaveReset.OnButtonYesClicked))]
@@ -113,7 +125,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
             if (isSure)
             {
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                plugin?.SpeakModKey("mod.ui.save_reset_step2");
+                plugin?.SpeakModKey("mod.ui.save_reset_step2", SpeechPriority.High);
             }
         }
 
@@ -127,6 +139,76 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 return false;
             }
             return true;
+        }
+
+        private static bool ShouldBlockGameCancel(MilkiDeliveryAccessPlugin plugin)
+        {
+            if (plugin.IsAnyModOverlayOpen
+                || ScreenDetector.IsSaveResetOpen
+                || ScreenDetector.IsFarmResultsOpen
+                || plugin.IsSelectingCowFood
+                || (Singleton<TEMP_LettersManager>.HasInstance && TEMP_LettersManager.IsActive)
+                || (Singleton<DayNightManager>.HasInstance && DayNightManager.IsSleeping))
+            {
+                return true;
+            }
+
+            // Block MainMenuManager.OnUICancel when Settings or Credits is open so FocusManager cleanly calls OnButtonBackToMainClicked()
+            var mainMenu = GameReflection.GetSingleton<MainMenuManager>();
+            if (mainMenu != null)
+            {
+                var settings = GameReflection.GetField<MenuPanel>(GameReflection.MainMenu_PanelSettings, mainMenu);
+                var credits = GameReflection.GetField<MenuPanel>(GameReflection.MainMenu_PanelCredit, mainMenu);
+                if ((settings != null && settings.IsOpened) || (credits != null && credits.IsOpened))
+                {
+                    return true;
+                }
+            }
+
+            // Block UIManager.OnUICancel during in-game Settings subpanel, InteractionUI, and DeliveryUI
+            // (prevents spurious Wood Panel close SFX/animation or double-close)
+            if (Singleton<UIManager>.HasInstance)
+            {
+                if (UIManager.Settings != null && UIManager.Settings.State == EMenuState.Opened)
+                {
+                    var inGameSettings = GameReflection.GetField<MenuPanel>(GameReflection.SettingsUI_InGameSettings, UIManager.Settings);
+                    if (inGameSettings != null && inGameSettings.IsOpened)
+                    {
+                        return true;
+                    }
+                }
+
+                if (UIManager.Interaction != null && UIManager.Interaction.State == EMenuState.Opened)
+                {
+                    return true;
+                }
+
+                if (UIManager.Delivery != null && UIManager.Delivery.State == EMenuState.Opened)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool ShouldBlockHudHotkeys()
+        {
+            if (!Application.isFocused) return true;
+            var plugin = MilkiDeliveryAccessPlugin.Instance;
+            if (plugin == null) return false;
+
+            if (plugin.IsAnyModOverlayOpen
+                || ScreenDetector.IsSaveResetOpen
+                || ScreenDetector.IsFarmResultsOpen
+                || plugin.IsSelectingCowFood
+                || (Singleton<TEMP_LettersManager>.HasInstance && TEMP_LettersManager.IsActive)
+                || (Singleton<DayNightManager>.HasInstance && DayNightManager.IsSleeping))
+            {
+                return true;
+            }
+
+            return false;
         }
     }
 }

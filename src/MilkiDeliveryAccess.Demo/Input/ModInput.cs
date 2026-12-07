@@ -5,7 +5,8 @@ namespace MilkiDeliveryAccess.Demo.Input
 {
     /// <summary>
     /// Unified Keyboard + Gamepad input polling for Milki Delivery Demo (Unity 6 InputSystem + Legacy fallback).
-    /// Provides clean single-frame press detection plus smooth stick/D-Pad repeat for menu navigation.
+    /// Application.isFocused-safe (Steam Overlay / Alt-Tab safe) and avoids Shift+Tab conflicts with Steam Overlay
+    /// unless explicitly enabled in Mod Settings.
     /// </summary>
     internal sealed class ModInput
     {
@@ -34,6 +35,8 @@ namespace MilkiDeliveryAccess.Demo.Input
         public bool Cancel { get; private set; }
         public bool TabPrev { get; private set; }
         public bool TabNext { get; private set; }
+        public bool Comma { get; private set; }
+        public bool Period { get; private set; }
         public bool GamepadSouth { get; private set; }
         public bool GamepadEast { get; private set; }
         public bool GamepadWest { get; private set; }
@@ -46,6 +49,8 @@ namespace MilkiDeliveryAccess.Demo.Input
         public bool HistoryF3 { get; private set; }
         public bool LanguageF4 { get; private set; }
         public bool ReconnectF5 { get; private set; }
+        public bool ModSettingsF6 { get; private set; }
+        public bool WorldScannerF7 { get; private set; }
         public bool StopSpeechCtrl { get; private set; }
 
         // Contextual hotkeys
@@ -72,8 +77,32 @@ namespace MilkiDeliveryAccess.Demo.Input
         // Continuous manual riding axis (A/D or Gamepad Left Stick X)
         public float BikeRideAxis { get; private set; }
 
-        public void Poll()
+        public void Clear()
         {
+            Up = Down = Left = Right = false;
+            Tab = ShiftTab = CtrlTab = false;
+            PageUp = PageDown = Home = End = false;
+            Enter = Space = Cancel = false;
+            TabPrev = TabNext = Comma = Period = false;
+            GamepadSouth = GamepadEast = GamepadWest = GamepadNorth = false;
+            HelpF1 = ShiftF1 = RepeatF2 = HistoryF3 = LanguageF4 = ReconnectF5 = false;
+            ModSettingsF6 = WorldScannerF7 = StopSpeechCtrl = false;
+            KeyB = KeyH = KeyT = KeyG = KeyI = KeyM = KeyQ = KeyN = KeyP = KeyC = KeyR = KeyE = KeyX = false;
+            KeyDelete = Key1 = Key2 = Key3 = KeyPlus = KeyMinus = false;
+            BikeRideAxis = 0f;
+            _lastStickX = 0;
+            _lastStickY = 0;
+            _stickNavTimer = 0f;
+        }
+
+        public void Poll(bool enableShiftTabNavigation = false)
+        {
+            if (!Application.isFocused)
+            {
+                Clear();
+                return;
+            }
+
             var kb = Keyboard.current;
             var gp = Gamepad.current;
 
@@ -89,6 +118,8 @@ namespace MilkiDeliveryAccess.Demo.Input
             HistoryF3 = WasPressed(kb, Key.F3, KeyCode.F3);
             LanguageF4 = WasPressed(kb, Key.F4, KeyCode.F4);
             ReconnectF5 = WasPressed(kb, Key.F5, KeyCode.F5);
+            ModSettingsF6 = WasPressed(kb, Key.F6, KeyCode.F6);
+            WorldScannerF7 = WasPressed(kb, Key.F7, KeyCode.F7);
             StopSpeechCtrl = WasPressed(kb, Key.LeftCtrl, KeyCode.LeftControl) || WasPressed(kb, Key.RightCtrl, KeyCode.RightControl);
 
             // Stick navigation with repeat
@@ -149,7 +180,7 @@ namespace MilkiDeliveryAccess.Demo.Input
 
             bool tabRaw = WasPressed(kb, Key.Tab, KeyCode.Tab);
             CtrlTab = tabRaw && ctrl;
-            ShiftTab = tabRaw && shift && !ctrl;
+            ShiftTab = enableShiftTabNavigation && tabRaw && shift && !ctrl;
             Tab = tabRaw && !shift && !ctrl;
 
             PageUp = WasPressed(kb, Key.PageUp, KeyCode.PageUp);
@@ -172,9 +203,11 @@ namespace MilkiDeliveryAccess.Demo.Input
             TabPrev = WasPressed(kb, Key.LeftBracket, KeyCode.LeftBracket) || lb;
             TabNext = WasPressed(kb, Key.RightBracket, KeyCode.RightBracket) || rb || CtrlTab;
 
-            // Contextual single-letter keys (ignore when Ctrl held so OS/mod shortcuts don't misfire)
+            // Contextual single-letter & punctuation keys (ignore when Ctrl held so OS/mod shortcuts don't misfire)
             if (!ctrl)
             {
+                Comma = WasPressed(kb, Key.Comma, KeyCode.Comma);
+                Period = WasPressed(kb, Key.Period, KeyCode.Period);
                 KeyB = WasPressed(kb, Key.B, KeyCode.B);
                 KeyH = WasPressed(kb, Key.H, KeyCode.H);
                 KeyT = WasPressed(kb, Key.T, KeyCode.T);
@@ -197,14 +230,18 @@ namespace MilkiDeliveryAccess.Demo.Input
             }
             else
             {
+                Comma = Period = false;
                 KeyB = KeyH = KeyT = KeyG = KeyI = KeyM = KeyQ = KeyN = KeyP = KeyC = KeyR = KeyE = KeyX = false;
                 KeyDelete = Key1 = Key2 = Key3 = KeyPlus = KeyMinus = false;
             }
 
             // Continuous bike ride axis (A / D or Left Stick X)
             float ride = 0f;
-            if (IsHeld(kb, Key.A, KeyCode.A)) ride -= 1f;
-            if (IsHeld(kb, Key.D, KeyCode.D)) ride += 1f;
+            if (!ctrl)
+            {
+                if (IsHeld(kb, Key.A, KeyCode.A)) ride -= 1f;
+                if (IsHeld(kb, Key.D, KeyCode.D)) ride += 1f;
+            }
             if (gp != null)
             {
                 float gx = gp.leftStick.ReadValue().x;

@@ -1,22 +1,33 @@
 using MilkiDeliveryAccess.Core.Help;
 using MilkiDeliveryAccess.Demo.Reflection;
-using UnityEngine;
 
 namespace MilkiDeliveryAccess.Demo.Systems
 {
     /// <summary>
-    /// Accurately detects all 22 verified ScreenId states in Milki Delivery Demo in strict priority order.
+    /// Accurately detects all 26 ScreenId states in Milki Delivery Demo in strict priority order,
+    /// safely handling EMenuState.Closing transitions so world navigation never fires mid-close animation.
     /// </summary>
     internal sealed class ScreenDetector
     {
         public static bool IsSaveResetOpen { get; internal set; }
         public static bool IsFarmResultsOpen { get; internal set; }
+        public static bool IsFarmResultsClosing { get; internal set; }
 
-        public ScreenId Detect(bool isHelpBrowserOpen)
+        public ScreenId Detect(bool isHelpBrowserOpen, bool isModSettingsOpen = false, bool isWorldScannerOpen = false)
         {
             if (isHelpBrowserOpen)
             {
                 return ScreenId.HelpBrowser;
+            }
+
+            if (isModSettingsOpen)
+            {
+                return ScreenId.ModSettings;
+            }
+
+            if (isWorldScannerOpen)
+            {
+                return ScreenId.WorldScanner;
             }
 
             if (SceneTransitionManager.IsLoading)
@@ -60,9 +71,17 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (scene == SceneTransitionManager.SCENE_GAME_INTRO)
             {
-                if (Singleton<UIManager>.HasInstance && UIManager.Dialogue != null && UIManager.Dialogue.State == EMenuState.Opened)
+                if (Singleton<UIManager>.HasInstance)
                 {
-                    return ScreenId.Dialogue;
+                    if (UIManager.Dialogue != null && UIManager.Dialogue.State == EMenuState.Opened)
+                    {
+                        return ScreenId.Dialogue;
+                    }
+
+                    if (UIManager.IsAnyMenuOpened)
+                    {
+                        return ScreenId.MenuTransition;
+                    }
                 }
                 return ScreenId.IntroCutscene;
             }
@@ -111,6 +130,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
                             return ScreenId.Settings;
                         }
                         return ScreenId.InGamePauseSettings;
+                    }
+
+                    // Any panel still in EMenuState.Closing -> quiet transition state (never fall through to gameplay)
+                    if (UIManager.IsAnyMenuOpened)
+                    {
+                        return ScreenId.MenuTransition;
                     }
                 }
 

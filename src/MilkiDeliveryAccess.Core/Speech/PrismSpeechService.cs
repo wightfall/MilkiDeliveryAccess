@@ -1,35 +1,67 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using MilkiDeliveryAccess.Core.Text;
 
 namespace MilkiDeliveryAccess.Core.Speech
 {
     /// <summary>
-    /// Thread-safe managed wrapper around Prism v0.18.4 (prism.dll).
+    /// Thread-safe managed wrapper around Prism v0.18.4 (prism.dll) backed by <see cref="SpeechQueue"/>.
     /// Handles automatic screen reader selection, Windows Narrator (UIA) explicit probing,
-    /// OneCore/SAPI fallback, runtime recovery on screen reader restart, and utterance history.
-    /// Gracefully degrades to a no-op when prism.dll is absent (e.g. headless CI).
+    /// OneCore/SAPI fallback, runtime recovery on screen reader restart, language-aware speech queuing,
+    /// and utterance history. Gracefully degrades to a no-op when prism.dll is absent (e.g. headless CI).
     /// </summary>
     public sealed class PrismSpeechService : ISpeechBackend
     {
         public const int DefaultHistoryCapacity = 30;
+        private const long UpgradeReplayWindowMs = 5000;
+
+        private static readonly string[] DedicatedScreenReaderBackendNames =
+        {
+            "NVDA",
+            "JAWS",
+            "UIA",
+            "Narrator",
+            "ZoomText",
+            "BoyPCReader",
+            "PCTalker",
+            "ZDSR",
+            "SystemAccess",
+            "WindowEyes",
+            "SenseReader",
+            "VoiceOver",
+            "Orca",
+            "Spiel"
+        };
 
         private readonly object _sync = new object();
         private readonly LinkedList<string> _history = new LinkedList<string>();
         private readonly int _historyCapacity;
         private readonly Action<string>? _log;
+        private readonly SpeechQueue _queue;
 
         private IntPtr _context = IntPtr.Zero;
         private IntPtr _backend = IntPtr.Zero;
         private PrismBackendFeature _features = PrismBackendFeature.None;
         private string _activeBackendName = "None";
+        private string _languageCode = "en";
         private string? _dllSearchDir;
+        private string? _lastNativeEmittedText;
+        private long _lastNativeEmitTimestampMs = long.MinValue;
         private bool _disposed;
 
-        public PrismSpeechService(int historyCapacity = DefaultHistoryCapacity, Action<string>? log = null)
+        public PrismSpeechService(
+            int historyCapacity = DefaultHistoryCapacity,
+            Action<string>? log = null,
+            int duplicateSuppressionMs = SpeechQueue.DefaultDuplicateSuppressionMs)
         {
             _historyCapacity = historyCapacity > 0 ? historyCapacity : DefaultHistoryCapacity;
             _log = log;
+            _queue = new SpeechQueue(
+                emit: EmitOutputToNative,
+                stop: StopNativeOnly,
+                languageCodeProvider: () => LanguageCode,
+                duplicateSuppressionMs: duplicateSuppressionMs);
         }
 
         public string ActiveBackendName
@@ -60,7 +92,7 @@ namespace MilkiDeliveryAccess.Core.Speech
             {
                 lock (_sync)
                 {
-                    return (_features & PrismBackendFeature.IsScreenReader) != 0;
+                    return IsScreenReaderBackendLocked();
                 }
             }
         }
@@ -75,6 +107,32 @@ namespace MilkiDeliveryAccess.Core.Speech
                 }
             }
         }
+
+        /// <summary>
+        /// Active language code (e.g. "en", "th") used by the speech queue for language-aware punctuation
+        /// and sentence joining.
+        /// </summary>
+        public string LanguageCode
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return _languageCode;
+                }
+            }
+            set
+            {
+                string normalized = string.IsNullOrWhiteSpace(value) ? "en" : value.Trim();
+                lock (_sync)
+                {
+                    _languageCode = normalized;
+                }
+                _queue.LanguageCode = normalized;
+            }
+        }
+
+        public int PendingQueueCount => _queue.PendingCount;
 
         public bool Initialize(string? dllSearchDir = null)
         {
@@ -121,6 +179,18 @@ namespace MilkiDeliveryAccess.Core.Speech
 
         public bool RefreshBackend()
         {
+            return RefreshBackend(onlyIfUnavailableOrFallback: false);
+        }
+
+        /// <summary>
+        /// Refreshes the active Prism speech backend.
+        /// When <paramref name="onlyIfUnavailableOrFallback"/> is true (recommended on scene loads),
+        /// an already-active dedicated screen reader backend is left untouched without calling
+        /// <c>prism_backend_stop</c>, and a fallback speech engine (e.g. OneCore/SAPI) is only replaced
+        /// if a dedicated screen reader has become available—preventing ongoing speech cut-offs.
+        /// </summary>
+        public bool RefreshBackend(bool onlyIfUnavailableOrFallback)
+        {
             lock (_sync)
             {
                 if (_disposed)
@@ -133,51 +203,60 @@ namespace MilkiDeliveryAccess.Core.Speech
                     return Initialize(_dllSearchDir);
                 }
 
+                if (onlyIfUnavailableOrFallback && _backend != IntPtr.Zero)
+                {
+                    if (IsScreenReaderBackendLocked())
+                    {
+                        return true;
+                    }
+
+                    // Currently on a fallback engine (e.g. OneCore/SAPI): probe for a newly available
+                    // dedicated screen reader WITHOUT stopping the active fallback backend first.
+                    if (TryUpgradeToScreenReaderWithoutStoppingLocked())
+                    {
+                        return true;
+                    }
+
+                    // Keep the active fallback backend uninterrupted.
+                    return true;
+                }
+
                 FreeBackendLocked();
                 return AcquireBestBackendLocked();
             }
         }
 
+        public bool Enqueue(string text, SpeechPriority priority = SpeechPriority.Queued, string? langCode = null)
+        {
+            return _queue.Enqueue(text, priority, langCode);
+        }
+
+        public bool FlushPending(string? langCode = null)
+        {
+            return _queue.FlushPending(langCode);
+        }
+
+        public void ClearQueue()
+        {
+            _queue.ClearQueue();
+        }
+
         public bool Output(string text, bool interrupt = true)
         {
-            string cleaned = TextSanitizer.Sanitize(text, collapseNewlines: true);
-            if (cleaned.Length == 0)
-            {
-                return false;
-            }
-
-            lock (_sync)
-            {
-                RecordHistoryLocked(cleaned);
-
-                if (_disposed || _backend == IntPtr.Zero)
-                {
-                    return false;
-                }
-
-                byte[] utf8 = PrismNative.ToUtf8NullTerminated(cleaned);
-                PrismError err = InvokeOutputOrSpeakLocked(utf8, interrupt);
-
-                if (ShouldRecover(err))
-                {
-                    _log?.Invoke($"PrismSpeechService: backend error {err}; re-acquiring backend.");
-                    FreeBackendLocked();
-                    if (AcquireBestBackendLocked())
-                    {
-                        err = InvokeOutputOrSpeakLocked(utf8, interrupt);
-                    }
-                }
-
-                return err == PrismError.Ok;
-            }
+            return _queue.Output(text, interrupt);
         }
 
         public bool Speak(string text, bool interrupt = true)
         {
-            string cleaned = TextSanitizer.Sanitize(text, collapseNewlines: true);
+            string cleaned = TextSanitizer.NormalizeForSpeech(text, LanguageCode);
             if (cleaned.Length == 0)
             {
                 return false;
+            }
+
+            if (interrupt)
+            {
+                _queue.ClearQueue();
             }
 
             lock (_sync)
@@ -201,13 +280,19 @@ namespace MilkiDeliveryAccess.Core.Speech
                     }
                 }
 
+                if (err == PrismError.Ok)
+                {
+                    _lastNativeEmittedText = cleaned;
+                    _lastNativeEmitTimestampMs = CurrentClockMs();
+                }
+
                 return err == PrismError.Ok;
             }
         }
 
         public bool Braille(string text)
         {
-            string cleaned = TextSanitizer.Sanitize(text, collapseNewlines: true);
+            string cleaned = TextSanitizer.NormalizeForSpeech(text, LanguageCode);
             if (cleaned.Length == 0)
             {
                 return false;
@@ -233,23 +318,7 @@ namespace MilkiDeliveryAccess.Core.Speech
 
         public bool Stop()
         {
-            lock (_sync)
-            {
-                if (_disposed || _backend == IntPtr.Zero)
-                {
-                    return false;
-                }
-
-                PrismError err = PrismNative.prism_backend_stop(_backend);
-                if (ShouldRecover(err))
-                {
-                    FreeBackendLocked();
-                    AcquireBestBackendLocked();
-                    return false;
-                }
-
-                return err == PrismError.Ok || err == PrismError.NotImplemented || err == PrismError.NotSpeaking;
-            }
+            return _queue.Stop();
         }
 
         public bool RepeatLast()
@@ -265,7 +334,7 @@ namespace MilkiDeliveryAccess.Core.Speech
                 return false;
             }
 
-            return Output(last!, interrupt: true);
+            return _queue.Enqueue(last!, SpeechPriority.High, langCode: null, allowDuplicate: true);
         }
 
         public IReadOnlyList<string> GetHistory()
@@ -283,6 +352,7 @@ namespace MilkiDeliveryAccess.Core.Speech
 
         public void Dispose()
         {
+            _queue.ClearQueue();
             lock (_sync)
             {
                 if (_disposed)
@@ -292,6 +362,64 @@ namespace MilkiDeliveryAccess.Core.Speech
 
                 _disposed = true;
                 CleanupNativeLocked();
+            }
+        }
+
+        private bool EmitOutputToNative(string cleaned, bool interrupt)
+        {
+            lock (_sync)
+            {
+                RecordHistoryLocked(cleaned);
+
+                if (_disposed || _backend == IntPtr.Zero)
+                {
+                    return false;
+                }
+
+                byte[] utf8 = PrismNative.ToUtf8NullTerminated(cleaned);
+                PrismError err = InvokeOutputOrSpeakLocked(utf8, interrupt);
+
+                if (ShouldRecover(err))
+                {
+                    _log?.Invoke($"PrismSpeechService: backend error {err}; re-acquiring backend.");
+                    FreeBackendLocked();
+                    if (AcquireBestBackendLocked())
+                    {
+                        err = InvokeOutputOrSpeakLocked(utf8, interrupt);
+                    }
+                }
+
+                if (err == PrismError.Ok)
+                {
+                    _lastNativeEmittedText = cleaned;
+                    _lastNativeEmitTimestampMs = CurrentClockMs();
+                }
+
+                return err == PrismError.Ok;
+            }
+        }
+
+        private bool StopNativeOnly()
+        {
+            lock (_sync)
+            {
+                _lastNativeEmittedText = null;
+                _lastNativeEmitTimestampMs = long.MinValue;
+
+                if (_disposed || _backend == IntPtr.Zero)
+                {
+                    return false;
+                }
+
+                PrismError err = PrismNative.prism_backend_stop(_backend);
+                if (ShouldRecover(err))
+                {
+                    FreeBackendLocked();
+                    AcquireBestBackendLocked();
+                    return false;
+                }
+
+                return err == PrismError.Ok || err == PrismError.NotImplemented || err == PrismError.NotSpeaking;
             }
         }
 
@@ -443,6 +571,8 @@ namespace MilkiDeliveryAccess.Core.Speech
 
         private void CleanupNativeLocked()
         {
+            _lastNativeEmittedText = null;
+            _lastNativeEmitTimestampMs = long.MinValue;
             FreeBackendLocked();
             if (_context != IntPtr.Zero)
             {
@@ -463,6 +593,130 @@ namespace MilkiDeliveryAccess.Core.Speech
             {
                 _history.RemoveFirst();
             }
+        }
+
+        private bool IsScreenReaderBackendLocked()
+        {
+            if (_backend == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            if ((_features & PrismBackendFeature.IsScreenReader) != 0)
+            {
+                return true;
+            }
+
+            return IsKnownScreenReaderName(_activeBackendName);
+        }
+
+        private static bool IsKnownScreenReaderName(string? backendName)
+        {
+            if (string.IsNullOrWhiteSpace(backendName))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < DedicatedScreenReaderBackendNames.Length; i++)
+            {
+                if (backendName!.IndexOf(DedicatedScreenReaderBackendNames[i], StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool TryUpgradeToScreenReaderWithoutStoppingLocked()
+        {
+            if (_context == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            IntPtr candidate = PrismNative.prism_registry_create_best(_context);
+            if (candidate != IntPtr.Zero)
+            {
+                var features = (PrismBackendFeature)PrismNative.prism_backend_get_features(candidate);
+                string name = PrismNative.PtrToUtf8String(PrismNative.prism_backend_name(candidate));
+                if ((features & PrismBackendFeature.IsScreenReader) != 0 || IsKnownScreenReaderName(name))
+                {
+                    SwapAndReplayIfInterruptedLocked(candidate, features, "screen reader");
+                    return true;
+                }
+
+                PrismNative.prism_backend_free(candidate);
+            }
+
+            IntPtr uia = TryCreateAndInitExplicitLocked(PrismNative.BackendUia, requireRuntimeSupported: true);
+            if (uia != IntPtr.Zero)
+            {
+                var uiaFeatures = (PrismBackendFeature)PrismNative.prism_backend_get_features(uia);
+                SwapAndReplayIfInterruptedLocked(uia, uiaFeatures, "UIA screen reader");
+                return true;
+            }
+
+            return false;
+        }
+
+        private void SwapAndReplayIfInterruptedLocked(IntPtr newBackend, PrismBackendFeature newFeatures, string kindLabel)
+        {
+            string? inFlight = CaptureInFlightUtteranceLocked();
+            FreeBackendLocked();
+            SetActiveBackendLocked(newBackend, newFeatures);
+            _log?.Invoke($"PrismSpeechService: upgraded fallback backend to {kindLabel} '{_activeBackendName}'.");
+
+            if (!string.IsNullOrEmpty(inFlight))
+            {
+                byte[] utf8 = PrismNative.ToUtf8NullTerminated(inFlight!);
+                PrismError err = InvokeOutputOrSpeakLocked(utf8, interrupt: false);
+                if (err == PrismError.Ok)
+                {
+                    _lastNativeEmittedText = inFlight;
+                    _lastNativeEmitTimestampMs = CurrentClockMs();
+                }
+                _log?.Invoke($"PrismSpeechService: replayed in-flight utterance on upgraded backend '{_activeBackendName}' (result={err}).");
+            }
+        }
+
+        private string? CaptureInFlightUtteranceLocked()
+        {
+            if (string.IsNullOrEmpty(_lastNativeEmittedText) || _backend == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            if ((_features & PrismBackendFeature.SupportsIsSpeaking) != 0)
+            {
+                try
+                {
+                    if (PrismNative.prism_backend_is_speaking(_backend, out bool speaking) == PrismError.Ok && speaking)
+                    {
+                        return _lastNativeEmittedText;
+                    }
+                }
+                catch
+                {
+                    // Fall through to timestamp check.
+                }
+            }
+
+            if (_lastNativeEmitTimestampMs != long.MinValue)
+            {
+                long elapsed = CurrentClockMs() - _lastNativeEmitTimestampMs;
+                if (elapsed >= 0 && elapsed <= UpgradeReplayWindowMs)
+                {
+                    return _lastNativeEmittedText;
+                }
+            }
+
+            return null;
+        }
+
+        private static long CurrentClockMs()
+        {
+            return (long)(Stopwatch.GetTimestamp() * (1000.0 / Stopwatch.Frequency));
         }
 
         private static bool ShouldRecover(PrismError err)

@@ -76,6 +76,8 @@ namespace MilkiDeliveryAccess.Installer
         {
             _ui = new InstallerUiText(localization ?? throw new ArgumentNullException(nameof(localization)));
             _speech = speech ?? throw new ArgumentNullException(nameof(speech));
+            SyncSpeechLanguage();
+            _ui.Manager.LanguageChanged += _ => SyncSpeechLanguage();
 
             _downloadClient = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
             _downloadClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", GitHubUpdateChecker.UserAgent);
@@ -466,8 +468,10 @@ namespace MilkiDeliveryAccess.Installer
 
         private void OnMainFormShown(object? sender, EventArgs e)
         {
-            // Re-probe Prism once the top-level window is visible so Windows Narrator (UIA) attaches cleanly.
-            _speech.RefreshBackend();
+            SyncSpeechLanguage();
+            // Re-probe Prism once the top-level window is visible so Windows Narrator (UIA) attaches cleanly
+            // without interrupting an already-active dedicated screen reader backend.
+            _speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
 
             DetectInstallations(announce: false);
 
@@ -477,8 +481,8 @@ namespace MilkiDeliveryAccess.Installer
             FocusGuard.RestoreFocusSafely(this, initialFocus, _txtLog);
 
             string greeting = _detectedInstalls.Count > 0
-                ? $"{_ui.WindowTitle}. {_ui.T("installer.status.found_games", _detectedInstalls.Count)} {_lblInstalledVersion.Text}"
-                : $"{_ui.WindowTitle}. {_ui.T("installer.status.no_games_found")}";
+                ? _ui.JoinSentences(_ui.WindowTitle, _ui.T("installer.status.found_games", _detectedInstalls.Count), _lblInstalledVersion.Text)
+                : _ui.JoinSentences(_ui.WindowTitle, _ui.T("installer.status.no_games_found"));
 
             SetStatus(greeting, speak: true);
         }
@@ -510,10 +514,9 @@ namespace MilkiDeliveryAccess.Installer
             {
                 Control? activeBefore = FocusGuard.GetDeepestActiveControl(this);
                 _ui.Manager.SetLanguage(lang.Code);
+                SyncSpeechLanguage();
                 ApplyLocalizedText();
-                string msg = _ui.T("lang.switched", lang.NativeName);
-                AppendLog(msg);
-                _speech.Output(msg, interrupt: true);
+                SetStatus(_ui.T("lang.switched", lang.NativeName), speak: true);
                 FocusGuard.RestoreFocusSafely(this, activeBefore, _cmbLanguage);
             }
         }
@@ -624,7 +627,7 @@ namespace MilkiDeliveryAccess.Installer
 
                 if (SteamGameLocator.IsValidGameDirectory(dialog.SelectedPath))
                 {
-                    SetStatus($"{_ui.EditionLabel(SelectedEdition)}: {_lblInstalledVersion.Text}", speak: true);
+                    SetStatus(_ui.NormalizeForSpeech($"{_ui.EditionLabel(SelectedEdition)}: {_lblInstalledVersion.Text}"), speak: true);
                 }
                 else
                 {
@@ -971,7 +974,7 @@ namespace MilkiDeliveryAccess.Installer
                     if (dlPercent >= 50 && _lastSpokenMilestone < 50)
                     {
                         _lastSpokenMilestone = 50;
-                        _speech.Output(_ui.DownloadingProgress(50), interrupt: false);
+                        _speech.Output(_ui.NormalizeForSpeech(_ui.DownloadingProgress(50)), interrupt: false);
                     }
                 }
             }
@@ -1009,13 +1012,22 @@ namespace MilkiDeliveryAccess.Installer
             FocusGuard.RestoreFocusSafely(this, preferredFocus, _txtLog);
         }
 
+        private void SyncSpeechLanguage()
+        {
+            if (_speech is PrismSpeechService prism)
+            {
+                prism.LanguageCode = _ui.Manager.CurrentLanguage;
+            }
+        }
+
         private void SetStatus(string message, bool speak)
         {
-            _lblStatusLine.Text = message;
-            AppendLog(message);
+            string normalized = _ui.NormalizeForSpeech(message);
+            _lblStatusLine.Text = normalized;
+            AppendLog(normalized);
             if (speak)
             {
-                _speech.Output(message, interrupt: true);
+                _speech.Output(normalized, interrupt: true);
             }
         }
 

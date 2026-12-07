@@ -1,8 +1,8 @@
-# MilkiDeliveryAccess
+# MilkiDeliveryAccess `v1.1.0`
 
 [English](README.md) | [ภาษาไทย](README.th.md)
 
-**MilkiDeliveryAccess** is a free, open-source screen reader accessibility mod (**Prism v0.18.4** + **BepInEx 5.4.23.6**) and accessible Windows installer/updater for ***Milki Delivery*** — making the cozy, mouse-driven countryside milk delivery adventure fully playable with keyboard, gamepad, screen readers, braille displays, and spatial audio beacons.
+**MilkiDeliveryAccess** is a free, open-source screen reader accessibility mod (**Prism v0.18.4** + **BepInEx 5.4.23.6**) and accessible Windows installer/updater for ***Milki Delivery*** — making the cozy, mouse-driven countryside milk delivery adventure fully playable with keyboard, gamepad, screen readers, braille displays, world scanning, and spatial audio beacons.
 
 > **Disclaimer:** MilkiDeliveryAccess is an unofficial fan-made accessibility project and is not affiliated with or endorsed by Blibloop, Doot, Zakku, Doot Tiny Games, or Wholesome Games Presents. No copyrighted game files or assets are distributed in this repository.
 
@@ -12,8 +12,8 @@
 
 | Edition | Steam AppID | Status | Notes |
 | --- | :---: | --- | --- |
-| **Milki Delivery Demo** | `4694360` | **Supported** | Tested against Demo `1.0.5` (Unity `6000.0.71f1` Windows x64 Mono). Covers Nodoka Fields, all menus, dialogues, quests, cow care, shop, upgrades, map, travel, and demo letters. |
-| **Milki Delivery (Full)** | `4259360` | **Planned** | Shared core architecture (`MilkiDeliveryAccess.Core`) and edition detection in the Installer are already prepared for a future `MilkiDeliveryAccess.Full` plugin. |
+| **Milki Delivery Demo** | `4694360` | **Supported (`v1.1.0`)** | Tested against Demo `1.0.5` (Unity `6000.0.71f1` Windows x64 Mono). Covers Nodoka Fields, all menus, dialogues, quests, cow care, shop, upgrades, map, travel, and demo letters. |
+| **Milki Delivery (Full)** | `4259360` | **Planned** | Shared core architecture (`MilkiDeliveryAccess.Core`) and edition detection in the Installer are prepared for a future `MilkiDeliveryAccess.Full` plugin (including future Steamworks/achievement support if present). |
 
 ---
 
@@ -26,34 +26,42 @@ Powered by **[PRISM v0.18.4](https://github.com/ethindp/prism)** (`prism.dll` x6
 - **Windows Narrator** (explicitly detected and connected via Prism's **UIA** backend once the game window is shown)
 - **ZoomText**, **Sense Reader**, **ZDSR**, **PC-Talker**, **Boy PC Reader**, **System Access**, **Window-Eyes**
 - **Automatic Fallback Speech Engines:** **Windows OneCore** and **Microsoft SAPI 5** when no dedicated screen reader is running
-- Press **`F5`** at any time in-game to reconnect if you start or restart your screen reader while playing.
+- **Thread-Safe Speech Queue & Smart Backend Probing:** Coalesces same-frame queued announcements using language-aware sentence joining so startup/transition/popup speech (such as the Demo welcome notice) is never cut off, and never calls `prism_backend_stop` on scene loads when a dedicated screen reader is already active.
+- Press **`F5`** at any time in-game to manually reconnect if you start or restart your screen reader while playing.
 
 ---
 
-## Key Features
+## Key Features (`v1.1.0`)
 
-- **Zero-Focus-Trap Full Keyboard & Gamepad Play:** Fixes base-game Unity focus bugs (`MenuPanelMain.Open`, `ButtonToggle`, `DropdownAutoscroller`), makes mouse-only `Clickable` controls accessible (world objects, `QuestNameDisplay` list items, `UICow` petting, Wood Panel tabs, `TEMP_LettersManager` demo notices, `NightPanel`), and prevents double-input issues.
-- **Spatial Stereo Audio Beacon:** Synthesizes procedural stereo audio cues at runtime (no external audio files needed) that pan left/right and rise in pitch/tempo as Neha approaches the targeted world interactable, with an arrival chime and road-animal spawn ping.
-- **Context-Sensitive Help (`F1`):** Speaks exact, localized controls for whichever of the 22 screens/modals is currently active.
-- **Interactive Key List & Sound Cues Browser (`Shift+F1`):** Pauses the game cleanly and lets you browse 7 organized groups — 4 shortcut groups plus **all 25 game `ESoundName` sound cues** and **4 mod audio beacon cues** — press **Enter** on any sound cue to preview it on demand!
-- **Bilingual English & Thai Support (`F4`):** Includes **287** mod & installer UI strings and a complete **944 / 944** natural Thai translation of *Milki Delivery Demo*'s English game text (which has no built-in Thai language in the base game), plus automatic discovery of community translations dropped into `locales/`.
-- **Accessible Windows Installer & GitHub Updater:** Bilingual (EN/TH) WinForms app with native UIA accessibility + live Prism speech announcements, zero stranded focus during async operations, automatic Steam library detection, GitHub release update checking, local `.zip` installation, safe config-preserving uninstall, and `F1` help.
+- **Zero-Focus-Trap Full Keyboard & Gamepad Play:** Fixes base-game Unity focus bugs (including empty Inspector `_selectables` arrays on Main Menu, Settings, and Credits; `ButtonToggle`, resolution dropdown double-apply, `SaveReset`, `Credits` icon buttons, and `DialogueUI` gamepad double-advance), makes mouse-only `Clickable` controls accessible, and safely guards menu closing animations (`MenuTransition`).
+- **Grouped Mod Settings Menu (`F6`):** Adjust all **27** mod settings across **4 organized groups** (General & Speech, Menus/Wrapping & World Scanner, Audio & Sound Cue Volumes with live 5% preview, and 2-step **Reset All Settings to Default**) — persisted automatically to BepInEx config.
+- **Interactive World Scanner (`F7`):** Scan and announce nearby world objects with **5 category filters** (`All Objects`, `NPCs and Deliveries`, `Resources`, `Shops and Stations`, `Travel and Exits`), quest/delivery tags, distance & direction, plus Steam-Overlay-safe **`,` / `.`** quick target cycling.
+- **Group-Heading Tree Navigation (`Shift+F1` & `F6`):** Clean screen-reader-friendly heading navigation where `Page Down` / `Page Up` (or Gamepad `RB` / `LB`) always land on **Group Headings** (reading only the group name and item count), `Down` enters the first item, and `Up` from the first item returns to the heading.
+- **Interactive Key List & Sound Cues Browser (`Shift+F1`):** Pauses the game cleanly and lets you browse 7 groups — 4 shortcut groups plus **all 25 game `ESoundName` sound cues** and **4 synthesized mod audio cues**. Press **Enter** to preview any sound cue; disable **Announce Sound Cue Preview** in `F6` Mod Settings to hear pure sound cues without `"Playing sound cue"` speech talking over them!
+- **Global Menu Wrapping Toggle (`WrapMenus`):** Configure whether lists, menus, tabs, Map, Inventory, Quests, Shop, Upgrades, Cow Nook, `Shift+F1`, `F6` Mod Settings, and `F7` World Scanner wrap around edges or stop with a subtle `UiBoundary` tick.
+- **Spatial Stereo Audio Beacon & Per-Cue Volumes:** Procedural stereo cues pan left/right and rise in pitch/tempo as Neha nears the target, with independent **Master** and per-cue enable toggles and 5% volume sliders.
+- **Context-Sensitive Help (`F1`):** Speaks exact, localized controls across all **26** `ScreenId` states (22 game/loading/transition screens + `HelpBrowser`, `ModSettings`, `WorldScanner`, `Unknown`).
+- **Bilingual English & Thai Plain-Text `.txt` Localization (`F4`):** Includes **388** mod & installer UI strings (`mod_en.txt` / `mod_th.txt`) and a complete **944 / 944** natural Thai translation of *Milki Delivery Demo*'s English game text (`game_th.txt`), with language-aware punctuation (zero accidental `..` in English; space-joined with zero stray ASCII `.` in Thai and other non-ASCII-period scripts).
+- **Accessible Windows Installer & GitHub Updater:** Bilingual (EN/TH) WinForms app with native UIA accessibility + live Prism speech announcements (language-synced and normalized), zero stranded focus during async operations, automatic Steam library detection, GitHub release update checking, local `.zip` install, safe config-preserving uninstall, automatic fresh-install `BepInEx.cfg` disk-logging setup, and `F1` help.
 
 ---
 
 ## Installation
 
 ### Option 1: Accessible Windows Installer (Recommended)
-1. Download `MilkiDeliveryAccess-Installer-v<version>-win-x64.zip` from [GitHub Releases](https://github.com/wightfall/MilkiDeliveryAccess/releases) and extract it.
+1. Download `MilkiDeliveryAccess-Installer-v1.1.0-win-x64.zip` from [GitHub Releases](https://github.com/wightfall/MilkiDeliveryAccess/releases) and extract it.
 2. Run **`MilkiDeliveryAccess.Installer.exe`**.
 3. The installer automatically detects your Steam *Milki Delivery Demo* installation (or press **`Alt+B`** to browse for a custom/DRM-free folder).
 4. Press **`Alt+I`** (**Install / Update Mod**) to download and install the latest release from GitHub, or **`Alt+Z`** (**Install from Local Zip...**) for offline packages.
-5. Press **`Alt+G`** (**Launch Game**) to play! Press **`F1`** inside the installer at any time for all installer shortcuts, or **`Alt+L`** to switch between English and Thai.
+   - Upgrading from `v1.0.0` automatically preserves your user config files (when *Preserve user configuration files* is checked) and removes superseded legacy `.json` locale files tracked by `install-manifest.json`.
+   - On fresh installs (when `BepInEx\config\BepInEx.cfg` does not exist yet), the installer seeds minimal `[Logging.Disk]` settings with `WriteUnityLog = true` without overwriting any existing user config.
+5. Press **`Alt+G`** (**Launch Game**) to play! Press **`F1`** inside the installer for all installer shortcuts, or **`Alt+L`** to switch between English and Thai.
 
 ### Option 2: Manual Installation
-1. Download `MilkiDeliveryAccess-Demo-v<version>-win-x64.zip` from [GitHub Releases](https://github.com/wightfall/MilkiDeliveryAccess/releases).
+1. Download `MilkiDeliveryAccess-Demo-v1.1.0-win-x64.zip` from [GitHub Releases](https://github.com/wightfall/MilkiDeliveryAccess/releases).
 2. Extract the archive directly into your *Milki Delivery Demo* root folder (the folder containing `MilkiDelivery.exe`), so that `winhttp.dll`, `doorstop_config.ini`, and `BepInEx\plugins\MilkiDeliveryAccess\` sit beside `MilkiDelivery.exe`.
-3. Launch the game. You will hear *"Milki Delivery Access loaded..."* once the mod initializes.
+   - *(Optional for diagnostics)* Copy `BepInEx\config\BepInEx.cfg.recommended` to `BepInEx\config\BepInEx.cfg` if you do not already have a `BepInEx.cfg` (or set `WriteUnityLog = true` under `[Logging.Disk]`).
+3. Launch the game. You will hear *"Milki Delivery Access loaded..."* queued cleanly without cutting off the Demo welcome notice.
 
 ---
 
@@ -62,18 +70,23 @@ Powered by **[PRISM v0.18.4](https://github.com/ethindp/prism)** (`prism.dll` x6
 ### Global & Screen Reader Shortcuts
 | Key / Input | Action |
 | --- | --- |
-| **`F1`** / Gamepad Select (View) | Speak context-sensitive help for the current screen |
+| **`F1`** / Gamepad Select (View) | Speak context-sensitive help for the current screen (26 screens covered) |
 | **`Shift+F1`** | Open or close the **Key List & Sound Cues Browser** |
 | **`F2`** | Repeat the last spoken announcement |
 | **`F3`** | Cycle through recent speech history (last 30 utterances) |
 | **`F4`** | Switch language (**English** / **ไทย** / any external locale) |
 | **`F5`** | Reconnect screen reader backend (useful after restarting NVDA/Narrator) |
-| **`Control`** | Stop current speech immediately |
+| **`F6`** | Open or close the **Mod Settings** menu |
+| **`F7`** | Open or announce the **World Scanner** for nearby objects |
+| **`Control`** | Stop current speech immediately and clear queued announcements |
 
-### World Exploration & Audio Beacon (Stopped at Location)
+### World Exploration, Scanner & Audio Beacon (Stopped at Location)
 | Key / Input | Action |
 | --- | --- |
-| **`Tab` / `Shift+Tab`** or **`Left` / `Right`** / Gamepad LB/RB | Cycle nearby world interactables from left to right (announces name, direction, distance in meters) |
+| **`Left` / `Right`**, **`Tab`**, or **`,` / `.`** *(Comma / Period)* / Gamepad LB/RB | Cycle nearby world interactables from left to right (Steam-Overlay-safe; announces name, direction, distance in meters) |
+| **`F7`** | Open the interactive **World Scanner** overlay / hear area summary & nearest object |
+| **`[` / `]`** or **`Page Up` / `Page Down`** *(in Scanner)* | Switch World Scanner filter category (`All`, `NPCs & Deliveries`, `Resources`, `Shops & Stations`, `Travel & Exits`) |
+| **`,` / `.`** *(Comma / Period)* | Step backward or forward through filtered World Scanner targets without conflicting with Steam Overlay (`Shift+Tab`) |
 | **`Enter` / `Space` / `E`** / Gamepad South (A) | Ride to and interact with the selected world object |
 | **`A` / `D`** / Left Stick | Manually ride Neha's bike left or right along the road |
 | **`B`** | Toggle stereo audio beacon toward the selected target |
@@ -96,41 +109,115 @@ Powered by **[PRISM v0.18.4](https://github.com/ethindp/prism)** (`prism.dll` x6
 ### Menus, Tabs & Popups
 | Key / Input | Action |
 | --- | --- |
-| **Arrow Keys** or **`Tab` / `Shift+Tab`** / D-Pad | Navigate buttons, toggles, items, quests, upgrades, or revealed map locations |
-| **`Enter` / `Space`** / Gamepad South (A) | Activate focused control, buy item/upgrade, travel on map, confirm choice, or advance dialogue |
+| **Arrow Keys** or **`Tab`** / D-Pad | Navigate buttons, toggles, items, quests, upgrades, or revealed map locations *(optional `Shift+Tab` is OFF by default for Steam Overlay; enable in `F6` Mod Settings if desired)* |
+| **`Enter` / `Space`** / Gamepad South (A) | Activate focused control, buy item/upgrade, travel on map, confirm choice, toggle setting, or advance dialogue |
+| **`Left` / `Right`** *(in `F6` Mod Settings)* | Adjust volume sliders in **5%** steps (with instant live cue preview), flip toggles, or cycle choices |
 | **`[` / `]`** or **`Ctrl+Tab`** / Gamepad LB/RB | Switch Wood Panel tabs (Inventory, Map, Quests, Settings) or Upgrade categories (Bike / Farm) |
-| **`Page Up` / `Page Down`** | Turn pages in Inventory or Quests, or jump between **groups** in the `Shift+F1` Browser |
-| **`Home` / `End`** | Jump to first or last item in the current group/list |
+| **`Page Up` / `Page Down`** *(or Gamepad LB / RB)* | Turn pages in Inventory or Quests, or jump directly to **Group Headings** in `Shift+F1` and `F6` Mod Settings |
+| **`Home` / `End`** | Jump to the first Group Heading / item or the last item in the browser/list |
 | **`P`** *(in Milki's Cow Nook)* | Pet Milki to boost happiness |
 | **`Delete` or `X`** *(in Inventory)* | Discard the selected discardable item |
 | **`C`** *(in Quests Book)* | Read villager satisfaction / friendship meters |
-| **`Escape`** / Gamepad East (B) | Close current menu, modal, receipt, or demo letter |
+| **`Escape`** / Gamepad East (B) | Close current menu, modal, overlay, receipt, or demo letter |
 
 ---
 
-## `Shift+F1` Key List & Sound Cues Browser
+## Group-Heading Navigation (`Shift+F1` Browser & `F6` Mod Settings)
 
-Press **`Shift+F1`** anywhere to open the reference browser (the game pauses and your previous menu focus is restored when you close it):
-- **`Up` / `Down`**: Browse entries within a group
-- **`Page Down` / `Page Up`** *(or Gamepad RB / LB)*: Jump directly between **7 group headings**:
-  1. Global and Screen Reader Shortcuts
-  2. World Exploration and Audio Beacon
-  3. Bike Travel Controls
-  4. Menus, Tabs, and Popups
-  5. **Sound Cues: UI and Menus** (11 game cues)
-  6. **Sound Cues: Farm, Deliveries, and World** (14 game cues)
-  7. **Sound Cues: Mod Audio Beacons** (4 synthesized mod cues)
-- **`Enter`**: Preview/play the selected sound cue immediately (works even while the game is paused!)
-- **`Escape`** or **`Shift+F1`**: Close and resume
+Both **`Shift+F1`** (Key List & Sound Cues Browser) and **`F6`** (Mod Settings) pause the game cleanly, preserve your previous focus on close, and share the exact same accessible **Group-Heading tree navigation**:
+
+1. **Opens on Group 1 Heading** (announces only the group name and how many items/settings it contains).
+2. **`Page Down` / `Page Up`** *(or Gamepad RB / LB)*: **Always** jumps straight to the next or previous **Group Heading** (reading only the group name + item count — never dumping the first entry underneath automatically).
+3. **`Down Arrow`**: From a Group Heading, enters **item 1** of that group; steps sequentially through items; from the last item of a group, lands on the **next Group Heading**.
+4. **`Up Arrow`**: Steps backward through items; from **item 1**, returns **back to that Group Heading**; from a Group Heading, lands on the **last item of the previous group**.
+5. **`Home` / `End`**: Jumps to the first Group Heading / last item of the last group.
+6. **Wrapping (`WrapMenus`)**: Wraps cleanly when enabled, or stays on the edge and plays the `UiBoundary` tick when disabled.
+
+### `Shift+F1` Groups (7 Groups — 29 Playable Sound Cues)
+1. Global and Screen Reader Shortcuts *(9 shortcuts)*
+2. World Exploration, Scanner, and Audio Beacon *(12 shortcuts)*
+3. Bike Travel Controls *(5 shortcuts)*
+4. Menus, Tabs, and Popups *(7 shortcuts)*
+5. **Sound Cues: UI and Menus** *(11 game `ESoundName` cues)*
+6. **Sound Cues: Farm, Deliveries, and World** *(14 game `ESoundName` cues)*
+7. **Sound Cues: Mod Audio Beacons** *(4 synthesized mod cues)*
+
+> **Tip:** To listen to sound cues cleanly without speech talking over them, open **`F6` Mod Settings → General and Speech → Announce Sound Cue Preview** and set it to **Off**.
+
+### `F6` Mod Settings (4 Groups — 27 Settings + Reset)
+1. **General and Speech (12):** `Language`, `InterruptOnNavigation` *(default On)*, `AnnounceSoundCuePreview` *(On)*, `AutoReadTooltips` *(On)*, `AutoReadScreenTransitions` *(On)*, `AnnounceRolesAndPositions` *(On)*, `AnnounceTravelMilestones` *(On)*, `TravelMilestoneMeters` *(25 / **50** / 100 m)*, `AutoEnableAutoClickAnimals` *(On)*, `ConciseSpeech` *(Off)*, `EnableShiftTabNavigation` *(**Off** — Steam Overlay safe)*, `DebugLogging` *(Off)*.
+2. **Menus, Wrapping, and World Scanner (4):** `WrapMenus` *(On)*, `ScannerEnabled` *(On)*, `ScannerCategory` *(All / NpcAndDelivery / Resources / ShopAndStations / TravelAndExits)*, `AutoAnnouncePassingObjects` *(On)*.
+3. **Audio and Sound Cue Volumes (11):** `MasterCueVolume` *(70%, 5% steps)*, `BeaconEnabled` *(On)*, `BeaconTargetEnabled` *(On)* & `BeaconTargetVolume` *(60%)*, `BeaconArrivalEnabled` *(On)* & `BeaconArrivalVolume` *(80%)*, `UiBoundaryEnabled` *(On)* & `UiBoundaryVolume` *(60%)*, `NotificationPingEnabled` *(On)* & `NotificationPingVolume` *(80%)*, `GameCuePreviewVolume` *(80%)*. Effective mod cue volume is `cueEnabled ? MasterCueVolume * cueVolume : 0` (beacon cues also require `BeaconEnabled`). Adjusting any audio control immediately plays a live preview at the new volume.
+4. **Reset (1):** **Reset All Settings to Default** — requires pressing **Enter twice** (2-step confirmation) to reset every setting to default and switch language back to English. Moving away cancels the pending confirmation.
 
 ---
 
-## Adding Community Translations
+## `F7` World Scanner
 
-MilkiDeliveryAccess automatically discovers additional languages from `BepInEx\plugins\MilkiDeliveryAccess\locales\` without recompiling:
-1. Copy `locales/mod_en.json` to `locales/mod_<lang>.json` (e.g., `mod_ja.json`, `mod_es.json`) and set `"lang.english_name"` and `"lang.native_name"`.
-2. Optionally copy `locales/game_th.json` keys into `locales/game_<lang>.json` to translate all 944 Demo game strings.
-3. Save as **UTF-8 (without BOM)** and press **`F4`** in-game to cycle to your new language!
+Press **`F7`** during gameplay to open the World Scanner and hear a summary of objects in the active filter category plus the nearest object (including `quest available` and `delivery ready` tags):
+- **Categories (5):** `All Objects`, `NPCs and Deliveries`, `Resources`, `Shops and Stations`, `Travel and Exits`.
+- **`Page Up` / `Page Down`** or **`[` / `]`**: Switch filter category.
+- **`Up` / `Down`** *(inside overlay)* or **`,` / `.`** *(quick cycling while stopped)*: Cycle filtered targets, respecting `WrapMenus` and playing `UiBoundary` at edges.
+- **`Enter` / `Space`**: Select, ride to, and interact with the chosen object.
+- **`B`**: Toggle the stereo audio beacon toward the selected object.
+- **`Escape` / `F7`**: Close the scanner overlay and restore focus.
+
+---
+
+## Plain-Text `.txt` Localization & Community Translations
+
+Starting in **`v1.1.0`**, all canonical localization files use a clean, human-editable **plain-text `.txt`** format stored in `BepInEx\plugins\MilkiDeliveryAccess\locales\` (and embedded in `MilkiDeliveryAccess.Core` for built-in EN/TH):
+
+- `locales/mod_en.txt` — **388** mod & installer UI strings (English)
+- `locales/mod_th.txt` — **388** mod & installer UI strings (Thai)
+- `locales/game_th.txt` — **944** *Milki Delivery Demo* game text translations (Thai)
+
+### Format & Escaping Rules
+- **Encoding & Line Endings:** **UTF-8 without BOM**, Unix **LF** (`\n`) line endings.
+- **Comments & Blank Lines:** Empty lines and lines whose trimmed start is `#` are ignored.
+- **Entries:** `<escaped-key> = <escaped-value>` (the parser splits on the **first unescaped `=`**, trims unescaped ASCII spaces/tabs around `=` and line edges, then unescapes).
+- **Supported Escape Sequences:**
+
+| Escape | Meaning | Notes |
+| :---: | --- | --- |
+| `\\` | Backslash `\` | Always escape literal backslashes |
+| `\n` | Line feed (LF) | Multi-line game strings stay on one `.txt` line |
+| `\r` | Carriage return (CR) | Preserved losslessly if present |
+| `\t` | Tab | Preserved losslessly if present |
+| `\=` | Literal `=` | Prevents splitting on `=` inside keys/values |
+| `\#` | Literal `#` | Required if a key starts with `#` (and escaped throughout) |
+| `\s` | Literal space `' '` | Emitted **only** for leading/trailing spaces so they survive trimming |
+
+### Adding a New Language
+1. Copy `locales/mod_en.txt` to `locales/mod_<lang>.txt` (e.g., `mod_ja.txt`, `mod_es.txt`) and update `lang.english_name` and `lang.native_name`.
+2. To translate all 944 Demo game strings, copy `locales/game_th.txt` to `locales/game_<lang>.txt` (or generate a fresh `.txt` template with `python tools/extract_game_strings.py --out-txt locales/game_<lang>.txt`).
+3. Keep all format placeholders (`{0}`, `{1}`, ...) intact and save as **UTF-8 (no BOM)** with LF line endings.
+4. Press **`F4`** in-game (or choose it in **`F6` Mod Settings → Language** or the Installer's **`Alt+L`** dropdown) — no recompiling required!
+5. **Legacy `.json` Fallback:** If a community translation still uses `mod_<lang>.json` or `game_<lang>.json` and no matching `.txt` exists for that language code, `LocalizationManager` loads the `.json` file read-only automatically. When both exist, `.txt` always takes precedence.
+
+> **Language-Aware Punctuation:** `TextSanitizer.UsesAsciiPeriod(langCode)` automatically disables ASCII `.` sentence terminators for languages that do not use them (`th`, `lo`, `km`, `my`, `ja`, `zh`, `dz`, `bo`, `ti`, and Indic/Ethiopic scripts), joining sentences with spaces so Thai and CJK/Indic TTS voices never read stray periods aloud while keeping decimals (`12.5`), versions (`v1.1.0`), filenames (`MilkiDelivery.exe`), and Thai `น.` intact.
+
+---
+
+## Steam Overlay & Achievements Compatibility
+
+- **Focus Gating (`Application.isFocused`):** When Steam Overlay opens or you `Alt+Tab` away from the game, the mod pauses input polling, silences/pauses the audio beacon, and suppresses non-critical speech so it never steals keys or talks over NVDA/JAWS/Narrator outside the game.
+- **`Shift+Tab` Conflict-Free by Default:** `EnableShiftTabNavigation` is **Off** by default so Steam Overlay (`Shift+Tab`) works seamlessly. Use **Arrow keys**, **`,` / `.`**, and **`[` / `]`** / **`Page Up` / `Page Down`** instead (or re-enable `Shift+Tab` in `F6` Mod Settings if you play without Steam Overlay).
+- **Steam Achievements:** *Milki Delivery Demo* (`4694360`) ships without Steamworks SDK or achievements (`winhttp.dll` UnityDoorstop does not interfere with `GameOverlayRenderer64.dll`). Full-version (`4259360`) Steamworks/achievement announcements will be evaluated when the Full edition launches.
+
+---
+
+## Diagnostics & `BepInEx\LogOutput.log`
+
+- **Log File Location:** `<GameFolder>\BepInEx\LogOutput.log`
+- **Capturing Unity Exceptions:** Both `MilkiDeliveryAccess.Installer.exe` (on fresh installs) and `tools\deploy_local.ps1` configure `[Logging.Disk]` with `Enabled = true` and `WriteUnityLog = true` in `BepInEx\config\BepInEx.cfg` so Unity runtime exceptions appear in `LogOutput.log`. Manual `.zip` releases include `BepInEx\config\BepInEx.cfg.recommended` without overwriting existing user configs.
+- **Verbose Debug Tracing:** Always-on logs record the startup summary banner (Prism version/backend, active language, locale counts, Harmony patch count), scene loads, screen transitions, anomaly warnings, and caught exceptions. For deeper troubleshooting (focus changes, button activations, input polling, speech queue dispatches), enable **Debug Logging** inside **`F6` Mod Settings → General and Speech** (or in `BepInEx\config\com.milkideliveryaccess.demo.cfg`).
+
+---
+
+## Context-Sensitive Help (`F1`) — All 26 Screens
+
+`F1` covers all 26 `ScreenId` states: `Unknown`, `SceneTransition`, `MenuTransition`, `MainMenu`, `Settings`, `SaveResetModal`, `Credits`, `DemoLetters`, `IntroCutscene`, `GameplayStopped`, `GameplayTraveling`, `GameplayActionSequence`, `Inventory`, `Map`, `Quests`, `InGamePauseSettings`, `Upgrades`, `Shop`, `InteractionPopup`, `Dialogue`, `FarmCow`, `DeliveryReceipt`, `NightSummary`, `HelpBrowser`, `ModSettings`, and `WorldScanner`.
 
 ---
 
@@ -139,33 +226,33 @@ MilkiDeliveryAccess automatically discovers additional languages from `BepInEx\p
 ```text
 MilkiDeliveryAccess/
 ├── src/
-│   ├── MilkiDeliveryAccess.Core/       # netstandard2.1 — Prism ABI, Localization, Help/Browser, NavigationMath, Updater/Installer Engine
+│   ├── MilkiDeliveryAccess.Core/       # netstandard2.1 — Prism ABI, SpeechQueue, TextSanitizer, LocaleTextFormat, Localization, Help/Browser, ModSettings, WorldScanner, NavigationMath, Updater/Installer Engine
 │   ├── MilkiDeliveryAccess.Demo/       # netstandard2.1 — BepInEx 5 + HarmonyX accessibility plugin for Demo (4694360)
 │   ├── MilkiDeliveryAccess.Full/       # Planned Full-version edition guide (4259360)
 │   └── MilkiDeliveryAccess.Installer/  # net6.0-windows — Accessible WinForms Installer & GitHub Updater
 ├── tests/
 │   └── MilkiDeliveryAccess.Tests/      # net6.0 — Comprehensive xUnit test suite
-├── locales/                            # mod_en.json, mod_th.json (287 keys), game_th.json (944 keys)
-├── tools/                              # extract_game_strings.py, deploy_local.ps1, package_release.ps1
-└── .github/workflows/                  # ci.yml & release.yml
+├── locales/                            # mod_en.txt, mod_th.txt (388 keys), game_th.txt (944 keys)
+├── tools/                              # extract_game_strings.py (--out-txt), deploy_local.ps1, package_release.ps1
+└── .github/workflows/                  # ci.yml (.txt validator + builds + tests) & release.yml
 ```
 
-### Build & Test Commands (.NET 6 SDK+)
+### Build, Test, Deploy & Package Commands (.NET 6 SDK+)
 
 ```powershell
-# Build Core, Installer, Tests, and (when local GameDir + BepInExDir exist) Demo mod
-dotnet build MilkiDeliveryAccess.sln -c Release
+# Build Core, Installer, Tests, and (when local GameDir + BepInExDir exist) Demo mod with strict warnings
+dotnet build MilkiDeliveryAccess.sln -c Release -p:TreatWarningsAsErrors=true
 
-# Run all unit & integration tests
+# Run all xUnit unit & integration tests
 dotnet test MilkiDeliveryAccess.sln -c Release
 
 # Build in CI mode (no Steam game installation required)
-dotnet build MilkiDeliveryAccess.sln -c Release -p:BuildMod=false
+dotnet build MilkiDeliveryAccess.sln -c Release -p:BuildMod=false -p:TreatWarningsAsErrors=true
 
-# Deploy locally into Steam Milki Delivery Demo for testing
+# Deploy locally into Steam Milki Delivery Demo (writes install-manifest.json & ensures WriteUnityLog = true)
 .\tools\deploy_local.ps1
 
-# Package release archives + SHA256SUMS.txt into dist\
+# Package Demo & Installer release archives + SHA256SUMS.txt into dist\
 .\tools\package_release.ps1
 ```
 

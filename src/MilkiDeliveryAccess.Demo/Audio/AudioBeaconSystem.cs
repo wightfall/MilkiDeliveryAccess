@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using MilkiDeliveryAccess.Core.Help;
 using MilkiDeliveryAccess.Core.Navigation;
+using MilkiDeliveryAccess.Core.Settings;
 using MilkiDeliveryAccess.Demo.Reflection;
 using UnityEngine;
 
@@ -9,13 +10,15 @@ namespace MilkiDeliveryAccess.Demo.Audio
 {
     /// <summary>
     /// Procedural stereo audio beacon + synthesized UI feedback cues + dedicated unscaled-time
-    /// sound cue preview player for all 25 ESoundName game cues in the Shift+F1 Reference Browser.
+    /// sound cue preview player for all 25 ESoundName game cues in the Shift+F1 Reference Browser
+    /// and F6 Mod Settings live volume sliders.
     /// </summary>
     internal sealed class AudioBeaconSystem
     {
         private const int SampleRate = 44100;
 
         private readonly GameObject _host;
+        private readonly ModSettingsData _settings;
         private readonly AudioSource _beaconSource;
         private readonly AudioSource _previewSource;
 
@@ -27,14 +30,10 @@ namespace MilkiDeliveryAccess.Demo.Audio
         private float _beaconTimer;
         private bool _wasHere;
 
-        public bool BeaconEnabled { get; set; }
-        public float Volume { get; set; } = 0.35f;
-
-        public AudioBeaconSystem(GameObject host, bool enabled, float volume)
+        public AudioBeaconSystem(GameObject host, ModSettingsData settings)
         {
             _host = host ?? throw new ArgumentNullException(nameof(host));
-            BeaconEnabled = enabled;
-            Volume = Mathf.Clamp01(volume);
+            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
 
             _beaconSource = _host.AddComponent<AudioSource>();
             _beaconSource.playOnAwake = false;
@@ -64,10 +63,11 @@ namespace MilkiDeliveryAccess.Demo.Audio
         /// <summary>
         /// Updates the live stereo audio beacon pointing from playerX toward targetX.
         /// Plays a gentle arrival chime once Neha enters the target's "here" zone.
+        /// Automatically pauses while the game window is unfocused (Alt-Tab / Steam Overlay).
         /// </summary>
         public void UpdateBeacon(float playerX, float targetX, float deltaTime)
         {
-            if (!BeaconEnabled || Volume <= 0.001f)
+            if (!Application.isFocused || !_settings.BeaconEnabled)
             {
                 return;
             }
@@ -84,6 +84,12 @@ namespace MilkiDeliveryAccess.Demo.Audio
             }
 
             _wasHere = false;
+            float pulseVol = _settings.GetEffectiveCueVolume(ModAudioCue.BeaconTarget);
+            if (pulseVol <= 0.001f)
+            {
+                return;
+            }
+
             _beaconTimer -= deltaTime;
             if (_beaconTimer > 0f)
             {
@@ -96,13 +102,26 @@ namespace MilkiDeliveryAccess.Demo.Audio
 
             _beaconSource.panStereo = pan;
             _beaconSource.pitch = Mathf.Clamp(hz / 440f, 0.5f, 2.5f);
-            _beaconSource.PlayOneShot(_clipBeaconPulse, Volume);
+            _beaconSource.PlayOneShot(_clipBeaconPulse, pulseVol);
             _beaconTimer = interval;
         }
 
-        public void PlayModCue(ModAudioCue cue, float pan = 0f)
+        public void PlayModCue(ModAudioCue cue, float pan = 0f, bool ignoreDisabledToggle = false)
         {
-            float vol = Mathf.Max(0.2f, Volume);
+            if (!Application.isFocused && !ignoreDisabledToggle)
+            {
+                return;
+            }
+
+            float vol = ignoreDisabledToggle
+                ? GetRawPreviewVolume(cue)
+                : _settings.GetEffectiveCueVolume(cue);
+
+            if (vol <= 0.001f)
+            {
+                return;
+            }
+
             _previewSource.Stop();
             _previewSource.panStereo = Mathf.Clamp(pan, -1f, 1f);
             _previewSource.pitch = 1f;
@@ -110,7 +129,7 @@ namespace MilkiDeliveryAccess.Demo.Audio
             switch (cue)
             {
                 case ModAudioCue.BeaconTarget:
-                    _previewSource.panStereo = pan;
+                    _previewSource.panStereo = Mathf.Clamp(pan, -1f, 1f);
                     _previewSource.pitch = 1.25f;
                     _previewSource.PlayOneShot(_clipBeaconPulse, vol);
                     break;
@@ -118,7 +137,7 @@ namespace MilkiDeliveryAccess.Demo.Audio
                     _previewSource.PlayOneShot(_clipBeaconArrival, vol);
                     break;
                 case ModAudioCue.UiBoundary:
-                    _previewSource.PlayOneShot(_clipUiBoundary, vol * 0.85f);
+                    _previewSource.PlayOneShot(_clipUiBoundary, vol);
                     break;
                 case ModAudioCue.NotificationPing:
                     _previewSource.PlayOneShot(_clipNotificationPing, vol);
@@ -136,12 +155,22 @@ namespace MilkiDeliveryAccess.Demo.Audio
 
             if (cue.IsModCue)
             {
-                PlayModCue(cue.ModCue, cue.ModCue == ModAudioCue.BeaconTarget ? 0.45f : 0f);
+                PlayModCue(cue.ModCue, cue.ModCue == ModAudioCue.BeaconTarget ? 0.45f : 0f, ignoreDisabledToggle: true);
                 return;
             }
 
-            var soundName = (ESoundName)cue.SoundNameId;
-            if (TryPlayGameClipDirect(soundName))
+            PlayGameCuePreview((ESoundName)cue.SoundNameId);
+        }
+
+        public void PlayGameCuePreview(ESoundName soundName)
+        {
+            float vol = _settings.GetEffectiveGameCuePreviewVolume();
+            if (vol <= 0.001f)
+            {
+                return;
+            }
+
+            if (TryPlayGameClipDirect(soundName, vol))
             {
                 return;
             }
@@ -151,7 +180,7 @@ namespace MilkiDeliveryAccess.Demo.Audio
             {
                 var played = GameReflection.GetSoundsPlayedThisFrame();
                 played?.Remove(soundName);
-                SoundsManager.PlaySound(soundName, 1f, 1f, EAudioMixer.Sounds);
+                SoundsManager.PlaySound(soundName, vol, 1f, EAudioMixer.Sounds);
             }
             catch
             {
@@ -159,7 +188,20 @@ namespace MilkiDeliveryAccess.Demo.Audio
             }
         }
 
-        private bool TryPlayGameClipDirect(ESoundName soundName)
+        private float GetRawPreviewVolume(ModAudioCue cue)
+        {
+            float master = ModSettingsData.Clamp01(_settings.MasterCueVolume);
+            return cue switch
+            {
+                ModAudioCue.BeaconTarget => master * ModSettingsData.Clamp01(_settings.BeaconTargetVolume),
+                ModAudioCue.BeaconArrival => master * ModSettingsData.Clamp01(_settings.BeaconArrivalVolume),
+                ModAudioCue.UiBoundary => master * ModSettingsData.Clamp01(_settings.UiBoundaryVolume),
+                ModAudioCue.NotificationPing => master * ModSettingsData.Clamp01(_settings.NotificationPingVolume),
+                _ => 0f
+            };
+        }
+
+        private bool TryPlayGameClipDirect(ESoundName soundName, float previewGain)
         {
             var dict = GameReflection.GetSoundsDict();
             if (dict == null || !dict.TryGetValue(soundName, out List<SoundDataObject>? list) || list == null || list.Count == 0)
@@ -176,8 +218,8 @@ namespace MilkiDeliveryAccess.Demo.Audio
             _previewSource.Stop();
             _previewSource.panStereo = 0f;
             _previewSource.pitch = 1f;
-            float vol = Mathf.Clamp(sdo.Volume * 2.5f, 0.25f, 0.9f);
-            _previewSource.PlayOneShot(sdo.Clip, vol);
+            float baseGain = Mathf.Clamp(sdo.Volume * 2.5f, 0.35f, 1f);
+            _previewSource.PlayOneShot(sdo.Clip, Mathf.Clamp01(baseGain * previewGain));
             return true;
         }
 
@@ -187,6 +229,19 @@ namespace MilkiDeliveryAccess.Demo.Audio
             {
                 _previewSource.Stop();
             }
+        }
+
+        public void StopAll()
+        {
+            if (_beaconSource != null)
+            {
+                _beaconSource.Stop();
+            }
+            if (_previewSource != null)
+            {
+                _previewSource.Stop();
+            }
+            ResetTargetTracking();
         }
 
         private static AudioClip CreateToneClip(string name, float frequencyHz, float durationSeconds, bool isTriangle)

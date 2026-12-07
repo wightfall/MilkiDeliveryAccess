@@ -1,0 +1,207 @@
+using System;
+using MilkiDeliveryAccess.Core.Help;
+using MilkiDeliveryAccess.Core.Localization;
+using MilkiDeliveryAccess.Core.Settings;
+using MilkiDeliveryAccess.Core.Speech;
+using MilkiDeliveryAccess.Demo.Audio;
+using MilkiDeliveryAccess.Demo.Input;
+using UnityEngine;
+using UnityEngine.EventSystems;
+
+namespace MilkiDeliveryAccess.Demo.Systems
+{
+    /// <summary>
+    /// Accessible F6 Mod Settings overlay controller backed by <see cref="ModSettingsMenuModel"/>.
+    /// Uses Group-Heading tree navigation (PageUp/PageDown land on group headings + count,
+    /// Down enters setting 0, Up returns to heading, Left/Right adjusts toggles/choices/5% sliders with live cue previews,
+    /// Enter toggles/previews/executes 2-step Reset All to Default, Esc/F6 closes and restores focus + Time.timeScale).
+    /// </summary>
+    internal sealed class ModSettingsController
+    {
+        private readonly PrismSpeechService _speech;
+        private readonly LocalizationManager _loc;
+        private readonly AudioBeaconSystem _audio;
+        private readonly ModSettingsMenuModel _model;
+        private readonly Action<ModSettingsData> _onSettingsChanged;
+
+        private float _savedTimeScale = 1f;
+        private GameObject? _savedSelectedObject;
+
+        public bool IsOpen => _model.IsOpen;
+        public ModSettingsData Settings => _model.Settings;
+
+        public ModSettingsController(
+            PrismSpeechService speech,
+            LocalizationManager loc,
+            AudioBeaconSystem audio,
+            ModSettingsData settings,
+            Action<ModSettingsData> onSettingsChanged)
+        {
+            _speech = speech ?? throw new ArgumentNullException(nameof(speech));
+            _loc = loc ?? throw new ArgumentNullException(nameof(loc));
+            _audio = audio ?? throw new ArgumentNullException(nameof(audio));
+            _onSettingsChanged = onSettingsChanged ?? throw new ArgumentNullException(nameof(onSettingsChanged));
+
+            _model = new ModSettingsMenuModel(settings);
+            _model.SettingsChanged += HandleSettingsChanged;
+        }
+
+        public void Open()
+        {
+            if (_model.IsOpen) return;
+
+            _savedTimeScale = Time.timeScale;
+            _savedSelectedObject = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
+            Time.timeScale = 0f;
+
+            string msg = _model.Open(_loc);
+            _speech.Enqueue(msg, SpeechPriority.Interrupt);
+            MilkiDeliveryAccessPlugin.LogDebug("ModSettings opened.");
+        }
+
+        public void Close(bool announce = true)
+        {
+            if (!_model.IsOpen) return;
+
+            _audio.StopPreview();
+            string msg = _model.Close(_loc);
+            Time.timeScale = _savedTimeScale;
+
+            if (EventSystem.current != null && _savedSelectedObject != null && _savedSelectedObject.activeInHierarchy)
+            {
+                EventSystem.current.SetSelectedGameObject(_savedSelectedObject);
+            }
+            _savedSelectedObject = null;
+
+            if (announce)
+            {
+                _speech.Enqueue(msg, SpeechPriority.Interrupt);
+            }
+            MilkiDeliveryAccessPlugin.LogDebug("ModSettings closed.");
+        }
+
+        public void ForceCloseOnTeardown()
+        {
+            if (_model.IsOpen)
+            {
+                _audio.StopPreview();
+                Time.timeScale = _savedTimeScale;
+                _model.Close(_loc);
+                _savedSelectedObject = null;
+            }
+        }
+
+        public bool HandleInput(ModInput input)
+        {
+            if (!_model.IsOpen)
+            {
+                return false;
+            }
+
+            if (input.Cancel || input.ModSettingsF6)
+            {
+                Close(announce: true);
+                return true;
+            }
+
+            SettingsActionResult result;
+            if (input.PageDown || input.TabNext)
+            {
+                result = _model.NextGroup(_loc);
+                EmitResult(result);
+                return true;
+            }
+
+            if (input.PageUp || input.TabPrev)
+            {
+                result = _model.PreviousGroup(_loc);
+                EmitResult(result);
+                return true;
+            }
+
+            if (input.Home)
+            {
+                result = _model.First(_loc);
+                EmitResult(result);
+                return true;
+            }
+
+            if (input.End)
+            {
+                result = _model.Last(_loc);
+                EmitResult(result);
+                return true;
+            }
+
+            if (input.Down || input.Tab)
+            {
+                result = _model.MoveNext(_loc);
+                EmitResult(result);
+                return true;
+            }
+
+            if (input.Up || input.ShiftTab)
+            {
+                result = _model.MovePrevious(_loc);
+                EmitResult(result);
+                return true;
+            }
+
+            if (input.Left || input.KeyMinus)
+            {
+                result = _model.AdjustLeft(_loc);
+                EmitResult(result, forceInterrupt: true);
+                return true;
+            }
+
+            if (input.Right || input.KeyPlus)
+            {
+                result = _model.AdjustRight(_loc);
+                EmitResult(result, forceInterrupt: true);
+                return true;
+            }
+
+            if (input.Confirm)
+            {
+                result = _model.Activate(_loc);
+                EmitResult(result, forceInterrupt: true);
+                return true;
+            }
+
+            return true;
+        }
+
+        private void EmitResult(SettingsActionResult result, bool forceInterrupt = false)
+        {
+            if (result.HitBoundary)
+            {
+                _audio.PlayModCue(ModAudioCue.UiBoundary);
+            }
+
+            if (result.PreviewCue.HasValue)
+            {
+                var item = _model.CurrentItem;
+                if (item != null && string.Equals(item.Id, "game_cue_preview_volume", StringComparison.Ordinal))
+                {
+                    _audio.PlayGameCuePreview(ESoundName.ClicMid);
+                }
+                else
+                {
+                    float pan = result.PreviewCue.Value == ModAudioCue.BeaconTarget ? 0.45f : 0f;
+                    _audio.PlayModCue(result.PreviewCue.Value, pan, ignoreDisabledToggle: true);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(result.Announcement))
+            {
+                bool interrupt = forceInterrupt || _model.Settings.InterruptOnNavigation;
+                _speech.Enqueue(result.Announcement, interrupt ? SpeechPriority.Interrupt : SpeechPriority.Queued);
+            }
+        }
+
+        private void HandleSettingsChanged(ModSettingsData settings)
+        {
+            _onSettingsChanged(settings);
+        }
+    }
+}

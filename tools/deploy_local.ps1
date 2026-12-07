@@ -44,6 +44,75 @@ function Resolve-VendorPath {
     return $null
 }
 
+function Ensure-BepInExDiskLogging {
+    param([string]$TargetGameDir)
+
+    $cfgDir = Join-Path $TargetGameDir "BepInEx\config"
+    $cfgPath = Join-Path $cfgDir "BepInEx.cfg"
+    New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+    if (-not (Test-Path -LiteralPath $cfgPath)) {
+        $minimal = @(
+            "[Logging.Disk]",
+            "Enabled = true",
+            "WriteUnityLog = true",
+            ""
+        ) -join "`r`n"
+        [System.IO.File]::WriteAllText($cfgPath, $minimal, $utf8NoBom)
+        Write-Host "  Created minimal BepInEx.cfg with [Logging.Disk] WriteUnityLog = true" -ForegroundColor DarkCyan
+        return
+    }
+
+    $lines = [System.IO.File]::ReadAllLines($cfgPath)
+    $out = New-Object System.Collections.Generic.List[string]
+    $inDiskSection = $false
+    $foundDiskSection = $false
+    $updatedWriteUnityLog = $false
+
+    foreach ($line in $lines) {
+        $trimmed = $line.Trim()
+        if ($trimmed -match '^\[(.+)\]$') {
+            if ($inDiskSection -and -not $updatedWriteUnityLog) {
+                $out.Add("WriteUnityLog = true")
+                $updatedWriteUnityLog = $true
+            }
+            $sectionName = $Matches[1].Trim()
+            $inDiskSection = ($sectionName -eq "Logging.Disk")
+            if ($inDiskSection) {
+                $foundDiskSection = $true
+            }
+            $out.Add($line)
+            continue
+        }
+
+        if ($inDiskSection -and ($trimmed -match '^WriteUnityLog\s*=')) {
+            $out.Add("WriteUnityLog = true")
+            $updatedWriteUnityLog = $true
+            continue
+        }
+
+        $out.Add($line)
+    }
+
+    if ($inDiskSection -and -not $updatedWriteUnityLog) {
+        $out.Add("WriteUnityLog = true")
+        $updatedWriteUnityLog = $true
+    }
+
+    if (-not $foundDiskSection) {
+        if ($out.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($out[$out.Count - 1])) {
+            $out.Add("")
+        }
+        $out.Add("[Logging.Disk]")
+        $out.Add("Enabled = true")
+        $out.Add("WriteUnityLog = true")
+    }
+
+    [System.IO.File]::WriteAllText($cfgPath, ($out -join "`r`n") + "`r`n", $utf8NoBom)
+    Write-Host "  Ensured [Logging.Disk] WriteUnityLog = true in BepInEx\config\BepInEx.cfg" -ForegroundColor DarkCyan
+}
+
 if (-not (Test-Path -LiteralPath $GameDir)) {
     throw "Game directory not found: $GameDir"
 }
@@ -122,22 +191,34 @@ Copy-Item -LiteralPath $DemoDll -Destination (Join-Path $PluginDir "MilkiDeliver
 Copy-Item -LiteralPath $CoreDll -Destination (Join-Path $PluginDir "MilkiDeliveryAccess.Core.dll") -Force
 Copy-Item -LiteralPath $PrismDll -Destination (Join-Path $PluginDir "prism.dll") -Force
 
-# Copy locales (repo locales\ folder if present; fallback to docs\game-strings-th.json if present)
+# Copy locales (canonical *.txt plus any optional community *.json; clean stale matching .json superseded by .txt)
 $DestLocalesDir = Join-Path $PluginDir "locales"
 New-Item -ItemType Directory -Force -Path $DestLocalesDir | Out-Null
 
 $RepoLocalesDir = Join-Path $RepoRoot "locales"
 if (Test-Path -LiteralPath $RepoLocalesDir) {
+    Get-ChildItem -LiteralPath $RepoLocalesDir -Filter "*.txt" -File | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $DestLocalesDir $_.Name) -Force
+        # Remove superseded legacy .json of the same stem (e.g. mod_en.json replaced by mod_en.txt)
+        $legacyJson = Join-Path $DestLocalesDir ($_.BaseName + ".json")
+        if (Test-Path -LiteralPath $legacyJson) {
+            Remove-Item -LiteralPath $legacyJson -Force
+        }
+    }
     Get-ChildItem -LiteralPath $RepoLocalesDir -Filter "*.json" -File | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $DestLocalesDir $_.Name) -Force
     }
 }
 
 $DocsGameTh = Join-Path $WorkspaceRoot "docs\game-strings-th.json"
-$DestGameTh = Join-Path $DestLocalesDir "game_th.json"
-if ((-not (Test-Path -LiteralPath $DestGameTh)) -and (Test-Path -LiteralPath $DocsGameTh)) {
-    Copy-Item -LiteralPath $DocsGameTh -Destination $DestGameTh -Force
+$DestGameThTxt = Join-Path $DestLocalesDir "game_th.txt"
+$DestGameThJson = Join-Path $DestLocalesDir "game_th.json"
+if ((-not (Test-Path -LiteralPath $DestGameThTxt)) -and (-not (Test-Path -LiteralPath $DestGameThJson)) -and (Test-Path -LiteralPath $DocsGameTh)) {
+    Copy-Item -LiteralPath $DocsGameTh -Destination $DestGameThJson -Force
 }
+
+# Ensure Unity exceptions and runtime logs are written to BepInEx\LogOutput.log
+Ensure-BepInExDiskLogging -TargetGameDir $GameDir
 
 foreach ($docName in @("README.md", "THIRD-PARTY-NOTICES.md", "LICENSE")) {
     $docPath = Join-Path $RepoRoot $docName

@@ -69,8 +69,8 @@ namespace MilkiDeliveryAccess.Core.Localization
 
             if (loadEmbeddedResources)
             {
-                LoadEmbeddedModCatalog("en", "MilkiDeliveryAccess.Core.Resources.mod_en.json");
-                LoadEmbeddedModCatalog("th", "MilkiDeliveryAccess.Core.Resources.mod_th.json");
+                LoadEmbeddedModCatalog("en", "MilkiDeliveryAccess.Core.Resources.mod_en.txt");
+                LoadEmbeddedModCatalog("th", "MilkiDeliveryAccess.Core.Resources.mod_th.txt");
             }
         }
 
@@ -152,8 +152,10 @@ namespace MilkiDeliveryAccess.Core.Localization
         }
 
         /// <summary>
-        /// Dynamically discovers and loads external locales/mod_&lt;code&gt;.json and locales/game_&lt;code&gt;.json files.
-        /// Returns the number of JSON files loaded.
+        /// Dynamically discovers and loads external <c>locales/mod_&lt;code&gt;.txt</c> and <c>locales/game_&lt;code&gt;.txt</c>
+        /// canonical plain-text locale files. Falls back read-only to legacy <c>.json</c> files for any language code
+        /// that does not have a matching <c>.txt</c> file in <paramref name="localesDirectory"/>.
+        /// Returns the number of locale files loaded.
         /// </summary>
         public int LoadExternalLocales(string localesDirectory)
         {
@@ -163,18 +165,41 @@ namespace MilkiDeliveryAccess.Core.Localization
             }
 
             int loaded = 0;
-            string[] files = Directory.GetFiles(localesDirectory, "*.json", SearchOption.TopDirectoryOnly);
-            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+            var loadedModTxtCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var loadedGameTxtCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            // Load mod_*.json files first so language metadata (lang.english_name / lang.native_name) is registered first.
-            for (int i = 0; i < files.Length; i++)
+            string[] txtFiles = Directory.GetFiles(localesDirectory, "*.txt", SearchOption.TopDirectoryOnly);
+            Array.Sort(txtFiles, StringComparer.OrdinalIgnoreCase);
+
+            // 1. Canonical mod_*.txt first so language metadata (lang.english_name / lang.native_name) registers first.
+            for (int i = 0; i < txtFiles.Length; i++)
             {
-                string filePath = files[i];
+                string filePath = txtFiles[i];
                 string fileName = Path.GetFileNameWithoutExtension(filePath);
                 if (!string.IsNullOrEmpty(fileName) && fileName.StartsWith("mod_", StringComparison.OrdinalIgnoreCase))
                 {
-                    string code = fileName.Substring(4);
-                    if (TryLoadJsonFile(filePath, out var dict))
+                    string code = NormalizeLangCode(fileName.Substring(4));
+                    if (code.Length > 0 && TryLoadTextLocaleFile(filePath, out var dict))
+                    {
+                        LoadModCatalog(code, dict);
+                        loadedModTxtCodes.Add(code);
+                        loaded++;
+                    }
+                }
+            }
+
+            // 2. Legacy read-only mod_*.json fallback when no matching mod_<code>.txt exists.
+            string[] jsonFiles = Directory.GetFiles(localesDirectory, "*.json", SearchOption.TopDirectoryOnly);
+            Array.Sort(jsonFiles, StringComparer.OrdinalIgnoreCase);
+
+            for (int i = 0; i < jsonFiles.Length; i++)
+            {
+                string filePath = jsonFiles[i];
+                string fileName = Path.GetFileNameWithoutExtension(filePath);
+                if (!string.IsNullOrEmpty(fileName) && fileName.StartsWith("mod_", StringComparison.OrdinalIgnoreCase))
+                {
+                    string code = NormalizeLangCode(fileName.Substring(4));
+                    if (code.Length > 0 && !loadedModTxtCodes.Contains(code) && TryLoadJsonFile(filePath, out var dict))
                     {
                         LoadModCatalog(code, dict);
                         loaded++;
@@ -182,14 +207,32 @@ namespace MilkiDeliveryAccess.Core.Localization
                 }
             }
 
-            for (int i = 0; i < files.Length; i++)
+            // 3. Canonical game_*.txt catalogs.
+            for (int i = 0; i < txtFiles.Length; i++)
             {
-                string filePath = files[i];
+                string filePath = txtFiles[i];
                 string fileName = Path.GetFileNameWithoutExtension(filePath);
                 if (!string.IsNullOrEmpty(fileName) && fileName.StartsWith("game_", StringComparison.OrdinalIgnoreCase))
                 {
-                    string code = fileName.Substring(5);
-                    if (TryLoadJsonFile(filePath, out var dict))
+                    string code = NormalizeLangCode(fileName.Substring(5));
+                    if (code.Length > 0 && TryLoadTextLocaleFile(filePath, out var dict))
+                    {
+                        LoadGameCatalog(code, dict);
+                        loadedGameTxtCodes.Add(code);
+                        loaded++;
+                    }
+                }
+            }
+
+            // 4. Legacy read-only game_*.json fallback when no matching game_<code>.txt exists.
+            for (int i = 0; i < jsonFiles.Length; i++)
+            {
+                string filePath = jsonFiles[i];
+                string fileName = Path.GetFileNameWithoutExtension(filePath);
+                if (!string.IsNullOrEmpty(fileName) && fileName.StartsWith("game_", StringComparison.OrdinalIgnoreCase))
+                {
+                    string code = NormalizeLangCode(fileName.Substring(5));
+                    if (code.Length > 0 && !loadedGameTxtCodes.Contains(code) && TryLoadJsonFile(filePath, out var dict))
                     {
                         LoadGameCatalog(code, dict);
                         loaded++;
@@ -258,12 +301,30 @@ namespace MilkiDeliveryAccess.Core.Localization
 
             try
             {
-                return string.Format(CultureInfo.InvariantCulture, template, args);
+                string formatted = string.Format(CultureInfo.InvariantCulture, template, args);
+                return TextSanitizer.NormalizeForSpeech(formatted, _currentLanguage);
             }
             catch (FormatException)
             {
                 return template;
             }
+        }
+
+        /// <summary>
+        /// Joins speech fragments using language-aware sentence punctuation for <see cref="CurrentLanguage"/>.
+        /// </summary>
+        public string JoinSentences(params string?[]? parts)
+        {
+            return TextSanitizer.JoinSentences(_currentLanguage, parts);
+        }
+
+        /// <summary>
+        /// Normalizes speech punctuation for <see cref="CurrentLanguage"/> (collapsing accidental <c>..</c>
+        /// while preserving <c>...</c>, eliminating <c>!.</c>/<c>?.</c>/<c>:.</c>, and removing stray ASCII periods in Thai).
+        /// </summary>
+        public string NormalizeForSpeech(string? text)
+        {
+            return TextSanitizer.NormalizeForSpeech(text, _currentLanguage);
         }
 
         /// <summary>
@@ -511,9 +572,25 @@ namespace MilkiDeliveryAccess.Core.Localization
             }
 
             using var reader = new StreamReader(stream, Encoding.UTF8);
-            string json = reader.ReadToEnd();
-            var dict = SimpleJson.ParseStringDictionary(json);
+            string content = reader.ReadToEnd();
+            var dict = resourceName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
+                ? LocaleTextFormat.Parse(content)
+                : SimpleJson.ParseStringDictionary(content);
             LoadModCatalog(langCode, dict);
+        }
+
+        private static bool TryLoadTextLocaleFile(string path, out Dictionary<string, string> result)
+        {
+            result = new Dictionary<string, string>(StringComparer.Ordinal);
+            try
+            {
+                string content = File.ReadAllText(path, Encoding.UTF8);
+                return LocaleTextFormat.TryParse(content, out result, out _);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static bool TryLoadJsonFile(string path, out Dictionary<string, string> result)

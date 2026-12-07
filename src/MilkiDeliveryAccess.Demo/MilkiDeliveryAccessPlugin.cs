@@ -3,14 +3,15 @@ using System.Collections;
 using System.IO;
 using System.Linq;
 using BepInEx;
-using BepInEx.Configuration;
 using BepInEx.Logging;
 using HarmonyLib;
 using MilkiDeliveryAccess.Core;
 using MilkiDeliveryAccess.Core.Help;
 using MilkiDeliveryAccess.Core.Localization;
+using MilkiDeliveryAccess.Core.Settings;
 using MilkiDeliveryAccess.Core.Speech;
 using MilkiDeliveryAccess.Demo.Audio;
+using MilkiDeliveryAccess.Demo.Config;
 using MilkiDeliveryAccess.Demo.Input;
 using MilkiDeliveryAccess.Demo.Patches;
 using MilkiDeliveryAccess.Demo.Systems;
@@ -27,62 +28,81 @@ namespace MilkiDeliveryAccess.Demo
 
         internal PrismSpeechService Speech { get; private set; } = null!;
         internal LocalizationManager Loc { get; private set; } = null!;
+        internal ModSettingsData Settings { get; private set; } = null!;
         internal AudioBeaconSystem? Audio { get; private set; }
         internal FocusManager? FocusManager { get; private set; }
 
         private Harmony? _harmony;
+        private ModConfigStore _configStore = null!;
         private ModInput _input = null!;
         private ScreenDetector _screenDetector = null!;
         private HelpBrowserController _helpBrowser = null!;
+        private ModSettingsController _modSettings = null!;
+        private WorldScannerController _worldScanner = null!;
         private WorldNavigationController _worldNav = null!;
         private MapNavigator _mapNav = null!;
         private FarmShopInventoryController _fsi = null!;
         private MenuAccessibilityController _menuCtrl = null!;
 
-        // BepInEx Config entries
-        private ConfigEntry<string> _cfgLanguage = null!;
-        private ConfigEntry<bool> _cfgBeaconEnabled = null!;
-        private ConfigEntry<float> _cfgBeaconVolume = null!;
-        private ConfigEntry<bool> _cfgAutoReadTooltips = null!;
-        private ConfigEntry<bool> _cfgAnnounceTravelMilestones = null!;
-        private ConfigEntry<bool> _cfgAutoEnableAutoClickAnimals = null!;
-
         private ScreenId _lastScreen = ScreenId.Unknown;
         private int _lastGameLanguageIndex = -1;
         private bool _announcedWelcome;
         private bool _appliedAutoClickPref;
+        private float _lastUpdateErrorLogTime = -10f;
 
         internal bool IsHelpBrowserOpen => _helpBrowser != null && _helpBrowser.IsOpen;
+        internal bool IsModSettingsOpen => _modSettings != null && _modSettings.IsOpen;
+        internal bool IsWorldScannerOpen => _worldScanner != null && _worldScanner.IsOpen;
+        internal bool IsAnyModOverlayOpen => IsHelpBrowserOpen || IsModSettingsOpen || IsWorldScannerOpen;
         internal bool IsSelectingCowFood => _fsi != null && _fsi.IsSelectingCowFood;
-        internal bool AutoReadTooltips => _cfgAutoReadTooltips != null && _cfgAutoReadTooltips.Value;
+        internal bool AutoReadTooltips => Settings != null && Settings.AutoReadTooltips;
+
+        internal static void LogDebug(string message)
+        {
+            var inst = Instance;
+            if (inst != null && inst.Settings != null && inst.Settings.DebugLogging)
+            {
+                Log?.LogInfo("[Debug] " + message);
+            }
+        }
+
+        internal bool CanSpeakGameEvent()
+        {
+            return Application.isFocused && !IsAnyModOverlayOpen;
+        }
 
         private void Awake()
         {
             Instance = this;
             Log = Logger;
 
-            BindConfig();
+            // 1. Bind & load all 27 ModSettingsData entries from BepInEx config
+            _configStore = new ModConfigStore(Config);
+            Settings = _configStore.Load();
 
             string pluginDir = Path.GetDirectoryName(Info.Location) ?? AppDomain.CurrentDomain.BaseDirectory;
 
-            // 1. Speech backend (Prism v0.18.4 x64)
+            // 2. Speech backend (Prism v0.18.4 x64 + thread-safe SpeechQueue)
             Speech = new PrismSpeechService(
                 PrismSpeechService.DefaultHistoryCapacity,
                 msg => Logger.LogInfo(msg));
             Speech.Initialize(pluginDir);
 
-            // 2. Localization (EN/TH built-in + external locales/ including game_th.json & community locales)
+            // 3. Localization (EN/TH built-in .txt + external locales/*.txt with legacy .json fallback)
             Loc = new LocalizationManager(loadEmbeddedResources: true);
             int loadedLocales = Loc.LoadExternalLocales(Path.Combine(pluginDir, "locales"));
             if (loadedLocales == 0)
             {
                 loadedLocales = Loc.LoadExternalLocales(Path.Combine(pluginDir, "..", "locales"));
             }
-            Loc.SetLanguage(_cfgLanguage.Value);
+            Loc.SetLanguage(Settings.Language);
+            Settings.Language = Loc.CurrentLanguage;
+            Speech.LanguageCode = Loc.CurrentLanguage;
+            Loc.LanguageChanged += OnLanguageChanged;
             Logger.LogInfo($"Localization ready: current='{Loc.CurrentLanguage}', externalFiles={loadedLocales}, gameCatalogCount={Loc.GetGameCatalogCount(Loc.CurrentLanguage)}.");
 
-            // 3. Audio Beacon + Systems
-            Audio = new AudioBeaconSystem(gameObject, _cfgBeaconEnabled.Value, _cfgBeaconVolume.Value);
+            // 4. Audio Beacon + Accessibility Controllers
+            Audio = new AudioBeaconSystem(gameObject, Settings);
             _input = new ModInput();
             _screenDetector = new ScreenDetector();
 
@@ -90,30 +110,41 @@ namespace MilkiDeliveryAccess.Demo
                 Speech,
                 Loc,
                 Audio,
+                Settings,
                 code =>
                 {
-                    _cfgLanguage.Value = code;
-                    Config.Save();
+                    Settings.Language = code;
+                    _configStore.Save(Settings);
                 });
 
-            FocusManager = new FocusManager(Speech, Loc, Audio);
+            _modSettings = new ModSettingsController(
+                Speech,
+                Loc,
+                Audio,
+                Settings,
+                OnSettingsChangedFromMenu);
+
+            _worldScanner = new WorldScannerController(
+                Speech,
+                Loc,
+                Audio,
+                Settings,
+                () => _configStore.Save(Settings));
+
+            FocusManager = new FocusManager(Speech, Loc, Audio, Settings);
 
             _worldNav = new WorldNavigationController(
                 Speech,
                 Loc,
                 Audio,
-                () => _cfgAnnounceTravelMilestones.Value,
-                enabled =>
-                {
-                    _cfgBeaconEnabled.Value = enabled;
-                    Config.Save();
-                });
+                Settings,
+                () => _configStore.Save(Settings));
 
-            _mapNav = new MapNavigator(Speech, Loc, Audio);
-            _fsi = new FarmShopInventoryController(Speech, Loc, Audio);
-            _menuCtrl = new MenuAccessibilityController(Speech, Loc, _mapNav, _fsi);
+            _mapNav = new MapNavigator(Speech, Loc, Audio, Settings);
+            _fsi = new FarmShopInventoryController(Speech, Loc, Audio, Settings);
+            _menuCtrl = new MenuAccessibilityController(Speech, Loc, Audio, Settings, _mapNav, _fsi);
 
-            // 4. Apply Harmony patch groups with isolated try/catch guards
+            // 5. Apply Harmony patch groups with isolated try/catch guards
             _harmony = new Harmony(ModInfo.DemoPluginGuid);
             ApplyPatchGroup(typeof(FocusPatches), "FocusPatches");
             ApplyPatchGroup(typeof(DialogueAndPopupPatches), "DialogueAndPopupPatches");
@@ -139,19 +170,38 @@ namespace MilkiDeliveryAccess.Demo
             int thaiStrings = Loc.GetGameCatalogCount("th");
             Logger.LogInfo(
                 $"=== {ModInfo.DemoPluginName} v{ModInfo.Version} Startup Summary === " +
-                $"Prism={prismVersion} (Backend='{Speech.ActiveBackendName}', Available={Speech.IsAvailable}) | " +
+                $"Prism={prismVersion} (Backend='{Speech.ActiveBackendName}', ScreenReader={Speech.IsScreenReaderBackend}, Available={Speech.IsAvailable}) | " +
                 $"Language='{Loc.CurrentLanguage}' (ExternalFiles={loadedLocales}, ThaiGameStrings={thaiStrings}) | " +
+                $"WrapMenus={Settings.WrapMenus}, ShiftTab={Settings.EnableShiftTabNavigation}, DebugLogging={Settings.DebugLogging} | " +
                 $"HarmonyPatchesApplied={patchCount}");
         }
 
-        private void BindConfig()
+        private void OnLanguageChanged(string newCode)
         {
-            _cfgLanguage = Config.Bind("General", "Language", "en", "Mod and screen reader language code (en, th, or external locale code).");
-            _cfgBeaconEnabled = Config.Bind("AudioBeacon", "BeaconEnabled", true, "Enable procedural stereo audio beacon toward the selected world interactable.");
-            _cfgBeaconVolume = Config.Bind("AudioBeacon", "BeaconVolume", 0.35f, new ConfigDescription("Audio beacon and UI cue volume (0.0 to 1.0).", new AcceptableValueRange<float>(0f, 1f)));
-            _cfgAutoReadTooltips = Config.Bind("Speech", "AutoReadTooltips", true, "Automatically speak hover tooltips when activated.");
-            _cfgAnnounceTravelMilestones = Config.Bind("Gameplay", "AnnounceTravelMilestones", true, "Announce distance remaining every 50 meters while biking.");
-            _cfgAutoEnableAutoClickAnimals = Config.Bind("Gameplay", "AutoEnableAutoClickAnimals", true, "Automatically enable the game's built-in Auto Click Animals accessibility toggle if off.");
+            if (Speech != null)
+            {
+                Speech.LanguageCode = newCode;
+            }
+            LogDebug($"LanguageChanged -> '{newCode}'");
+        }
+
+        private void OnSettingsChangedFromMenu(ModSettingsData settings)
+        {
+            if (Speech != null)
+            {
+                Speech.LanguageCode = Loc.CurrentLanguage;
+            }
+            _configStore.Save(settings);
+            _helpBrowser?.SyncSettings();
+            _worldScanner?.SyncSettings();
+
+            if (settings.AutoEnableAutoClickAnimals && SaveManager.IsSaveLoaded && !SettingsData.IsAutoClickAnimals)
+            {
+                SettingsData.SetIsAutoClickAnimals(true);
+                SaveManager.SaveSettings();
+            }
+
+            LogDebug($"ModSettings saved (Lang='{settings.Language}', Wrap={settings.WrapMenus}, ShiftTab={settings.EnableShiftTabNavigation}, MasterVol={ModSettingsData.ToPercent(settings.MasterCueVolume)}%, Debug={settings.DebugLogging}).");
         }
 
         private void ApplyPatchGroup(Type patchType, string groupName)
@@ -169,9 +219,18 @@ namespace MilkiDeliveryAccess.Demo
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
+            Logger.LogInfo($"Scene loaded: '{scene.name}' (mode={mode})");
             ScreenDetector.IsSaveResetOpen = false;
             ScreenDetector.IsFarmResultsOpen = false;
+            ScreenDetector.IsFarmResultsClosing = false;
+            _worldScanner?.Close(announce: false);
+            FocusManager?.OnSceneReset();
             _lastScreen = ScreenId.Unknown;
+
+            // Probe for a dedicated screen reader (e.g. Windows Narrator UIA) as early as possible
+            // before scene Start() / TEMP_LettersManager speaks on a fallback engine.
+            Speech?.RefreshBackend(onlyIfUnavailableOrFallback: true);
+
             StartCoroutine(RefreshAfterSceneLoad());
         }
 
@@ -181,15 +240,18 @@ namespace MilkiDeliveryAccess.Demo
             yield return null;
             yield return null;
 
-            Speech.RefreshBackend();
+            // CRITICAL FIX: Never stop/recreate an already-working dedicated screen reader (like NVDA/JAWS/Narrator)!
+            // Only probe if backend is unavailable or on a fallback engine (OneCore/SAPI).
+            Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
 
             if (!_announcedWelcome)
             {
                 _announcedWelcome = true;
-                Speech.Output(Loc.T("mod.loaded"), interrupt: false);
+                // Queue so startup mod.loaded NEVER interrupts or cuts off the Demo welcome popup!
+                Speech.Enqueue(Loc.T("mod.loaded"), SpeechPriority.Queued);
             }
 
-            if (!_appliedAutoClickPref && _cfgAutoEnableAutoClickAnimals.Value && SaveManager.IsSaveLoaded)
+            if (!_appliedAutoClickPref && Settings.AutoEnableAutoClickAnimals && SaveManager.IsSaveLoaded)
             {
                 _appliedAutoClickPref = true;
                 if (!SettingsData.IsAutoClickAnimals)
@@ -200,14 +262,74 @@ namespace MilkiDeliveryAccess.Demo
             }
         }
 
+        private void OnApplicationFocus(bool hasFocus)
+        {
+            if (!hasFocus)
+            {
+                _input?.Clear();
+                Audio?.StopAll();
+                LogDebug("Application lost focus (Alt-Tab / Steam Overlay) — paused mod input and beacon.");
+            }
+            else
+            {
+                _input?.Clear();
+                // Upgrade fallback speech engine to UIA/NVDA as soon as Unity's HWND gains focus
+                // so the very first spoken popup never starts on OneCore and gets cut off later.
+                Speech?.RefreshBackend(onlyIfUnavailableOrFallback: true);
+                LogDebug("Application regained focus.");
+            }
+        }
+
         private void Update()
         {
-            if (Audio != null)
+            try
             {
-                Audio.Volume = _cfgBeaconVolume.Value;
+                UpdateCore();
+            }
+            catch (Exception ex)
+            {
+                if (Time.unscaledTime - _lastUpdateErrorLogTime >= 2f)
+                {
+                    _lastUpdateErrorLogTime = Time.unscaledTime;
+                    Logger.LogError($"Unhandled exception in Update(): {ex}");
+                }
+            }
+        }
+
+        private void LateUpdate()
+        {
+            try
+            {
+                // If queued speech is about to flush on a fallback engine (e.g. OneCore at startup),
+                // upgrade to UIA/screen reader BEFORE flushing so the utterance is never cut off mid-speech.
+                if (Speech != null && Speech.PendingQueueCount > 0 && !Speech.IsScreenReaderBackend)
+                {
+                    Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
+                }
+
+                // Coalesce any same-frame Queued utterances cleanly using language-aware JoinSentences
+                Speech?.FlushPending(Loc.CurrentLanguage);
+            }
+            catch (Exception ex)
+            {
+                if (Time.unscaledTime - _lastUpdateErrorLogTime >= 2f)
+                {
+                    _lastUpdateErrorLogTime = Time.unscaledTime;
+                    Logger.LogError($"Unhandled exception in LateUpdate(): {ex}");
+                }
+            }
+        }
+
+        private void UpdateCore()
+        {
+            // Steam Overlay / Alt-Tab safety: never poll keys or pulse audio beacon while unfocused
+            if (!Application.isFocused)
+            {
+                _input.Clear();
+                return;
             }
 
-            // Future-proof check: watch PlayerPrefsController.LanguageIndex in case a future game update adds languages
+            // Watch PlayerPrefsController.LanguageIndex in case a future game update adds languages
             int gameLangIdx = PlayerPrefsController.LanguageIndex;
             if (gameLangIdx != _lastGameLanguageIndex)
             {
@@ -215,20 +337,74 @@ namespace MilkiDeliveryAccess.Demo
                 Logger.LogInfo($"Detected PlayerPrefsController.LanguageIndex change -> {gameLangIdx}.");
             }
 
-            _input.Poll();
+            _input.Poll(Settings.EnableShiftTabNavigation);
 
-            ScreenId currentScreen = _screenDetector.Detect(_helpBrowser.IsOpen);
+            ScreenId currentScreen = _screenDetector.Detect(IsHelpBrowserOpen, IsModSettingsOpen, IsWorldScannerOpen);
 
-            // 1. Global shortcuts & Help Browser overlay (highest priority)
-            if (_helpBrowser.HandleInput(_input, currentScreen))
+            // 1. Global screen-reader hotkeys (Ctrl, F4, F5, F2, F3, Shift+F1, F1)
+            if (_helpBrowser.HandleGlobalHotkeys(
+                _input,
+                currentScreen,
+                beforeOpenBrowser: () =>
+                {
+                    _modSettings.Close(announce: false);
+                    _worldScanner.Close(announce: false);
+                }))
             {
                 return;
             }
 
-            // Re-detect in case Help Browser just closed
-            currentScreen = _screenDetector.Detect(_helpBrowser.IsOpen);
+            // 2. F6 Mod Settings toggle (available on any screen)
+            if (_input.ModSettingsF6)
+            {
+                if (_modSettings.IsOpen)
+                {
+                    _modSettings.Close(announce: true);
+                }
+                else
+                {
+                    _helpBrowser.CloseIfOpen(announce: false);
+                    _worldScanner.Close(announce: false);
+                    _modSettings.Open();
+                }
+                return;
+            }
 
-            // 2. Screen transition announcements & focus setup
+            // 3. F7 World Scanner toggle (active during GameplayStopped or closing if already open)
+            if (_input.WorldScannerF7)
+            {
+                if (_worldScanner.IsOpen)
+                {
+                    _worldScanner.Close(announce: true);
+                    return;
+                }
+                if (currentScreen == ScreenId.GameplayStopped)
+                {
+                    _helpBrowser.CloseIfOpen(announce: false);
+                    _modSettings.Close(announce: false);
+                    _worldScanner.TryOpen(_worldNav);
+                    return;
+                }
+            }
+
+            // 4. Active mod overlay modal input routing
+            if (_helpBrowser.HandleBrowserInput(_input))
+            {
+                return;
+            }
+            if (_modSettings.HandleInput(_input))
+            {
+                return;
+            }
+            if (_worldScanner.HandleInput(_input, _worldNav))
+            {
+                return;
+            }
+
+            // Re-detect in case an overlay just closed
+            currentScreen = _screenDetector.Detect(IsHelpBrowserOpen, IsModSettingsOpen, IsWorldScannerOpen);
+
+            // 5. Screen transition announcements & focus setup
             if (currentScreen != _lastScreen)
             {
                 ScreenId prev = _lastScreen;
@@ -236,9 +412,12 @@ namespace MilkiDeliveryAccess.Demo
                 OnScreenTransition(prev, currentScreen);
             }
 
-            // 3. Route input to active screen controller
+            // 6. Route input to active game screen controller
             switch (currentScreen)
             {
+                case ScreenId.MenuTransition:
+                case ScreenId.SceneTransition:
+                    break;
                 case ScreenId.GameplayStopped:
                     _worldNav.UpdateWorldStop(_input);
                     break;
@@ -254,8 +433,10 @@ namespace MilkiDeliveryAccess.Demo
                     _menuCtrl.Update(_input, currentScreen);
                     break;
                 case ScreenId.InGamePauseSettings:
-                    _menuCtrl.Update(_input, currentScreen);
-                    FocusManager?.Update(_input, currentScreen);
+                    if (!_menuCtrl.Update(_input, currentScreen))
+                    {
+                        FocusManager?.Update(_input, currentScreen);
+                    }
                     break;
                 default:
                     FocusManager?.Update(_input, currentScreen);
@@ -265,7 +446,12 @@ namespace MilkiDeliveryAccess.Demo
 
         private void OnScreenTransition(ScreenId previous, ScreenId current)
         {
-            if (current == ScreenId.Unknown || current == ScreenId.GameplayActionSequence)
+            Logger.LogInfo($"Screen transition: {previous} -> {current}");
+
+            if (current == ScreenId.Unknown
+                || current == ScreenId.GameplayActionSequence
+                || current == ScreenId.MenuTransition
+                || current == ScreenId.SceneTransition)
             {
                 return;
             }
@@ -286,12 +472,12 @@ namespace MilkiDeliveryAccess.Demo
                 || current == ScreenId.Upgrades
                 || current == ScreenId.Shop
                 || current == ScreenId.FarmCow
-                || current == ScreenId.Settings
-                || current == ScreenId.Credits;
+                || current == ScreenId.Credits
+                || current == ScreenId.IntroCutscene;
 
-            if (!skipGenericHeader)
+            if (!skipGenericHeader && Settings.AutoReadScreenTransitions)
             {
-                Speech.Output(HelpRegistry.GetScreenName(current, Loc), interrupt: false);
+                Speech.Enqueue(HelpRegistry.GetScreenName(current, Loc), SpeechPriority.Queued);
             }
 
             if (current == ScreenId.GameplayStopped)
@@ -309,9 +495,9 @@ namespace MilkiDeliveryAccess.Demo
             }
         }
 
-        internal void SpeakModKey(string key, params object[] args)
+        internal void SpeakModKey(string key, SpeechPriority priority = SpeechPriority.Interrupt, params object[] args)
         {
-            Speech?.Output(Loc.T(key, args), interrupt: true);
+            Speech?.Enqueue(Loc.T(key, args), priority);
         }
 
         internal string FormatCosts(ResourceChangeEffect[] costs)
@@ -322,7 +508,14 @@ namespace MilkiDeliveryAccess.Demo
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
+            if (Loc != null)
+            {
+                Loc.LanguageChanged -= OnLanguageChanged;
+            }
             _helpBrowser?.ForceCloseOnTeardown();
+            _modSettings?.ForceCloseOnTeardown();
+            _worldScanner?.ForceCloseOnTeardown();
+            Audio?.StopAll();
             _harmony?.UnpatchSelf();
             Speech?.Dispose();
             Instance = null;

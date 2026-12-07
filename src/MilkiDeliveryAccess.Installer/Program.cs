@@ -18,6 +18,7 @@ namespace MilkiDeliveryAccess.Installer
             localization.LoadExternalLocales(localesDir);
 
             using var speech = new PrismSpeechService();
+            speech.LanguageCode = localization.CurrentLanguage;
             speech.Initialize(AppContext.BaseDirectory);
 
             Application.Run(new MainForm(localization, speech));

@@ -1,25 +1,59 @@
 using System;
 using System.Collections.Generic;
 using MilkiDeliveryAccess.Core.Localization;
+using MilkiDeliveryAccess.Core.Text;
 
 namespace MilkiDeliveryAccess.Core.Help
 {
     /// <summary>
+    /// Navigation result returned by <see cref="ReferenceBrowserModel"/> movement operations.
+    /// </summary>
+    public readonly struct BrowserMoveResult
+    {
+        public string Announcement { get; }
+        public bool Moved { get; }
+        public bool HitBoundary { get; }
+        public bool ChangedGroup { get; }
+
+        public BrowserMoveResult(string announcement, bool moved, bool hitBoundary, bool changedGroup = false)
+        {
+            Announcement = announcement ?? string.Empty;
+            Moved = moved;
+            HitBoundary = hitBoundary;
+            ChangedGroup = changedGroup;
+        }
+    }
+
+    /// <summary>
     /// Pure, testable state machine for the Shift+F1 Key List &amp; Sound Cues Reference Browser.
-    /// Supports Up/Down (entries), Page Down/Page Up (groups), Home/End, and Enter (play cue or re-announce).
+    /// Uses Group-Heading tree navigation:
+    /// - Each group starts with a Group Heading node (<see cref="CurrentEntryIndex"/> == -1, <see cref="IsOnGroupHeading"/> == true).
+    /// - Page Down / Page Up jumps directly to the next / previous Group Heading (announcing ONLY group heading + item count).
+    /// - Down Arrow enters item 0 from a Group Heading, advances through items, and moves from the last item to the next Group Heading.
+    /// - Up Arrow steps back through items, moves from item 0 back onto the Group Heading, and from a Group Heading moves to the last item of the previous group.
+    /// - Respects <see cref="WrapNavigation"/> (default true) and exposes <see cref="LastHitBoundary"/> / <see cref="BrowserMoveResult"/>.
     /// </summary>
     public sealed class ReferenceBrowserModel
     {
         private readonly List<ReferenceGroup> _groups;
         private int _groupIndex;
-        private int _entryIndex;
+        private int _entryIndex = -1;
 
         public bool IsOpen { get; private set; }
+        public bool WrapNavigation { get; set; } = true;
+        public bool LastHitBoundary { get; private set; }
+
         public IReadOnlyList<ReferenceGroup> Groups => _groups;
         public int GroupIndex => _groupIndex;
+        public int CurrentGroupIndex => _groupIndex;
         public int EntryIndex => _entryIndex;
+        public int CurrentEntryIndex => _entryIndex;
+        public bool IsOnGroupHeading => _entryIndex < 0;
         public ReferenceGroup CurrentGroup => _groups[_groupIndex];
-        public ReferenceEntry CurrentEntry => _groups[_groupIndex].Entries[_entryIndex];
+        public ReferenceEntry? CurrentEntry =>
+            _entryIndex >= 0 && _entryIndex < _groups[_groupIndex].Entries.Count
+                ? _groups[_groupIndex].Entries[_entryIndex]
+                : null;
 
         public ReferenceBrowserModel()
             : this(BuildDefaultGroups())
@@ -44,125 +78,357 @@ namespace MilkiDeliveryAccess.Core.Help
             }
         }
 
+        /// <summary>
+        /// Opens the browser landed on Group 0 Heading (<see cref="CurrentGroupIndex"/> = 0, <see cref="CurrentEntryIndex"/> = -1).
+        /// </summary>
         public string Open(LocalizationManager loc)
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
             IsOpen = true;
             _groupIndex = 0;
-            _entryIndex = 0;
-            return $"{loc.T("help.browser.opened")} {FormatCurrentGroupAnnouncement(loc)} {FormatCurrentEntryAnnouncement(loc)}";
+            _entryIndex = -1;
+            LastHitBoundary = false;
+            return TextSanitizer.JoinSentences(
+                loc.CurrentLanguage,
+                loc.T("help.browser.opened"),
+                FormatCurrentGroupAnnouncement(loc));
         }
 
         public string Close(LocalizationManager loc)
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
             IsOpen = false;
-            return loc.T("help.browser.closed");
+            LastHitBoundary = false;
+            return TextSanitizer.NormalizeForSpeech(loc.T("help.browser.closed"), loc.CurrentLanguage);
         }
 
         /// <summary>
-        /// Moves to next entry in the current group; wraps across groups if at the end of a group.
-        /// Returns true if the group changed.
+        /// Down Arrow:
+        /// - From Group Heading (-1) -&gt; item 0.
+        /// - From item i (i + 1 &lt; count) -&gt; item i + 1.
+        /// - From last item of group -&gt; next Group Heading (group + 1, -1), wrapping to (0, -1) if <see cref="WrapNavigation"/> is true,
+        ///   or staying with <see cref="LastHitBoundary"/> = true if <see cref="WrapNavigation"/> is false.
+        /// Returns true if the cursor moved.
         /// </summary>
         public bool MoveNext()
         {
-            if (_entryIndex + 1 < CurrentGroup.Entries.Count)
-            {
-                _entryIndex++;
-                return false;
-            }
+            return MoveNextCore(out _);
+        }
 
-            _groupIndex = (_groupIndex + 1) % _groups.Count;
-            _entryIndex = 0;
-            return true;
+        public BrowserMoveResult MoveNext(LocalizationManager loc)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            bool moved = MoveNextCore(out bool changedGroup);
+            return new BrowserMoveResult(
+                FormatCurrentAnnouncement(loc),
+                moved: moved,
+                hitBoundary: LastHitBoundary,
+                changedGroup: changedGroup);
         }
 
         /// <summary>
-        /// Moves to previous entry in the current group; wraps across groups if at the start of a group.
-        /// Returns true if the group changed.
+        /// Up Arrow:
+        /// - From item 0 -&gt; back onto current Group Heading (-1).
+        /// - From item i &gt; 0 -&gt; item i - 1.
+        /// - From Group Heading (-1) -&gt; last item of previous group, wrapping to last item of last group if <see cref="WrapNavigation"/> is true,
+        ///   or staying with <see cref="LastHitBoundary"/> = true if <see cref="WrapNavigation"/> is false.
+        /// Returns true if the cursor moved.
         /// </summary>
         public bool MovePrevious()
         {
-            if (_entryIndex > 0)
+            return MovePreviousCore(out _);
+        }
+
+        public BrowserMoveResult MovePrevious(LocalizationManager loc)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            bool moved = MovePreviousCore(out bool changedGroup);
+            return new BrowserMoveResult(
+                FormatCurrentAnnouncement(loc),
+                moved: moved,
+                hitBoundary: LastHitBoundary,
+                changedGroup: changedGroup);
+        }
+
+        /// <summary>
+        /// Page Down: jumps directly to the next Group Heading (<see cref="CurrentEntryIndex"/> = -1).
+        /// Respects <see cref="WrapNavigation"/>.
+        /// </summary>
+        public bool NextGroup()
+        {
+            if (_groupIndex + 1 < _groups.Count)
             {
-                _entryIndex--;
-                return false;
+                _groupIndex++;
+                _entryIndex = -1;
+                LastHitBoundary = false;
+                return true;
             }
 
-            _groupIndex = (_groupIndex - 1 + _groups.Count) % _groups.Count;
-            _entryIndex = CurrentGroup.Entries.Count - 1;
-            return true;
+            if (WrapNavigation)
+            {
+                _groupIndex = 0;
+                _entryIndex = -1;
+                LastHitBoundary = false;
+                return true;
+            }
+
+            LastHitBoundary = true;
+            return false;
         }
 
-        /// <summary>
-        /// Page Down: jumps to the first entry of the next group (wraps around).
-        /// </summary>
-        public void NextGroup()
+        public BrowserMoveResult NextGroup(LocalizationManager loc)
         {
-            _groupIndex = (_groupIndex + 1) % _groups.Count;
-            _entryIndex = 0;
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            bool moved = NextGroup();
+            string announcement = moved ? FormatCurrentGroupAnnouncement(loc) : FormatCurrentAnnouncement(loc);
+            return new BrowserMoveResult(
+                announcement,
+                moved: moved,
+                hitBoundary: LastHitBoundary,
+                changedGroup: moved);
         }
 
         /// <summary>
-        /// Page Up: jumps to the first entry of the previous group (wraps around).
+        /// Page Up: jumps directly to the previous Group Heading (<see cref="CurrentEntryIndex"/> = -1).
+        /// Respects <see cref="WrapNavigation"/>.
         /// </summary>
-        public void PreviousGroup()
+        public bool PreviousGroup()
         {
-            _groupIndex = (_groupIndex - 1 + _groups.Count) % _groups.Count;
-            _entryIndex = 0;
+            if (_groupIndex > 0)
+            {
+                _groupIndex--;
+                _entryIndex = -1;
+                LastHitBoundary = false;
+                return true;
+            }
+
+            if (WrapNavigation)
+            {
+                _groupIndex = _groups.Count - 1;
+                _entryIndex = -1;
+                LastHitBoundary = false;
+                return true;
+            }
+
+            LastHitBoundary = true;
+            return false;
         }
 
-        /// <summary>
-        /// Home: jumps to the first entry in the current group.
-        /// </summary>
-        public void First()
+        public BrowserMoveResult PreviousGroup(LocalizationManager loc)
         {
-            _entryIndex = 0;
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            bool moved = PreviousGroup();
+            string announcement = moved ? FormatCurrentGroupAnnouncement(loc) : FormatCurrentAnnouncement(loc);
+            return new BrowserMoveResult(
+                announcement,
+                moved: moved,
+                hitBoundary: LastHitBoundary,
+                changedGroup: moved);
         }
 
         /// <summary>
-        /// End: jumps to the last entry in the current group.
+        /// Home: jumps to Group 0 Heading (0, -1).
         /// </summary>
-        public void Last()
+        public bool First()
         {
-            _entryIndex = CurrentGroup.Entries.Count - 1;
+            bool changed = _groupIndex != 0 || _entryIndex != -1;
+            _groupIndex = 0;
+            _entryIndex = -1;
+            LastHitBoundary = false;
+            return changed;
+        }
+
+        public BrowserMoveResult First(LocalizationManager loc)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            int prevGroup = _groupIndex;
+            bool moved = First();
+            return new BrowserMoveResult(
+                FormatCurrentAnnouncement(loc),
+                moved: moved,
+                hitBoundary: false,
+                changedGroup: _groupIndex != prevGroup);
         }
 
         /// <summary>
-        /// Enter: plays the active sound cue via callback (if the entry is a sound cue) and returns the announcement string.
+        /// End: jumps to the last item of the last group.
         /// </summary>
-        public string Activate(LocalizationManager loc, Action<SoundCueInfo>? onPlayCue = null)
+        public bool Last()
+        {
+            int targetGroup = _groups.Count - 1;
+            int targetEntry = _groups[targetGroup].Entries.Count - 1;
+            bool changed = _groupIndex != targetGroup || _entryIndex != targetEntry;
+            _groupIndex = targetGroup;
+            _entryIndex = targetEntry;
+            LastHitBoundary = false;
+            return changed;
+        }
+
+        public BrowserMoveResult Last(LocalizationManager loc)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            int prevGroup = _groupIndex;
+            bool moved = Last();
+            return new BrowserMoveResult(
+                FormatCurrentAnnouncement(loc),
+                moved: moved,
+                hitBoundary: false,
+                changedGroup: _groupIndex != prevGroup);
+        }
+
+        /// <summary>
+        /// Enter:
+        /// - On a Group Heading: re-announces the group heading plus a hint to press Down arrow.
+        /// - On a sound cue item: invokes <paramref name="onPlayCue"/>; returns localized "Playing &lt;cue&gt;" when
+        ///   <paramref name="announceCuePreview"/> is true, or <see cref="string.Empty"/> when false so the player
+        ///   hears only the pure sound cue with no speech talking over it.
+        /// - On a key item: announces the item cleanly with zero double periods.
+        /// </summary>
+        public string Activate(LocalizationManager loc, Action<SoundCueInfo>? onPlayCue = null, bool announceCuePreview = true)
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
 
-            var entry = CurrentEntry;
+            if (IsOnGroupHeading)
+            {
+                return TextSanitizer.JoinSentences(
+                    loc.CurrentLanguage,
+                    FormatCurrentGroupAnnouncement(loc),
+                    loc.T("help.browser.group_heading_hint"));
+            }
+
+            var entry = CurrentEntry!;
             if (entry.SoundCue != null)
             {
                 onPlayCue?.Invoke(entry.SoundCue);
-                return loc.T("help.browser.playing_cue", loc.T(entry.LabelKey));
+                if (!announceCuePreview)
+                {
+                    return string.Empty;
+                }
+
+                return TextSanitizer.NormalizeForSpeech(
+                    loc.T("help.browser.playing_cue", loc.T(entry.LabelKey)),
+                    loc.CurrentLanguage);
             }
 
             return FormatCurrentEntryAnnouncement(loc);
+        }
+
+        public string FormatCurrentAnnouncement(LocalizationManager loc)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            return IsOnGroupHeading
+                ? FormatCurrentGroupAnnouncement(loc)
+                : FormatCurrentEntryAnnouncement(loc);
         }
 
         public string FormatCurrentGroupAnnouncement(LocalizationManager loc)
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
             string title = loc.T(CurrentGroup.TitleKey);
-            return loc.T("help.browser.group_header", title, _groupIndex + 1, _groups.Count, CurrentGroup.Entries.Count);
+            return TextSanitizer.NormalizeForSpeech(
+                loc.T("help.browser.group_header", title, _groupIndex + 1, _groups.Count, CurrentGroup.Entries.Count),
+                loc.CurrentLanguage);
         }
 
         public string FormatCurrentEntryAnnouncement(LocalizationManager loc)
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
-            var entry = CurrentEntry;
+            if (IsOnGroupHeading)
+            {
+                return FormatCurrentGroupAnnouncement(loc);
+            }
+
+            var entry = CurrentEntry!;
             string label = loc.T(entry.LabelKey);
             string desc = loc.T(entry.DescriptionKey);
-            if (entry.IsSoundCue)
+            string key = entry.IsSoundCue ? "help.browser.cue_entry" : "help.browser.key_entry";
+            return TextSanitizer.NormalizeForSpeech(
+                loc.T(key, label, desc, _entryIndex + 1, CurrentGroup.Entries.Count),
+                loc.CurrentLanguage);
+        }
+
+        private bool MoveNextCore(out bool changedGroup)
+        {
+            changedGroup = false;
+
+            if (_entryIndex < 0)
             {
-                return loc.T("help.browser.cue_entry", label, desc, _entryIndex + 1, CurrentGroup.Entries.Count);
+                // From Group Heading -> first item of that group
+                _entryIndex = 0;
+                LastHitBoundary = false;
+                return true;
             }
-            return loc.T("help.browser.key_entry", label, desc, _entryIndex + 1, CurrentGroup.Entries.Count);
+
+            if (_entryIndex + 1 < CurrentGroup.Entries.Count)
+            {
+                _entryIndex++;
+                LastHitBoundary = false;
+                return true;
+            }
+
+            // From last item of group -> next Group Heading
+            if (_groupIndex + 1 < _groups.Count)
+            {
+                _groupIndex++;
+                _entryIndex = -1;
+                LastHitBoundary = false;
+                changedGroup = true;
+                return true;
+            }
+
+            if (WrapNavigation)
+            {
+                _groupIndex = 0;
+                _entryIndex = -1;
+                LastHitBoundary = false;
+                changedGroup = true;
+                return true;
+            }
+
+            LastHitBoundary = true;
+            return false;
+        }
+
+        private bool MovePreviousCore(out bool changedGroup)
+        {
+            changedGroup = false;
+
+            if (_entryIndex > 0)
+            {
+                _entryIndex--;
+                LastHitBoundary = false;
+                return true;
+            }
+
+            if (_entryIndex == 0)
+            {
+                // From item 0 -> back onto current Group Heading
+                _entryIndex = -1;
+                LastHitBoundary = false;
+                return true;
+            }
+
+            // From Group Heading (-1) -> last item of previous group
+            if (_groupIndex > 0)
+            {
+                _groupIndex--;
+                _entryIndex = CurrentGroup.Entries.Count - 1;
+                LastHitBoundary = false;
+                changedGroup = true;
+                return true;
+            }
+
+            if (WrapNavigation)
+            {
+                _groupIndex = _groups.Count - 1;
+                _entryIndex = CurrentGroup.Entries.Count - 1;
+                LastHitBoundary = false;
+                changedGroup = true;
+                return true;
+            }
+
+            LastHitBoundary = true;
+            return false;
         }
 
         public static List<ReferenceGroup> BuildDefaultGroups()
@@ -180,6 +446,8 @@ namespace MilkiDeliveryAccess.Core.Help
                         new ReferenceEntry("key.f3", "key.f3.label", "key.f3.desc"),
                         new ReferenceEntry("key.f4", "key.f4.label", "key.f4.desc"),
                         new ReferenceEntry("key.f5", "key.f5.label", "key.f5.desc"),
+                        new ReferenceEntry("key.f6", "key.f6.label", "key.f6.desc"),
+                        new ReferenceEntry("key.f7", "key.f7.label", "key.f7.desc"),
                         new ReferenceEntry("key.ctrl", "key.ctrl.label", "key.ctrl.desc")
                     }),
                 new ReferenceGroup(
@@ -189,6 +457,8 @@ namespace MilkiDeliveryAccess.Core.Help
                     {
                         new ReferenceEntry("key.world_cycle", "key.world_cycle.label", "key.world_cycle.desc"),
                         new ReferenceEntry("key.world_interact", "key.world_interact.label", "key.world_interact.desc"),
+                        new ReferenceEntry("key.scanner_category", "key.scanner_category.label", "key.scanner_category.desc"),
+                        new ReferenceEntry("key.scanner_cycle", "key.scanner_cycle.label", "key.scanner_cycle.desc"),
                         new ReferenceEntry("key.beacon", "key.beacon.label", "key.beacon.desc"),
                         new ReferenceEntry("key.hud", "key.hud.label", "key.hud.desc"),
                         new ReferenceEntry("key.location", "key.location.label", "key.location.desc"),

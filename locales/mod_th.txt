@@ -1,0 +1,432 @@
+# Milki Delivery Access — Mod Localization (Thai / ไทย)
+# Format: <escaped-key> = <escaped-value> (UTF-8 without BOM, LF line endings)
+# Escapes: \\ \n \r \t \= \# and \s (leading/trailing literal spaces only)
+
+# Language Metadata
+lang.english_name = Thai
+lang.native_name = ไทย
+lang.switched = เปลี่ยนภาษาเป็น{0}แล้ว
+
+# Context Help & Reference Browser (Shift+F1)
+help.f1_format = {0} {1}
+help.browser.opened = เปิดหน้าต่างคู่มือปุ่มกดและเสียงสัญญาณแล้ว กดลูกศรลงเพื่อเข้าดูรายการในหมวด กดลูกศรขึ้นลงเพื่อเลือกรายการ กด Page Down และ Page Up เพื่อข้ามระหว่างหัวข้อหมวดหมู่ กด Enter เพื่อฟังเสียงสัญญาณ กด Escape เพื่อปิด
+help.browser.closed = ปิดหน้าต่างคู่มือแล้ว
+help.browser.group_header = {0} {3} รายการ หมวดหมู่ {1} จาก {2}
+help.browser.group_heading_hint = กดลูกศรลงเพื่อเลือกรายการในหมวดหมู่นี้
+help.browser.key_entry = {0}: {1} รายการที่ {2} จาก {3}
+help.browser.cue_entry = {0}: {1} กด Enter เพื่อฟังเสียง รายการที่ {2} จาก {3}
+help.browser.playing_cue = กำลังเล่นเสียงสัญญาณ: {0}
+
+# Reference Browser Groups
+help.group.global = ปุ่มลัดทั่วไปและโปรแกรมอ่านหน้าจอ
+help.group.world = การสำรวจโลก เครื่องสแกน และเสียงนำทาง
+help.group.travel = การควบคุมระหว่างปั่นจักรยานเดินทาง
+help.group.menus = เมนู แท็บ และหน้าต่างโต้ตอบ
+help.group.cues_ui = เสียงสัญญาณ: หน้าจอและเมนู
+help.group.cues_gameplay = เสียงสัญญาณ: ฟาร์ม การส่งนม และโลกในเกม
+help.group.cues_mod = เสียงสัญญาณ: เสียงนำทางของม็อด
+
+# Global & Screen Reader Shortcuts
+key.f1.label = F1
+key.f1.desc = อ่านคำแนะนำตามหน้าจอที่กำลังเปิดอยู่
+key.shift_f1.label = Shift+F1
+key.shift_f1.desc = เปิดหรือปิดหน้าต่างรายการปุ่มกดและเสียงสัญญาณทั้งหมด
+key.f2.label = F2
+key.f2.desc = ฟังข้อความล่าสุดซ้ำอีกครั้ง
+key.f3.label = F3
+key.f3.desc = เลื่อนฟังประวัติข้อความเสียงย้อนหลัง
+key.f4.label = F4
+key.f4.desc = สลับภาษาม็อดและเสียงอ่าน (ภาษาไทยหรือภาษาอังกฤษ)
+key.f5.label = F5
+key.f5.desc = เชื่อมต่อโปรแกรมอ่านหน้าจอใหม่ (ใช้เมื่อเปิด NVDA หรือ Narrator ใหม่)
+key.f6.label = F6
+key.f6.desc = เปิดหรือปิดเมนูตั้งค่าม็อด (เสียงอ่าน การวนรายการ เครื่องสแกน ระดับเสียงสัญญาณ และรีเซ็ต)
+key.f7.label = F7
+key.f7.desc = เปิดหรืออ่านสรุปเครื่องสแกนวัตถุรอบตัวในพื้นที่ปัจจุบัน
+key.ctrl.label = Control
+key.ctrl.desc = หยุดเสียงอ่านทันทีและล้างคิวข้อความที่รออ่าน
+
+# World Exploration, Scanner & Audio Beacon
+key.world_cycle.label = ซ้าย / ขวา, Tab หรือ คอมมา / จุด
+key.world_cycle.desc = เลื่อนเลือกวัตถุหรือผู้คนในฉากจากซ้ายไปขวา (ปิด Shift+Tab เป็นค่าเริ่มต้นเพื่อไม่ชนกับ Steam Overlay สามารถเปิดเพิ่มได้ในตั้งค่าม็อด)
+key.world_interact.label = Enter หรือ Space
+key.world_interact.desc = ปั่นจักรยานไปโต้ตอบกับเป้าหมายที่เลือกไว้
+key.scanner_category.label = [ / ] หรือ Page Up / Page Down (ในเครื่องสแกน)
+key.scanner_category.desc = สลับหมวดหมู่ตัวกรองของเครื่องสแกน (ทั้งหมด, ชาวบ้านและการส่งนม, วัตถุดิบ, ร้านค้าและสถานี, การเดินทางและทางออก)
+key.scanner_cycle.label = ปุ่มคอมมา / ปุ่มจุด
+key.scanner_cycle.desc = เลื่อนย้อนกลับหรือถัดไปตามเป้าหมายของเครื่องสแกนโดยไม่ชนกับ Steam Overlay
+key.beacon.label = B
+key.beacon.desc = เปิดหรือปิดเสียงนำทางสเตอริโอไปยังเป้าหมายที่เลือก
+key.hud.label = H
+key.hud.desc = อ่านสรุปสถานะ: วัน เวลา พลังงาน เงิน จำนวนนม และสถานที่ปัจจุบัน
+key.location.label = T
+key.location.desc = อ่านชื่อสถานที่ปัจจุบัน เวลา และจำนวนจุดโต้ตอบในพื้นที่นี้
+key.signpost.label = G
+key.signpost.desc = ไปที่ป้ายบอกทางเพื่อเปิดแผนที่และเลือกจุดหมายเดินทาง
+key.inventory.label = I
+key.inventory.desc = เปิดหรือปิดกระเป๋าเก็บของ
+key.map.label = M
+key.map.desc = เปิดหรือปิดแผนที่ชนบท
+key.quests.label = Q
+key.quests.desc = เปิดหรือปิดสมุดเควสต์และความสัมพันธ์ชาวบ้าน
+key.tent.label = N
+key.tent.desc = กางเต็นท์เพื่อนอนพัก (เมื่อปลดล็อกอัปเกรดเต็นท์แล้ว)
+
+# Bike Travel Controls
+key.speed_pause.label = 1 หรือ Space (ระหว่างเดินทาง)
+key.speed_pause.desc = หยุดชั่วคราวหรือสลับความเร็วระหว่างปั่นจักรยาน
+key.speed_normal.label = 2 (ระหว่างเดินทาง)
+key.speed_normal.desc = ตั้งความเร็วการปั่นจักรยานเป็นปกติ
+key.speed_fast.label = 3 (ระหว่างเดินทาง)
+key.speed_fast.desc = ตั้งความเร็วการปั่นจักรยานเป็นเร็ว
+key.catch_animal.label = C (ระหว่างเดินทาง)
+key.catch_animal.desc = จับสัตว์หรือนกที่ผ่านทางเพื่อรับโบนัสเหรียญ
+key.travel_status.label = H (ระหว่างเดินทาง)
+key.travel_status.desc = อ่านจุดหมายปลายทาง ความเร็ว พลังงาน และเงินปัจจุบัน
+
+# Menus, Tabs & Popups
+key.menu_nav.label = ปุ่มลูกศร หรือ Tab
+key.menu_nav.desc = เลื่อนโฟกัสระหว่างปุ่ม สวิตช์ ไอเท็ม เควสต์ หรือจุดบนแผนที่ (ปิด Shift+Tab เป็นค่าเริ่มต้นเพื่อไม่ชนกับ Steam Overlay สามารถเปิดได้ในตั้งค่าม็อด)
+key.menu_activate.label = Enter หรือ Space
+key.menu_activate.desc = กดปุ่ม สลับสวิตช์ ใช้ไอเท็ม หรือยืนยันตัวเลือกที่โฟกัสอยู่
+key.menu_tabs.label = [ และ ] หรือ Ctrl+Tab
+key.menu_tabs.desc = สลับแท็บแผงไม้ (กระเป๋า แผนที่ เควสต์ ตั้งค่า) หรือหมวดอัปเกรด
+key.menu_pages.label = Page Up / Page Down
+key.menu_pages.desc = เปลี่ยนหน้าในกระเป๋าหรือสมุดเควสต์ หรือข้ามระหว่างหัวข้อหมวดหมู่ในคู่มือและตั้งค่าม็อด
+key.menu_close.label = Escape
+key.menu_close.desc = ปิดเมนู หน้าต่างป๊อปอัป หรือจดหมายเดโม
+key.cow_pet.label = P (ในคอกวัว)
+key.cow_pet.desc = ลูบหัวมิลกี้เพื่อเพิ่มความสุข
+key.dialogue_advance.label = Space หรือ Enter (ในบทสนทนา)
+key.dialogue_advance.desc = แสดงข้อความให้ครบหรือเลื่อนไปประโยคถัดไป
+
+# Sound Cues: UI and Menus
+cue.ClicLow.name = เสียงคลิกโทนต่ำ
+cue.ClicLow.desc = ดังเมื่อกดปุ่มรอง ปุ่มย้อนกลับ หรือปุ่มลดจำนวน
+cue.ClicMid.name = เสียงคลิกปุ่มมาตรฐาน
+cue.ClicMid.desc = เสียงคลิกเริ่มต้นของปุ่ม สวิตช์ และเมนูเลื่อนลง
+cue.ClicHigh.name = เสียงคลิกโทนสูง
+cue.ClicHigh.desc = ดังเมื่อกดปุ่มยืนยันหรือปุ่มเชิงบวก
+cue.UIGeneric.name = เสียงเปิดเมนูทั่วไป
+cue.UIGeneric.desc = ดังเมื่อเปิดหน้าเควสต์ ตั้งค่า หรือจดหมายเดโม
+cue.DialogueOpen.name = เสียงเปิดกรอบบทสนทนา
+cue.DialogueOpen.desc = ดังเมื่อมีบทสนทนาใหม่หรือหน้าต่างยืนยันการโต้ตอบ
+cue.InventoryOpen.name = เสียงเปิดกระเป๋า
+cue.InventoryOpen.desc = ดังเมื่อเปิดกระเป๋าเก็บของ
+cue.InventoryClose.name = เสียงปิดกระเป๋า
+cue.InventoryClose.desc = ดังเมื่อปิดกระเป๋าเก็บของ
+cue.MapOpen.name = เสียงกางแผนที่
+cue.MapOpen.desc = ดังเมื่อเปิดแผนที่ชนบท
+cue.MapClose.name = เสียงพับแผนที่
+cue.MapClose.desc = ดังเมื่อปิดแผนที่
+cue.ShopOpen.name = เสียงเปิดร้านค้าหรือสถานีอัปเกรด
+cue.ShopOpen.desc = ดังเมื่อเปิดรถขายของหรือสถานีอัปเกรด
+cue.ShopClose.name = เสียงปิดร้านค้าหรือสถานีอัปเกรด
+cue.ShopClose.desc = ดังเมื่อออกจากร้านค้าหรือหน้าอัปเกรด
+
+# Sound Cues: Farm, Deliveries & World
+cue.CowOpen.name = เสียงเข้าคอกวัวมิลกี้
+cue.CowOpen.desc = ดังเมื่อเปิดเมนูดูแลมิลกี้
+cue.Cow.name = เสียงมิลกี้ร้องมอ
+cue.Cow.desc = ดังเมื่อลูบหัวมิลกี้ ให้อาหาร หรือตอนมิลกี้พูด
+cue.GetMilk.name = เสียงเก็บขวดนม
+cue.GetMilk.desc = ดังเมื่อได้รับขวดนมสดหลังให้อาหารมิลกี้
+cue.CowLevelUp.name = เสียงมิลกี้ความสุขเลเวลอัป
+cue.CowLevelUp.desc = ดังเมื่อแถบความสุขของมิลกี้เลื่อนระดับ
+cue.SellMilk.name = เสียงใบเสร็จส่งนม
+cue.SellMilk.desc = ดังเมื่อส่งนมให้ชาวบ้านและเปิดใบเสร็จ
+cue.Stamp.name = เสียงประทับตราใบเสร็จ
+cue.Stamp.desc = ดังเมื่อประทับตราจ่ายเงินบนใบเสร็จส่งนม
+cue.Ring.name = เสียงกระดิ่งจักรยานแจ้งเตือนเควสต์
+cue.Ring.desc = ดังเมื่อเริ่มเควสต์ อัปเดตขั้นเควสต์ หรือทำเควสต์สำเร็จ
+cue.MapLetsGo.name = เสียงออกเดินทาง
+cue.MapLetsGo.desc = ดังเมื่อเริ่มปั่นจักรยานไปยังจุดหมายใหม่
+cue.CatchBird.name = เสียงจับสัตว์ข้างทาง
+cue.CatchBird.desc = ดังเมื่อจับนกหรือสัตว์ข้างทางได้โบนัส 1 เหรียญ
+cue.GetResources.name = เสียงเก็บวัตถุดิบ
+cue.GetResources.desc = ดังเมื่อเก็บหญ้าแห้ง เบอร์รี เศษเหล็ก หรือวัตถุดิบอื่น
+cue.Dog.name = เสียงสุนัขข้างทางเห่า
+cue.Dog.desc = ดังเมื่อพบเจ้าหมาแสนเป็นมิตรช่วงท้ายเดโม
+cue.NewDay.name = เสียงไก่ขันเช้าวันใหม่
+cue.NewDay.desc = ดังเมื่อตื่นนอนเริ่มวันใหม่
+cue.EndOfDay.name = เสียงดนตรีจบวัน
+cue.EndOfDay.desc = ดังเมื่อเข้านอนและเปิดหน้าสรุปประจำวัน
+cue.SceneTransition.name = เสียงเปลี่ยนฉาก
+cue.SceneTransition.desc = ดังขณะจางภาพเพื่อเปลี่ยนฉาก
+
+# Sound Cues: Mod Audio Beacons
+cue.ModBeaconTarget.name = เสียงบีคอนนำทางของม็อด
+cue.ModBeaconTarget.desc = เสียงสเตอริโอแยกซ้ายขวาและเสียงสูงขึ้นเมื่อเนฮาเข้าใกล้เป้าหมาย
+cue.ModBeaconArrival.name = เสียงถึงเป้าหมายของม็อด
+cue.ModBeaconArrival.desc = เสียงกระดิ่งเบาๆ แจ้งว่าเนฮามาถึงเป้าหมายที่เลือกแล้ว
+cue.ModUiBoundary.name = เสียงสุดขอบรายการของม็อด
+cue.ModUiBoundary.desc = เสียงติ๊กโทนต่ำเมื่อเลื่อนถึงหัวหรือท้ายรายการ
+cue.ModNotificationPing.name = เสียงแจ้งเตือนของม็อด
+cue.ModNotificationPing.desc = เสียงเตือนเบาๆ เมื่อมีป้ายเควสต์ใหม่หรือข้อความสถานะ
+
+# Screens & F1 Context Help
+screen.Unknown.name = หน้าจอเกม
+screen.Unknown.help = กด Shift+F1 เพื่อเปิดคู่มือปุ่มกดและเสียงสัญญาณ กด F6 เปิดตั้งค่าม็อด กด F7 ใช้เครื่องสแกน กด F2 ฟังซ้ำ หรือ F4 สลับภาษา
+screen.SceneTransition.name = กำลังโหลด
+screen.SceneTransition.help = กำลังโหลดฉากถัดไป กรุณารอสักครู่
+screen.MenuTransition.name = กำลังเปลี่ยนเมนู
+screen.MenuTransition.help = กำลังแสดงแอนิเมชันเมนู กรุณารอสักครู่
+screen.MainMenu.name = เมนูหลัก
+screen.MainMenu.help = ใช้ลูกศรขึ้นและลงเพื่อเลือก เล่นเกม ตั้งค่า เครดิต รายการโปรด หรือออกเกม กด Enter เพื่อเลือก กด F6 เปิดตั้งค่าม็อด กด F4 สลับภาษา หรือ Shift+F1 ดูปุ่มและเสียงทั้งหมด
+screen.Settings.name = ตั้งค่า
+screen.Settings.help = ใช้ลูกศรขึ้นและลงเพื่อเลือกความละเอียด เต็มจอ ระดับเสียงเพลง เสียงเอฟเฟกต์ คลิกสัตว์อัตโนมัติ เคอร์เซอร์ใหญ่ ล้างเซฟ และย้อนกลับ ใช้ซ้ายขวาหรือ Enter เพื่อปรับค่า กด Escape เพื่อย้อนกลับ
+screen.SaveResetModal.name = ยืนยันการล้างข้อมูลเซฟ
+screen.SaveResetModal.help = ใช้ลูกศรซ้ายขวาหรือ Tab เพื่อเลือกใช่หรือไม่ กด Enter เพื่อยืนยัน หรือ Escape เพื่อยกเลิก การล้างเซฟต้องยืนยันสองครั้งแล้วเกมจะปิดลง
+screen.Credits.name = เครดิตผู้พัฒนา
+screen.Credits.help = ใช้ลูกศรขึ้นและลงเพื่ออ่านรายชื่อผู้พัฒนาและลิงก์ กด Enter เพื่อเปิดปุ่ม หรือ Escape เพื่อกลับเมนูหลัก
+screen.DemoLetters.name = จดหมายแจ้งข่าวเดโม
+screen.DemoLetters.help = ฟังข้อความให้จบ แล้วกด Enter หรือ Escape เพื่อปิดจดหมายและเล่นต่อ กด Tab หรือปุ่มลูกศรเพื่อไปยังปุ่ม Discord หากมีแสดง
+screen.IntroCutscene.name = เนื้อเรื่องเปิดเกม
+screen.IntroCutscene.help = กด Space หรือ Enter เพื่อเลื่อนบทสนทนาจนกว่าจะเข้าสู่การเล่นจริง
+screen.GameplayStopped.name = พื้นที่ชนบท
+screen.GameplayStopped.help = ใช้ลูกศรซ้ายขวาหรือปุ่มคอมมาและจุดเพื่อเลือกจุดโต้ตอบรอบตัว กด Enter หรือ Space เพื่อโต้ตอบ กด F7 ใช้เครื่องสแกน กด B เปิดเสียงนำทาง กด G ไปป้ายบอกทางเปิดแผนที่เดินทาง กด I กระเป๋า กด M แผนที่ กด Q เควสต์ กด H ฟังสถานะ กด F6 เปิดตั้งค่าม็อด และกด Escape เปิดเมนูพักเกม
+screen.GameplayTraveling.name = กำลังปั่นจักรยานเดินทาง
+screen.GameplayTraveling.help = กด 1 หรือ Space เพื่อหยุดชั่วคราว กด 2 ความเร็วปกติ กด 3 ความเร็วเร็ว กด C จับสัตว์ข้างทาง กด H ฟังสถานะการเดินทาง กด F6 ตั้งค่าม็อด หรือกด I, M, Q, Escape เพื่อเปิดเมนู
+screen.GameplayActionSequence.name = กำลังทำกิจกรรม
+screen.GameplayActionSequence.help = เนฮากำลังทำกิจกรรมอยู่ กรุณารอสักครู่
+screen.Inventory.name = กระเป๋าเก็บของ
+screen.Inventory.help = ใช้ปุ่มลูกศรเพื่อเลือกไอเท็มในกระเป๋า กด Page Up และ Page Down เปลี่ยนหน้า กด Enter เพื่อใช้หรือดูคำสั่ง กด [ และ ] สลับแท็บแผงไม้ และกด Escape หรือ I เพื่อปิด
+screen.Map.name = แผนที่ชนบท
+screen.Map.help = ใช้ปุ่มลูกศรเพื่อเลื่อนดูสถานที่ที่เปิดเผยแล้ว กด Enter เพื่อออกเดินทางเมื่อเปิดจากป้ายบอกทาง กด [ และ ] สลับแท็บแผงไม้ และกด Escape หรือ M เพื่อปิด
+screen.Quests.name = สมุดเควสต์
+screen.Quests.help = ใช้ลูกศรขึ้นลงเพื่อเลือกเควสต์และฟังรายละเอียดกับความพึงพอใจของชาวบ้าน กด Page Up และ Page Down เปลี่ยนหน้า กด [ และ ] สลับแท็บ และกด Escape หรือ Q เพื่อปิด
+screen.InGamePauseSettings.name = เมนูพักเกม
+screen.InGamePauseSettings.help = ใช้ลูกศรขึ้นลงเพื่อเลือก เล่นต่อ ตั้งค่า หรือกลับเมนูหลัก กด [ และ ] สลับแท็บแผงไม้ กด Enter เพื่อเลือก หรือ Escape เพื่อกลับไปเล่นต่อ
+screen.Upgrades.name = สถานีอัปเกรด
+screen.Upgrades.help = กด [ และ ] สลับระหว่างอัปเกรดจักรยานและฟาร์ม ใช้ปุ่มลูกศรเลือกจุดอัปเกรด กด Enter เพื่อซื้อเมื่อมีทรัพยากรพอ และกด Escape เพื่อปิด
+screen.Shop.name = รถขายของ
+screen.Shop.help = ใช้ปุ่มลูกศรเลือกสินค้าและฟังราคากับจำนวนที่มีอยู่ กด Enter เพื่อซื้อสินค้าที่เลือก และกด Escape เพื่อออกจากร้าน
+screen.InteractionPopup.name = ยืนยันการโต้ตอบ
+screen.InteractionPopup.help = ฟังรายละเอียดและค่าใช้จ่าย จากนั้นกด Enter เพื่อยืนยัน หรือ Escape เพื่อยกเลิก สามารถใช้ปุ่มลูกศรหรือ Tab เพื่อสลับระหว่างปุ่มยืนยันและยกเลิกได้
+screen.Dialogue.name = บทสนทนา
+screen.Dialogue.help = กด Space หรือ Enter เพื่อแสดงข้อความให้ครบหรือไปยังประโยคถัดไป กด F2 เพื่อฟังประโยคปัจจุบันซ้ำ
+screen.FarmCow.name = คอกวัวของมิลกี้
+screen.FarmCow.help = กด P เพื่อลูบหัวมิลกี้ ใช้ปุ่มลูกศรหรือ Tab เพื่อเลือกช่องอาหาร ปรับจำนวนด้วยซ้ายขวาหรือปุ่มบวกลบ แล้วกดปุ่มให้อาหารเพื่อรับนม เมื่อหน้าต่างผลลัพธ์นมเปิดขึ้น กด Enter หรือ Escape เพื่อปิด
+screen.DeliveryReceipt.name = ใบเสร็จส่งนม
+screen.DeliveryReceipt.help = ฟังจำนวนนม ราคาต่อขวด และยอดเงินที่ได้รับ จากนั้นกด Enter, Space หรือ Escape เพื่อปิดใบเสร็จ
+screen.NightSummary.name = สรุปประจำวัน
+screen.NightSummary.help = ฟังรายได้ นมที่ขาย ระยะทางที่ปั่น และความสุขของมิลกี้ จากนั้นกด Enter หรือ Space เพื่อเข้านอนเริ่มวันใหม่
+screen.HelpBrowser.name = คู่มือปุ่มกดและเสียงสัญญาณ
+screen.HelpBrowser.help = ใช้ Page Down และ Page Up ข้ามระหว่างหัวข้อหมวดหมู่ กดลูกศรลงเพื่อเข้าดูรายการในหมวด กดลูกศรขึ้นเพื่อกลับไปหัวข้อหมวดหมู่ กด Home และ End ข้ามไปต้นหรือท้ายสุด กด Enter เพื่อฟังเสียงสัญญาณ และกด Escape หรือ Shift+F1 เพื่อปิด
+screen.ModSettings.name = ตั้งค่าม็อด
+screen.ModSettings.help = ใช้ Page Down และ Page Up ข้ามระหว่างหัวข้อหมวดหมู่ กดลูกศรลงเพื่อเข้าสู่ตัวเลือก ใช้ซ้ายขวาปรับระดับเสียงหรือค่า กด Enter เพื่อสลับหรือลองฟังเสียงสัญญาณ และกด Escape หรือ F6 เพื่อปิด
+screen.WorldScanner.name = เครื่องสแกนวัตถุรอบตัว
+screen.WorldScanner.help = กด F7 เพื่อสแกนวัตถุในพื้นที่ ใช้ Page Up, Page Down หรือ [ และ ] สลับหมวดหมู่ ใช้ปุ่มคอมมาและจุดเลื่อนเป้าหมาย กด Enter เพื่อโต้ตอบ กด B เปิดปิดเสียงนำทาง และกด Escape เพื่อปิด
+
+# Mod Settings Menu (F6)
+settings.menu.opened = เปิดเมนูตั้งค่าม็อดแล้ว กดลูกศรลงเพื่อเข้าดูตัวเลือกในหมวด กด Page Down และ Page Up เพื่อเปลี่ยนหัวข้อหมวดหมู่ ใช้ลูกศรซ้ายขวาปรับค่า กด Enter เพื่อสลับหรือลองฟังเสียง กด Escape เพื่อปิด
+settings.menu.closed = ปิดเมนูตั้งค่าม็อดแล้ว
+settings.menu.group_header = {0} {3} การตั้งค่า หมวดหมู่ {1} จาก {2}
+settings.menu.group_heading_hint = กดลูกศรลงเพื่อดูการตั้งค่าในหมวดหมู่นี้
+settings.menu.item_value = {0}: {1}
+settings.menu.item_position = การตั้งค่าที่ {0} จาก {1}
+settings.value.on = เปิด
+settings.value.off = ปิด
+settings.value.percent = {0}%
+settings.reset.confirm_prompt = กด Enter อีกครั้งเพื่อยืนยันการรีเซ็ตการตั้งค่าม็อดทั้งหมดเป็นค่าเริ่มต้น หรือเลื่อนออกเพื่อยกเลิก
+settings.reset.done = รีเซ็ตการตั้งค่าม็อดทั้งหมดเป็นค่าเริ่มต้นเรียบร้อยแล้ว
+
+settings.group.general = ทั่วไปและเสียงอ่าน
+settings.group.navigation = เมนู การวนรายการ และเครื่องสแกน
+settings.group.audio = เสียงและระดับเสียงสัญญาณ
+settings.group.reset = รีเซ็ตการตั้งค่า
+
+settings.item.language.label = ภาษา
+settings.item.language.desc = สลับภาษาของเมนูม็อดและเสียงอ่าน
+settings.item.interrupt_on_navigation.label = ตัดเสียงอ่านเมื่อเลื่อนรายการ
+settings.item.interrupt_on_navigation.desc = หยุดเสียงอ่านก่อนหน้าทันทีเมื่อย้ายโฟกัสไปยังรายการใหม่
+settings.item.announce_sound_cue_preview.label = อ่านชื่อเมื่อทดลองฟังเสียงสัญญาณ
+settings.item.announce_sound_cue_preview.desc = พูดว่ากำลังเล่นเสียงสัญญาณเมื่อกดฟังใน Shift+F1 ปิดเพื่อฟังเฉพาะเสียงสัญญาณล้วนๆ
+settings.item.auto_read_tooltips.label = อ่านคำอธิบายอัตโนมัติ
+settings.item.auto_read_tooltips.desc = อ่านข้อความคำอธิบายอัตโนมัติเมื่อปรากฏขึ้น
+settings.item.auto_read_screen_transitions.label = อ่านชื่อหน้าจอเมื่อเปลี่ยนหน้า
+settings.item.auto_read_screen_transitions.desc = ประกาศชื่อหน้าจออัตโนมัติทุกครั้งที่เปลี่ยนหน้าจอ
+settings.item.announce_roles_and_positions.label = อ่านประเภทปุ่มและลำดับรายการ
+settings.item.announce_roles_and_positions.desc = รวมประเภทตัวควบคุมและลำดับ เช่น รายการที่ 1 จาก 5
+settings.item.announce_travel_milestones.label = แจ้งระยะทางระหว่างเดินทาง
+settings.item.announce_travel_milestones.desc = อ่านระยะทางที่เหลือเป็นระยะระหว่างปั่นจักรยานเดินทาง
+settings.item.travel_milestone_meters.label = ระยะห่างการแจ้งเตือนการเดินทาง
+settings.item.travel_milestone_meters.desc = ช่วงระยะทางสำหรับการแจ้งความคืบหน้าระหว่างเดินทาง (25, 50 หรือ 100 เมตร)
+settings.item.auto_click_animals.label = เปิดคลิกสัตว์อัตโนมัติให้เอง
+settings.item.auto_click_animals.desc = เปิดตัวเลือกช่วยการเข้าถึงคลิกสัตว์อัตโนมัติของเกมให้อัตโนมัติ
+settings.item.concise_speech.label = โหมดเสียงอ่านกระชับ
+settings.item.concise_speech.desc = ย่อข้อความประกาศเมนูโดยตัดคำอธิบายเสริมและลำดับรายการออก
+settings.item.enable_shift_tab_navigation.label = เปิดใช้ Shift+Tab เลื่อนย้อนกลับ
+settings.item.enable_shift_tab_navigation.desc = อนุญาตให้ใช้ Shift+Tab ย้ายโฟกัสย้อนกลับ ปิดไว้เป็นค่าเริ่มต้นเพื่อไม่ชนกับ Steam Overlay
+settings.item.debug_logging.label = บันทึกล็อกดีบัก
+settings.item.debug_logging.desc = บันทึกรายละเอียดการทำงานเพิ่มเติมลงในไฟล์ล็อก BepInEx สำหรับตรวจสอบปัญหา
+
+settings.item.wrap_menus.label = วนรายการเมนูอัตโนมัติ
+settings.item.wrap_menus.desc = วนจากท้ายรายการกลับไปต้นรายการในทุกเมนู แท็บ คู่มือ ตั้งค่าม็อด และเครื่องสแกน
+settings.item.scanner_enabled.label = เปิดใช้เครื่องสแกนวัตถุรอบตัว
+settings.item.scanner_enabled.desc = เปิดใช้งานเครื่องสแกน F7 และปุ่มลัดเลื่อนเลือกเป้าหมายอย่างรวดเร็ว
+settings.item.scanner_category.label = หมวดหมู่เริ่มต้นของเครื่องสแกน
+settings.item.scanner_category.desc = เลือกหมวดหมู่ตัวกรองเริ่มต้นสำหรับเครื่องสแกนวัตถุรอบตัว
+settings.item.auto_announce_passing.label = ประกาศวัตถุที่ผ่านทางอัตโนมัติ
+settings.item.auto_announce_passing.desc = อ่านแจ้งเตือนวัตถุสำคัญและสัตว์ที่ผ่านทางขณะปั่นจักรยาน
+
+settings.item.master_cue_volume.label = ระดับเสียงสัญญาณหลักของม็อด
+settings.item.master_cue_volume.desc = ตัวคูณระดับเสียงรวมสำหรับเสียงสัญญาณทั้งหมดของม็อด
+settings.item.beacon_enabled.label = เปิดใช้เสียงบีคอนนำทาง
+settings.item.beacon_enabled.desc = สวิตช์หลักสำหรับเสียงบีคอนสเตอริโอและเสียงกระดิ่งเมื่อถึงเป้าหมาย
+settings.item.beacon_target_enabled.label = เปิดเสียงจังหวะบีคอนนำทาง
+settings.item.beacon_target_enabled.desc = เปิดหรือปิดเสียงโทนสเตอริโอบอกทิศทางเป้าหมาย
+settings.item.beacon_target_volume.label = ระดับเสียงจังหวะบีคอนนำทาง
+settings.item.beacon_target_volume.desc = ปรับความดังของเสียงโทนสเตอริโอบอกทิศทางเป้าหมาย
+settings.item.beacon_arrival_enabled.label = เปิดเสียงเมื่อถึงเป้าหมาย
+settings.item.beacon_arrival_enabled.desc = เปิดหรือปิดเสียงกระดิ่งเมื่อเนฮามาถึงเป้าหมาย
+settings.item.beacon_arrival_volume.label = ระดับเสียงเมื่อถึงเป้าหมาย
+settings.item.beacon_arrival_volume.desc = ปรับความดังของเสียงกระดิ่งเมื่อถึงเป้าหมาย
+settings.item.ui_boundary_enabled.label = เปิดเสียงสุดขอบรายการ
+settings.item.ui_boundary_enabled.desc = เปิดหรือปิดเสียงติ๊กโทนต่ำเมื่อเลื่อนชนหัวหรือท้ายรายการ
+settings.item.ui_boundary_volume.label = ระดับเสียงสุดขอบรายการ
+settings.item.ui_boundary_volume.desc = ปรับความดังของเสียงติ๊กสุดขอบรายการ
+settings.item.notification_ping_enabled.label = เปิดเสียงแจ้งเตือน
+settings.item.notification_ping_enabled.desc = เปิดหรือปิดเสียงปิงเมื่อมีป้ายเควสต์หรือข้อความแจ้งเตือน
+settings.item.notification_ping_volume.label = ระดับเสียงแจ้งเตือน
+settings.item.notification_ping_volume.desc = ปรับความดังของเสียงปิงแจ้งเตือน
+settings.item.game_cue_preview_volume.label = ระดับเสียงทดลองฟังเสียงเกม
+settings.item.game_cue_preview_volume.desc = ปรับความดังเมื่อกดทดลองฟังเสียงสัญญาณของเกมใน Shift+F1
+
+settings.item.reset_defaults.label = รีเซ็ตการตั้งค่าทั้งหมดเป็นค่าเริ่มต้น
+settings.item.reset_defaults.desc = กด Enter สองครั้งเพื่อรีเซ็ตการตั้งค่าม็อดทุกข้อกลับเป็นค่าเริ่มต้น
+
+# World Scanner (F7)
+scanner.cat.All = วัตถุทั้งหมด
+scanner.cat.NpcAndDelivery = ชาวบ้านและการส่งนม
+scanner.cat.Resources = วัตถุดิบ
+scanner.cat.ShopAndStations = ร้านค้าและสถานี
+scanner.cat.TravelAndExits = การเดินทางและทางออก
+scanner.summary_header = เครื่องสแกน {0} พบ {1} รายการ
+scanner.summary_nearest = ใกล้ที่สุด: {0}
+scanner.category_header = หมวดหมู่: {0} พบ {1} รายการ
+scanner.empty_category = หมวดหมู่: {0} ไม่พบวัตถุในบริเวณนี้
+scanner.name_and_type = {0} {1}
+scanner.tag.delivery = พร้อมส่งนม
+scanner.tag.quest = มีเควสต์
+scanner.item_position = เป้าหมายที่ {0} จาก {1}
+scanner.disabled = เครื่องสแกนถูกปิดอยู่ กรุณาเปิดในตั้งค่าม็อด (F6)
+scanner.passing_object = ผ่าน: {0}
+
+# Dynamic Runtime Text Patterns
+pattern.day = วันที่ {0}
+pattern.meters = {0} เมตร
+pattern.quantity = จำนวน {0}
+pattern.ratio = {0} จาก {1}
+pattern.time_am = {0}:{1} น. เช้า
+pattern.time_pm = {0}:{1} น. บ่าย
+pattern.last_save_minutes = บันทึกล่าสุด: {0} นาทีที่แล้ว
+pattern.last_save_seconds = บันทึกล่าสุด: {0} วินาทีที่แล้ว
+pattern.last_save_hours = บันทึกล่าสุด: {0} ชั่วโมงที่แล้ว
+pattern.last_save_just_now = บันทึกล่าสุด: เมื่อสักครู่
+pattern.last_save_never = บันทึกล่าสุด: ยังไม่เคยบันทึก
+
+# General Mod Announcements
+mod.loaded = โหลดม็อด Milki Delivery Access เรียบร้อยแล้ว กด F1 ฟังคำแนะนำ กด Shift+F1 ดูปุ่มและเสียงทั้งหมด กด F6 เปิดตั้งค่าม็อด หรือกด F4 สลับภาษา
+mod.backend_refreshed = เชื่อมต่อโปรแกรมอ่านหน้าจอแล้ว: {0}
+mod.backend_unavailable = ไม่พบโปรแกรมอ่านหน้าจอหรือเสียงสังเคราะห์ที่พร้อมใช้งาน
+mod.history_empty = ยังไม่มีประวัติข้อความเสียง
+mod.history_item = ประวัติ {0} จาก {1}: {2}
+
+# Directions, Navigation & Travel
+mod.dir.here = อยู่ตรงนี้
+mod.dir.left = ทางซ้าย {0} เมตร
+mod.dir.right = ทางขวา {0} เมตร
+mod.beacon_on = เปิดเสียงนำทางไปยัง {0}
+mod.beacon_off = ปิดเสียงนำทางแล้ว
+mod.beacon_no_target = ยังไม่ได้เลือกเป้าหมายสำหรับเสียงนำทาง
+mod.target_announce = {0} {1} เป้าหมายที่ {2} จาก {3}
+mod.target_none = ไม่มีจุดโต้ตอบในบริเวณนี้
+mod.target_interacting = กำลังปั่นจักรยานไปที่ {0}
+mod.hud_summary = วันที่ {0} เวลา {1} สถานที่: {2} พลังงาน {3} จาก {4} เงิน {5} เหรียญ นม {6} ขวด
+mod.travel_summary = กำลังเดินทางไป {0} ความเร็ว: {1} พลังงาน {2} จาก {3} เงิน {4} เหรียญ
+mod.speed.paused = หยุดชั่วคราว
+mod.speed.normal = ปกติ
+mod.speed.fast = เร็ว
+mod.speed_changed = ความเร็วการเดินทาง: {0}
+mod.daystate.morning = ตอนเช้า
+mod.daystate.day = กลางวัน
+mod.daystate.sunset = ตอนเย็น
+mod.daystate.night = กลางคืน
+mod.animal_caught = จับสัตว์ข้างทางได้ รับเพิ่ม 1 เหรียญ
+mod.animal_none = ตอนนี้ยังไม่มีสัตว์ข้างทาง
+
+# UI Roles & Gameplay Popups
+mod.ui.button = ปุ่ม
+mod.ui.toggle_on = เปิดอยู่
+mod.ui.toggle_off = ปิดอยู่
+mod.ui.dropdown = รายการเลื่อนลง {0}
+mod.ui.disabled = ไม่พร้อมใช้งาน
+mod.ui.selected = เลือกอยู่
+mod.ui.tab_switched = แท็บ: {0}
+mod.ui.page = หน้า {0} จาก {1}
+mod.ui.tooltip = คำอธิบาย: {0}
+mod.ui.cost_money = {0} เหรียญ
+mod.ui.cost_energy = พลังงาน {0}
+mod.ui.cost_time = {0} นาที
+mod.ui.cost_item = {1} จำนวน {0}
+mod.ui.cannot_afford = ไม่สามารถทำรายการได้ เงื่อนไขหรือทรัพยากรไม่เพียงพอ
+mod.ui.map_connected = เชื่อมต่อกัน สามารถเดินทางได้
+mod.ui.map_not_connected = ไม่ได้เชื่อมต่อโดยตรงจากสถานที่ปัจจุบัน
+mod.ui.map_locked_tires = ต้องอัปเกรดยางจักรยานก่อน
+mod.ui.map_browse_only = โหมดดูแผนที่ กรุณาไปที่ป้ายบอกทางเพื่อออกเดินทาง
+mod.ui.cow_petted = ลูบหัวมิลกี้แล้ว
+mod.ui.cow_happiness = ความสุขของมิลกี้: ระดับ {0} ค่า {1} จาก {2}
+mod.ui.cow_feed_slot = ช่องอาหาร {0}: {1} จำนวน {2}
+mod.ui.cow_feed_empty = ช่องอาหาร {0}: ว่าง
+mod.ui.cow_milk_results = ได้รับนมสด: {0} กด Enter หรือ Escape เพื่อดำเนินการต่อ
+mod.ui.delivery_receipt = ใบเสร็จส่งนม: {0} ขวด ขวดละ {1} เหรียญ รวม {2} เหรียญ กด Enter หรือ Escape เพื่อปิด
+mod.ui.night_summary = จบวันที่ {0} ขายนม {1} ได้เงิน {2} รวมเงินทั้งหมด {3} ระยะทางที่ปั่น {4} กด Enter เพื่อเข้านอน
+mod.ui.quest_new = ได้รับเควสต์ใหม่: {0}
+mod.ui.quest_step = อัปเดตเควสต์: {0}
+mod.ui.quest_completed = ทำเควสต์สำเร็จ: {0}
+mod.ui.love_gain = ความสัมพันธ์กับชาวบ้านเพิ่มขึ้น
+mod.ui.dialogue_speaker = {0}: {1}
+mod.ui.save_reset_step1 = แน่ใจหรือไม่ว่าต้องการล้างข้อมูลเซฟ กดใช่เพื่อทำต่อ หรือกดไม่เพื่อยกเลิก
+mod.ui.save_reset_step2 = แน่ใจจริงๆ ใช่ไหม กดใช่เพื่อลบเซฟถาวรและออกจากเกม
+mod.ui.tent_unavailable = ยังไม่ได้ปลดล็อกเต็นท์
+
+# Installer UI Strings
+installer.title = ตัวติดตั้งและอัปเดต Milki Delivery Access
+installer.edition.demo = Milki Delivery Demo
+installer.edition.full = Milki Delivery (เวอร์ชันเต็ม — เร็วๆ นี้)
+installer.edition.unknown = ไม่ทราบเวอร์ชันเกม
+installer.label.game_folder = โฟลเดอร์เกม:
+installer.label.detected_installs = เกมที่ตรวจพบ:
+installer.label.status = สถานะ:
+installer.label.language = ภาษา:
+installer.btn.browse = เลือกโฟลเดอร์...
+installer.btn.detect = ค้นหาเกมอัตโนมัติ
+installer.btn.check_updates = ตรวจสอบอัปเดต
+installer.btn.install = ติดตั้ง / อัปเดตม็อด
+installer.btn.repair = ซ่อมแซมการติดตั้ง
+installer.btn.uninstall = ถอนการติดตั้งม็อด
+installer.btn.launch = เปิดเกม
+installer.btn.close = ปิด
+installer.chk.remove_bepinex = ลบตัวโหลด BepInEx ออกด้วยเมื่อถอนการติดตั้ง
+installer.chk.keep_config = เก็บไฟล์การตั้งค่าของผู้ใช้ไว้
+installer.status.ready = พร้อมใช้งาน เลือกโฟลเดอร์เกม Milki Delivery เพื่อเริ่มต้น
+installer.status.no_games_found = ไม่พบเกม Milki Delivery อัตโนมัติ กรุณากดเลือกโฟลเดอร์เกมด้วยตนเอง
+installer.status.found_games = พบการติดตั้ง Milki Delivery จำนวน {0} รายการ
+installer.status.invalid_folder = โฟลเดอร์ที่เลือกไม่พบไฟล์ MilkiDelivery.exe และ MilkiDelivery_Data
+installer.status.installed_version = เวอร์ชันที่ติดตั้งอยู่: v{0}
+installer.status.not_installed = ยังไม่ได้ติดตั้งม็อดในโฟลเดอร์นี้
+installer.status.checking_updates = กำลังตรวจสอบเวอร์ชันล่าสุดบน GitHub...
+installer.status.update_available = พบเวอร์ชันใหม่: v{0} (ติดตั้งอยู่: v{1})
+installer.status.up_to_date = คุณใช้เวอร์ชันล่าสุดแล้ว (v{0})
+installer.status.update_check_failed = ไม่สามารถตรวจสอบอัปเดตได้: {0}
+installer.status.install_success = ติดตั้ง MilkiDeliveryAccess v{0} สำเร็จแล้ว ({1} ไฟล์)
+installer.status.install_failed = การติดตั้งล้มเหลว: {0}
+installer.status.uninstall_success = ถอนการติดตั้ง MilkiDeliveryAccess สำเร็จแล้ว (ลบ {0} ไฟล์)
+installer.status.uninstall_failed = การถอนการติดตั้งล้มเหลว: {0}
+installer.stage.reading_archive = กำลังอ่านแพ็กเกจม็อด...
+installer.stage.extracting = กำลังแตกไฟล์...
+installer.stage.writing_manifest = กำลังบันทึกข้อมูลการติดตั้ง...
+installer.stage.uninstalling = กำลังลบไฟล์ม็อด...
+installer.stage.removing_bepinex = กำลังลบตัวโหลด BepInEx...
+installer.stage.complete = เสร็จสมบูรณ์

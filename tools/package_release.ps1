@@ -77,14 +77,18 @@ function Copy-Locales {
     New-Item -ItemType Directory -Force -Path $DestLocalesDir | Out-Null
     $repoLocales = Join-Path $RepoRoot "locales"
     if (Test-Path -LiteralPath $repoLocales) {
+        Get-ChildItem -LiteralPath $repoLocales -Filter "*.txt" -File | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $DestLocalesDir $_.Name) -Force
+        }
         Get-ChildItem -LiteralPath $repoLocales -Filter "*.json" -File | ForEach-Object {
             Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $DestLocalesDir $_.Name) -Force
         }
     }
     $docsGameTh = Join-Path $WorkspaceRoot "docs\game-strings-th.json"
-    $destGameTh = Join-Path $DestLocalesDir "game_th.json"
-    if ((-not (Test-Path -LiteralPath $destGameTh)) -and (Test-Path -LiteralPath $docsGameTh)) {
-        Copy-Item -LiteralPath $docsGameTh -Destination $destGameTh -Force
+    $destGameThTxt = Join-Path $DestLocalesDir "game_th.txt"
+    $destGameThJson = Join-Path $DestLocalesDir "game_th.json"
+    if ((-not (Test-Path -LiteralPath $destGameThTxt)) -and (-not (Test-Path -LiteralPath $destGameThJson)) -and (Test-Path -LiteralPath $docsGameTh)) {
+        Copy-Item -LiteralPath $docsGameTh -Destination $destGameThJson -Force
     }
 }
 
@@ -157,6 +161,26 @@ if (-not $SkipDemoMod) {
             Copy-Item -LiteralPath $srcDoc -Destination (Join-Path $PluginStage $doc) -Force
         }
     }
+
+    # Include a non-destructive recommended BepInEx.cfg reference (never overwrites an existing user's BepInEx\config\BepInEx.cfg on update)
+    $BepCfgDir = Join-Path $DemoStage "BepInEx\config"
+    New-Item -ItemType Directory -Force -Path $BepCfgDir | Out-Null
+    $RecommendedCfg = @(
+        "# Recommended BepInEx logging settings for Milki Delivery Access.",
+        "# To capture Unity runtime exceptions in BepInEx\LogOutput.log on manual installs,",
+        "# set WriteUnityLog = true under [Logging.Disk] in BepInEx\config\BepInEx.cfg",
+        "# (the Windows Installer and tools\deploy_local.ps1 apply this automatically).",
+        "",
+        "[Logging.Disk]",
+        "Enabled = true",
+        "WriteUnityLog = true",
+        ""
+    ) -join "`r`n"
+    [System.IO.File]::WriteAllText(
+        (Join-Path $BepCfgDir "BepInEx.cfg.recommended"),
+        $RecommendedCfg,
+        (New-Object System.Text.UTF8Encoding($false))
+    )
 
     $DemoZipName = "MilkiDeliveryAccess-Demo-v$CleanVersion-win-x64.zip"
     $DemoZipPath = Join-Path $OutputDir $DemoZipName

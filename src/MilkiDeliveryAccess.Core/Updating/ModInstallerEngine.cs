@@ -220,6 +220,9 @@ namespace MilkiDeliveryAccess.Core.Updating
                     }
                 }
 
+                // Seed minimal BepInEx.cfg enabling WriteUnityLog on fresh installs without overwriting existing user config.
+                SeedDefaultBepInExLoggingConfigIfMissing(gameDir);
+
                 // Write updated install-manifest.json
                 progress?.Report(new InstallProgress(92, "installer.stage.writing_manifest", ManifestRelativePath));
                 WriteInstallManifest(gameDir, version, edition, writtenRelativePaths);
@@ -356,6 +359,30 @@ namespace MilkiDeliveryAccess.Core.Updating
 
             string json = SimpleJson.Serialize(payload, indented: true);
             File.WriteAllText(manifestPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+
+        private static void SeedDefaultBepInExLoggingConfigIfMissing(string gameDir)
+        {
+            string bepInExDir = Path.Combine(gameDir, "BepInEx");
+            if (!Directory.Exists(bepInExDir))
+            {
+                return;
+            }
+
+            string configDir = Path.Combine(bepInExDir, "config");
+            string cfgPath = Path.Combine(configDir, "BepInEx.cfg");
+            if (File.Exists(cfgPath))
+            {
+                return;
+            }
+
+            if (!Directory.Exists(configDir))
+            {
+                Directory.CreateDirectory(configDir);
+            }
+
+            const string minimalConfig = "[Logging.Disk]\r\nEnabled = true\r\nWriteUnityLog = true\r\n";
+            File.WriteAllText(cfgPath, minimalConfig, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
 
         private static bool IsUserConfigPath(string relativePath)

@@ -1,6 +1,6 @@
 using System.Collections.Generic;
-using System.Text;
 using HarmonyLib;
+using MilkiDeliveryAccess.Core.Speech;
 using MilkiDeliveryAccess.Core.Text;
 using MilkiDeliveryAccess.Demo.Systems;
 
@@ -9,6 +9,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
     /// <summary>
     /// Harmony hooks for immediate, clean screen-reader announcements of dialogues, shop bubbles,
     /// interaction popups, delivery receipts, end-of-day summaries, milk results, tooltips, and demo letters.
+    /// All announcements use language-aware JoinSentences and respect Application.isFocused.
     /// </summary>
     internal static class DialogueAndPopupPatches
     {
@@ -19,7 +20,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
         private static void DialogueBubble_StartLine_Postfix(DialogueLine line)
         {
             var plugin = MilkiDeliveryAccessPlugin.Instance;
-            if (plugin == null) return;
+            if (plugin == null || !plugin.CanSpeakGameEvent()) return;
 
             string rawText = TextSanitizer.Sanitize(line.Dialogue, collapseNewlines: true);
             if (string.IsNullOrEmpty(rawText)) return;
@@ -28,15 +29,15 @@ namespace MilkiDeliveryAccess.Demo.Patches
             if (!string.IsNullOrEmpty(line.Name))
             {
                 _lastSpeaker = plugin.Loc.TranslateGameText(line.Name);
-                plugin.Speech.Output(plugin.Loc.T("mod.ui.dialogue_speaker", _lastSpeaker, translatedText), interrupt: true);
+                plugin.Speech.Enqueue(plugin.Loc.T("mod.ui.dialogue_speaker", _lastSpeaker, translatedText), SpeechPriority.Interrupt);
             }
             else if (!string.IsNullOrEmpty(_lastSpeaker))
             {
-                plugin.Speech.Output(plugin.Loc.T("mod.ui.dialogue_speaker", _lastSpeaker, translatedText), interrupt: true);
+                plugin.Speech.Enqueue(plugin.Loc.T("mod.ui.dialogue_speaker", _lastSpeaker, translatedText), SpeechPriority.Interrupt);
             }
             else
             {
-                plugin.Speech.Output(translatedText, interrupt: true);
+                plugin.Speech.Enqueue(translatedText, SpeechPriority.Interrupt);
             }
         }
 
@@ -52,34 +53,26 @@ namespace MilkiDeliveryAccess.Demo.Patches
         private static void InteractionUI_Open_Postfix(InteractionData interaction)
         {
             var plugin = MilkiDeliveryAccessPlugin.Instance;
-            if (plugin == null) return;
+            if (plugin == null || !plugin.CanSpeakGameEvent()) return;
 
-            var sb = new StringBuilder();
             string prompt = plugin.Loc.TranslateGameText(interaction.Info.DialogueLine);
-            if (!string.IsNullOrEmpty(prompt))
-            {
-                sb.Append(prompt);
-            }
-
             string choice = plugin.Loc.TranslateGameText(interaction.Info.MainChoice.ContentText);
-            if (!string.IsNullOrEmpty(choice))
-            {
-                if (sb.Length > 0) sb.Append(". ");
-                sb.Append(choice);
-            }
-
             string costs = plugin.FormatCosts(interaction.Info.MainChoice.CostEffects);
-            if (!string.IsNullOrEmpty(costs))
+            if (!string.IsNullOrEmpty(costs) && !string.IsNullOrEmpty(choice))
             {
-                sb.Append(" (").Append(costs).Append(")");
+                choice = $"{choice} ({costs})";
+            }
+            else if (!string.IsNullOrEmpty(costs))
+            {
+                choice = costs;
             }
 
-            if (!EffectsHelper.IsInteractionChoicePossible(interaction.Info.MainChoice))
-            {
-                sb.Append(". ").Append(plugin.Loc.T("mod.ui.disabled"));
-            }
+            string unavailable = !EffectsHelper.IsInteractionChoicePossible(interaction.Info.MainChoice)
+                ? plugin.Loc.T("mod.ui.disabled")
+                : string.Empty;
 
-            plugin.Speech.Output(sb.ToString(), interrupt: true);
+            string msg = plugin.Loc.JoinSentences(prompt, choice, unavailable);
+            plugin.Speech.Enqueue(msg, SpeechPriority.Interrupt);
         }
 
         [HarmonyPatch(typeof(DeliveryUI), nameof(DeliveryUI.Open))]
@@ -87,12 +80,12 @@ namespace MilkiDeliveryAccess.Demo.Patches
         private static void DeliveryUI_Open_Postfix(DeliveryActionData deliveryActionData)
         {
             var plugin = MilkiDeliveryAccessPlugin.Instance;
-            if (plugin == null) return;
+            if (plugin == null || !plugin.CanSpeakGameEvent()) return;
 
             var info = deliveryActionData.DeliveryInfo;
-            plugin.Speech.Output(
+            plugin.Speech.Enqueue(
                 plugin.Loc.T("mod.ui.delivery_receipt", info.MilkCount, info.PricePerBottle, info.Money),
-                interrupt: true);
+                SpeechPriority.Interrupt);
         }
 
         [HarmonyPatch(typeof(NightPanel), nameof(NightPanel.Setup))]
@@ -100,12 +93,12 @@ namespace MilkiDeliveryAccess.Demo.Patches
         private static void NightPanel_Setup_Postfix()
         {
             var plugin = MilkiDeliveryAccessPlugin.Instance;
-            if (plugin == null) return;
+            if (plugin == null || !plugin.CanSpeakGameEvent()) return;
 
             string dist = plugin.Loc.T("pattern.meters", PlayerData.DailyDistance);
-            plugin.Speech.Output(
+            plugin.Speech.Enqueue(
                 plugin.Loc.T("mod.ui.night_summary", PlayerData.Day, PlayerData.DailyMilk, PlayerData.DailyMoney, PlayerData.Money, dist),
-                interrupt: true);
+                SpeechPriority.Interrupt);
         }
 
         [HarmonyPatch(typeof(FarmPanelResults), nameof(FarmPanelResults.Open))]
@@ -113,8 +106,9 @@ namespace MilkiDeliveryAccess.Demo.Patches
         private static void FarmPanelResults_Open_Postfix()
         {
             ScreenDetector.IsFarmResultsOpen = true;
+            ScreenDetector.IsFarmResultsClosing = false;
             var plugin = MilkiDeliveryAccessPlugin.Instance;
-            if (plugin == null) return;
+            if (plugin == null || !plugin.CanSpeakGameEvent()) return;
 
             var results = FarmCowManager.ComputedResults;
             var parts = new List<string>(results.Count);
@@ -127,7 +121,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 }
             }
             string summary = parts.Count > 0 ? string.Join(", ", parts) : "0";
-            plugin.Speech.Output(plugin.Loc.T("mod.ui.cow_milk_results", summary), interrupt: true);
+            plugin.Speech.Enqueue(plugin.Loc.T("mod.ui.cow_milk_results", summary), SpeechPriority.Interrupt);
         }
 
         [HarmonyPatch(typeof(FarmPanelResults), nameof(FarmPanelResults.OnResultsAnimatorClosed))]
@@ -135,6 +129,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
         private static void FarmPanelResults_Closed_Postfix()
         {
             ScreenDetector.IsFarmResultsOpen = false;
+            ScreenDetector.IsFarmResultsClosing = false;
         }
 
         [HarmonyPatch(typeof(FarmCowHappinessBar), "LevelUp")]
@@ -142,11 +137,13 @@ namespace MilkiDeliveryAccess.Demo.Patches
         private static void FarmCowHappinessBar_LevelUp_Postfix()
         {
             var plugin = MilkiDeliveryAccessPlugin.Instance;
-            if (plugin == null) return;
+            if (plugin == null || !plugin.CanSpeakGameEvent()) return;
 
             int lvl = FarmCowManager.HappinessLevelResult + 1;
             int nextReq = FarmCowManager.HappinessLevelInfo.HappinessToNextLevel;
-            plugin.Speech.Output(plugin.Loc.T("mod.ui.cow_happiness", lvl, FarmCowManager.HappinessValueResult, nextReq), interrupt: false);
+            plugin.Speech.Enqueue(
+                plugin.Loc.T("mod.ui.cow_happiness", lvl, FarmCowManager.HappinessValueResult, nextReq),
+                SpeechPriority.Queued);
         }
 
         [HarmonyPatch(typeof(TooltipManager), nameof(TooltipManager.ActivateTooltip))]
@@ -154,26 +151,30 @@ namespace MilkiDeliveryAccess.Demo.Patches
         private static void TooltipManager_ActivateTooltip_Postfix(string text)
         {
             var plugin = MilkiDeliveryAccessPlugin.Instance;
-            if (plugin == null || !plugin.AutoReadTooltips) return;
+            if (plugin == null || !plugin.AutoReadTooltips || !plugin.CanSpeakGameEvent()) return;
             if (string.IsNullOrWhiteSpace(text)) return;
 
-            plugin.Speech.Output(plugin.Loc.T("mod.ui.tooltip", plugin.Loc.TranslateGameText(text)), interrupt: false);
+            plugin.Speech.Enqueue(
+                plugin.Loc.T("mod.ui.tooltip", plugin.Loc.TranslateGameText(text)),
+                SpeechPriority.Queued);
         }
 
+        // Demo Letters are announced once via FocusManager.OnScreenChanged(ScreenId.DemoLetters)
+        // (and deduplicated inside AnnounceAndFocusDemoLetter), eliminating the startup double-speak bug.
         [HarmonyPatch(typeof(TEMP_LettersManager), nameof(TEMP_LettersManager.OpenLetter))]
         [HarmonyPostfix]
-        private static void Letters_OpenLetter_Postfix() => MilkiDeliveryAccessPlugin.Instance?.FocusManager?.AnnounceAndFocusDemoLetter();
+        private static void Letters_OpenLetter_Postfix() => MilkiDeliveryAccessPlugin.Instance?.FocusManager?.AnnounceAndFocusDemoLetter(useQueuedPriority: true);
 
         [HarmonyPatch(typeof(TEMP_LettersManager), nameof(TEMP_LettersManager.OpenEnding))]
         [HarmonyPostfix]
-        private static void Letters_OpenEnding_Postfix() => MilkiDeliveryAccessPlugin.Instance?.FocusManager?.AnnounceAndFocusDemoLetter();
+        private static void Letters_OpenEnding_Postfix() => MilkiDeliveryAccessPlugin.Instance?.FocusManager?.AnnounceAndFocusDemoLetter(useQueuedPriority: true);
 
         [HarmonyPatch(typeof(TEMP_LettersManager), nameof(TEMP_LettersManager.OpenFirstTimeMenu))]
         [HarmonyPostfix]
-        private static void Letters_OpenFirstTime_Postfix() => MilkiDeliveryAccessPlugin.Instance?.FocusManager?.AnnounceAndFocusDemoLetter();
+        private static void Letters_OpenFirstTime_Postfix() => MilkiDeliveryAccessPlugin.Instance?.FocusManager?.AnnounceAndFocusDemoLetter(useQueuedPriority: true);
 
         [HarmonyPatch(typeof(TEMP_LettersManager), nameof(TEMP_LettersManager.OpenBackToMenu))]
         [HarmonyPostfix]
-        private static void Letters_OpenBackToMenu_Postfix() => MilkiDeliveryAccessPlugin.Instance?.FocusManager?.AnnounceAndFocusDemoLetter();
+        private static void Letters_OpenBackToMenu_Postfix() => MilkiDeliveryAccessPlugin.Instance?.FocusManager?.AnnounceAndFocusDemoLetter(useQueuedPriority: true);
     }
 }

@@ -105,16 +105,18 @@ namespace MilkiDeliveryAccess.Installer
 
             AcceptButton = _btnClose;
             CancelButton = _btnClose;
+            ActiveControl = _txtNotes;
 
             Shown += (_, _) =>
             {
+                ActiveControl = _txtNotes;
                 _txtNotes.SelectionStart = 0;
                 _txtNotes.SelectionLength = 0;
                 _txtNotes.Focus();
-                speech.Output(ui.Bi(
+                speech.Output(ui.NormalizeForSpeech(ui.Bi(
                     "Release notes for version {0}. Use arrow keys to read, or Escape to close.",
                     "รายละเอียดเวอร์ชัน {0} ใช้ปุ่มลูกศรเพื่ออ่าน หรือกด Escape เพื่อปิด",
-                    release.Version));
+                    release.Version)));
             };
         }
 

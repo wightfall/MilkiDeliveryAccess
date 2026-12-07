@@ -6,17 +6,23 @@ using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using MilkiDeliveryAccess.Core.Localization;
-using MilkiDeliveryAccess.Core.Serialization;
 using Xunit;
 
 namespace MilkiDeliveryAccess.Tests
 {
     public sealed class LocalizationKeyAuditTests
     {
+        private const int ExpectedModKeyCount = 388;
+        private const int ExpectedGameThKeyCount = 944;
+
         // Matches static string literals passed as the complete first argument to .T("..."), T("..."), .L("..."), or L("...").
         // Requires a closing ',' or ')' after the literal so dynamic concatenations like T("mod.daystate." + state) are excluded.
         private static readonly Regex StaticKeyCallRegex = new Regex(
             @"(?:\.|(?<![\w.]))(?:T|L)\(\s*""([^""\r\n]+)""\s*(?:,|\))",
+            RegexOptions.Compiled);
+
+        private static readonly Regex AccidentalDoublePeriodRegex = new Regex(
+            @"(?<!\.)\.\.(?!\.)",
             RegexOptions.Compiled);
 
         private static Dictionary<string, string> LoadEmbeddedCatalog(string resourceName)
@@ -25,7 +31,7 @@ namespace MilkiDeliveryAccess.Tests
             using Stream? stream = asm.GetManifestResourceStream(resourceName);
             Assert.NotNull(stream);
             using var reader = new StreamReader(stream!, Encoding.UTF8);
-            return SimpleJson.ParseStringDictionary(reader.ReadToEnd());
+            return LocaleTextFormat.Parse(reader.ReadToEnd(), rejectDuplicateKeys: true);
         }
 
         private static string? FindRepoRoot()
@@ -46,13 +52,15 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
-        public void AllStaticLocalizationKeysReferencedInSource_ExistInEmbeddedAndExternalLocales()
+        public void AllStaticLocalizationKeysReferencedInSource_ExistInEmbeddedAndExternalTxtLocales()
         {
             string? repoRoot = FindRepoRoot();
             Assert.NotNull(repoRoot);
 
-            var embEn = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_en.json");
-            var embTh = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_th.json");
+            var embEn = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_en.txt");
+            var embTh = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_th.txt");
+            Assert.Equal(ExpectedModKeyCount, embEn.Count);
+            Assert.Equal(ExpectedModKeyCount, embTh.Count);
 
             string[] projectDirs =
             {
@@ -116,27 +124,35 @@ namespace MilkiDeliveryAccess.Tests
                 }
             }
 
-            Assert.True(missingInEn.Count == 0, "Missing or empty keys in embedded mod_en.json:\n" + string.Join("\n", missingInEn));
-            Assert.True(missingInTh.Count == 0, "Missing or empty keys in embedded mod_th.json:\n" + string.Join("\n", missingInTh));
+            Assert.True(missingInEn.Count == 0, "Missing or empty keys in embedded mod_en.txt:\n" + string.Join("\n", missingInEn));
+            Assert.True(missingInTh.Count == 0, "Missing or empty keys in embedded mod_th.txt:\n" + string.Join("\n", missingInTh));
 
-            // Verify external locales/mod_en.json and locales/mod_th.json stay 100% synced with embedded resources.
-            string extEnPath = Path.Combine(repoRoot!, "locales", "mod_en.json");
-            string extThPath = Path.Combine(repoRoot!, "locales", "mod_th.json");
+            // Verify external canonical locales/mod_en.txt, locales/mod_th.txt, and locales/game_th.txt stay 100% synced.
+            string localesDir = Path.Combine(repoRoot!, "locales");
+            string extEnPath = Path.Combine(localesDir, "mod_en.txt");
+            string extThPath = Path.Combine(localesDir, "mod_th.txt");
+            string extGameThPath = Path.Combine(localesDir, "game_th.txt");
             Assert.True(File.Exists(extEnPath), $"Expected external locale file: {extEnPath}");
             Assert.True(File.Exists(extThPath), $"Expected external locale file: {extThPath}");
+            Assert.True(File.Exists(extGameThPath), $"Expected external locale file: {extGameThPath}");
 
-            var extEn = SimpleJson.ParseStringDictionary(File.ReadAllText(extEnPath, Encoding.UTF8));
-            var extTh = SimpleJson.ParseStringDictionary(File.ReadAllText(extThPath, Encoding.UTF8));
+            var extEn = LocaleTextFormat.Parse(File.ReadAllText(extEnPath, LocaleTextFormat.Utf8NoBom), rejectDuplicateKeys: true);
+            var extTh = LocaleTextFormat.Parse(File.ReadAllText(extThPath, LocaleTextFormat.Utf8NoBom), rejectDuplicateKeys: true);
+            var extGameTh = LocaleTextFormat.Parse(File.ReadAllText(extGameThPath, LocaleTextFormat.Utf8NoBom), rejectDuplicateKeys: true);
 
-            Assert.Equal(embEn.Count, extEn.Count);
-            Assert.Equal(embTh.Count, extTh.Count);
+            Assert.Equal(ExpectedModKeyCount, extEn.Count);
+            Assert.Equal(ExpectedModKeyCount, extTh.Count);
+            Assert.Equal(ExpectedGameThKeyCount, extGameTh.Count);
+
             foreach (var kvp in embEn)
             {
-                Assert.True(extEn.TryGetValue(kvp.Key, out string? v) && v == kvp.Value, $"locales/mod_en.json mismatch on '{kvp.Key}'");
+                Assert.True(extEn.TryGetValue(kvp.Key, out string? v) && v == kvp.Value, $"locales/mod_en.txt mismatch on '{kvp.Key}'");
+                Assert.False(AccidentalDoublePeriodRegex.IsMatch(kvp.Value), $"Accidental double period in mod_en.txt key '{kvp.Key}': '{kvp.Value}'");
             }
             foreach (var kvp in embTh)
             {
-                Assert.True(extTh.TryGetValue(kvp.Key, out string? v) && v == kvp.Value, $"locales/mod_th.json mismatch on '{kvp.Key}'");
+                Assert.True(extTh.TryGetValue(kvp.Key, out string? v) && v == kvp.Value, $"locales/mod_th.txt mismatch on '{kvp.Key}'");
+                Assert.False(AccidentalDoublePeriodRegex.IsMatch(kvp.Value), $"Accidental double period in mod_th.txt key '{kvp.Key}': '{kvp.Value}'");
             }
         }
 
