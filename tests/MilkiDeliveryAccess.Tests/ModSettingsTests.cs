@@ -17,11 +17,11 @@ namespace MilkiDeliveryAccess.Tests
         private static readonly Regex StrayThaiPeriodRegex = new Regex(@"(?<!\.)(?<!\sน)(?<!^น)\.(?=\s|$)", RegexOptions.Compiled);
 
         [Fact]
-        public void ModSettingsData_Defaults_MatchV120Specification()
+        public void ModSettingsData_Defaults_MatchV130Specification()
         {
             var d = ModSettingsData.CreateDefaults();
 
-            // Group 1 — General & Speech (16 stored properties)
+            // Group 1 — General & Speech (20 stored properties)
             Assert.Equal("en", d.Language);
             Assert.True(d.InterruptOnNavigation);
             Assert.True(d.AnnounceSoundCuePreview);
@@ -32,6 +32,9 @@ namespace MilkiDeliveryAccess.Tests
             Assert.True(d.AnnounceModDescriptions);
             Assert.True(d.AnnounceModHints);
             Assert.True(d.AnnounceGameDescriptions);
+            Assert.True(d.AnnounceQuestRewards);
+            Assert.True(d.AnnounceResourceChanges);
+            Assert.True(d.AnnounceVisualCues);
             Assert.True(d.AnnounceRolesAndPositions); // Backward-compat computed helper
             Assert.True(d.EffectiveAnnounceRoles);
             Assert.True(d.EffectiveAnnouncePositions);
@@ -46,8 +49,9 @@ namespace MilkiDeliveryAccess.Tests
             Assert.False(d.DebugLogging);
             Assert.False(d.EnableDebugCommands); // Opt-in default!
 
-            // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (5 stored properties)
+            // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (6 stored properties)
             Assert.True(d.WrapMenus);
+            Assert.True(d.FirstLetterNavigation);
             Assert.True(d.ScannerEnabled);
             Assert.Equal(ScannerCategory.All, d.ScannerCategory);
             Assert.True(d.AutoAnnouncePassingObjects);
@@ -78,7 +82,7 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
-        public void ModSettingsData_CloneAndResetToDefaults_HandleAll39Properties()
+        public void ModSettingsData_CloneAndResetToDefaults_HandleAll43Properties()
         {
             var mutated = CreateFullyMutatedSettings();
             var clone = mutated.Clone();
@@ -262,27 +266,31 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
-        public void ModSettingsMenuModel_Has4GroupsAnd40Items_AllLocalizedCleanlyInEnAndTh()
+        public void ModSettingsMenuModel_Has4GroupsAnd44Items_AllLocalizedCleanlyInEnAndTh()
         {
             var loc = new LocalizationManager();
             var model = new ModSettingsMenuModel();
 
             Assert.Equal(4, model.Groups.Count);
             Assert.Equal(new[] { "general", "navigation", "audio", "reset" }, model.Groups.Select(g => g.Id).ToArray());
-            Assert.Equal(17, model.Groups[0].Items.Count);
-            Assert.Equal(5, model.Groups[1].Items.Count);
+            Assert.Equal(20, model.Groups[0].Items.Count);
+            Assert.Equal(6, model.Groups[1].Items.Count);
             Assert.Equal(17, model.Groups[2].Items.Count);
             Assert.Single(model.Groups[3].Items);
-            Assert.Equal(40, model.Groups.Sum(g => g.Items.Count));
+            Assert.Equal(44, model.Groups.Sum(g => g.Items.Count));
 
             // Unique item IDs
             var allIds = model.Groups.SelectMany(g => g.Items).Select(i => i.Id).ToList();
-            Assert.Equal(40, allIds.Distinct(StringComparer.Ordinal).Count());
+            Assert.Equal(44, allIds.Distinct(StringComparer.Ordinal).Count());
             Assert.Contains("announce_roles", allIds);
             Assert.Contains("announce_positions", allIds);
             Assert.Contains("announce_mod_descriptions", allIds);
             Assert.Contains("announce_mod_hints", allIds);
             Assert.Contains("announce_game_descriptions", allIds);
+            Assert.Contains("announce_quest_rewards", allIds);
+            Assert.Contains("announce_resource_changes", allIds);
+            Assert.Contains("announce_visual_cues", allIds);
+            Assert.Contains("first_letter_navigation", allIds);
             Assert.Contains("enable_debug_commands", allIds);
             Assert.Contains("buffer_enabled", allIds);
             Assert.Contains("ui_wrap_enabled", allIds);
@@ -300,7 +308,7 @@ namespace MilkiDeliveryAccess.Tests
                 AssertCleanSpeech(openMsg, lang, "Open");
 
                 int totalNodes = model.Groups.Count + model.Groups.Sum(g => g.Items.Count);
-                Assert.Equal(44, totalNodes);
+                Assert.Equal(48, totalNodes);
 
                 for (int step = 0; step < totalNodes; step++)
                 {
@@ -349,7 +357,7 @@ namespace MilkiDeliveryAccess.Tests
             Assert.True(model.IsOnGroupHeading);
             Assert.Null(model.CurrentItem);
             Assert.False(model.LastHitBoundary);
-            Assert.Contains("17", opened);
+            Assert.Contains("20", opened, StringComparison.Ordinal);
 
             // Down enters first setting (0)
             var r1 = model.MoveNext(loc);
@@ -859,6 +867,38 @@ namespace MilkiDeliveryAccess.Tests
             Assert.False(model.Settings.AnnounceGameDescriptions);
         }
 
+        [Fact]
+        public void ModSettingsMenuModel_CanToggleAll4NewV130SettingsIndependently()
+        {
+            var loc = new LocalizationManager();
+            var model = new ModSettingsMenuModel();
+            model.Open(loc);
+
+            string[] ids =
+            {
+                "announce_quest_rewards",
+                "announce_resource_changes",
+                "announce_visual_cues",
+                "first_letter_navigation"
+            };
+
+            foreach (string id in ids)
+            {
+                MoveToItem(model, loc, id);
+                var res = model.Activate(loc);
+                Assert.True(res.Changed);
+                Assert.Equal(id, res.ChangedSettingId);
+                Assert.Equal("Off", res.ChangedSettingValue);
+            }
+
+            Assert.False(model.Settings.AnnounceQuestRewards);
+            Assert.False(model.Settings.AnnounceResourceChanges);
+            Assert.False(model.Settings.AnnounceVisualCues);
+            Assert.False(model.Settings.FirstLetterNavigation);
+            Assert.True(model.Settings.WrapMenus);
+            Assert.True(model.Settings.AnnounceGameDescriptions);
+        }
+
         private static void MoveToItem(ModSettingsMenuModel model, LocalizationManager loc, string itemId)
         {
             model.First(loc);
@@ -888,6 +928,9 @@ namespace MilkiDeliveryAccess.Tests
                 AnnounceModDescriptions = false,
                 AnnounceModHints = false,
                 AnnounceGameDescriptions = false,
+                AnnounceQuestRewards = false,
+                AnnounceResourceChanges = false,
+                AnnounceVisualCues = false,
                 AnnounceTravelMilestones = false,
                 TravelMilestoneMeters = 100,
                 AutoEnableAutoClickAnimals = false,
@@ -896,6 +939,7 @@ namespace MilkiDeliveryAccess.Tests
                 DebugLogging = true,
                 EnableDebugCommands = true,
                 WrapMenus = false,
+                FirstLetterNavigation = false,
                 ScannerEnabled = false,
                 ScannerCategory = ScannerCategory.TravelAndExits,
                 AutoAnnouncePassingObjects = false,
@@ -932,6 +976,9 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Equal(expected.AnnounceModDescriptions, actual.AnnounceModDescriptions);
             Assert.Equal(expected.AnnounceModHints, actual.AnnounceModHints);
             Assert.Equal(expected.AnnounceGameDescriptions, actual.AnnounceGameDescriptions);
+            Assert.Equal(expected.AnnounceQuestRewards, actual.AnnounceQuestRewards);
+            Assert.Equal(expected.AnnounceResourceChanges, actual.AnnounceResourceChanges);
+            Assert.Equal(expected.AnnounceVisualCues, actual.AnnounceVisualCues);
             Assert.Equal(expected.AnnounceRolesAndPositions, actual.AnnounceRolesAndPositions);
             Assert.Equal(expected.AnnounceTravelMilestones, actual.AnnounceTravelMilestones);
             Assert.Equal(expected.TravelMilestoneMeters, actual.TravelMilestoneMeters);
@@ -941,6 +988,7 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Equal(expected.DebugLogging, actual.DebugLogging);
             Assert.Equal(expected.EnableDebugCommands, actual.EnableDebugCommands);
             Assert.Equal(expected.WrapMenus, actual.WrapMenus);
+            Assert.Equal(expected.FirstLetterNavigation, actual.FirstLetterNavigation);
             Assert.Equal(expected.ScannerEnabled, actual.ScannerEnabled);
             Assert.Equal(expected.ScannerCategory, actual.ScannerCategory);
             Assert.Equal(expected.AutoAnnouncePassingObjects, actual.AutoAnnouncePassingObjects);

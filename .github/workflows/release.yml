@@ -50,7 +50,7 @@ jobs:
           dotnet build MilkiDeliveryAccess.sln -c Release -p:BuildMod=false
           dotnet test tests/MilkiDeliveryAccess.Tests/MilkiDeliveryAccess.Tests.csproj -c Release --no-build
 
-      - name: Package Windows Installer ZIP (and Demo Mod ZIP if GameDir provided)
+      - name: Package Windows Installer Single-File EXE (and Demo Mod ZIP if GameDir provided)
         shell: pwsh
         run: |
           $hasGame = $false
@@ -65,9 +65,9 @@ jobs:
             $bepZip = Join-Path $bepDir "BepInEx_win_x64_5.4.23.6.zip"
             Invoke-WebRequest -Uri "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip" -OutFile $bepZip
             Expand-Archive -Path $bepZip -DestinationPath "$bepDir\extracted" -Force
-            powershell -ExecutionPolicy Bypass -File tools\package_release.ps1 -Version "${{ steps.meta.outputs.version }}" -Configuration Release -GameDir "${{ vars.GAME_DIR }}"
+            powershell -ExecutionPolicy Bypass -File tools\package_release.ps1 -Version "${{ steps.meta.outputs.version }}" -Configuration Release -GameDir "${{ vars.GAME_DIR }}" -SelfContainedInstaller
           } else {
-            powershell -ExecutionPolicy Bypass -File tools\package_release.ps1 -Version "${{ steps.meta.outputs.version }}" -Configuration Release -SkipDemoMod
+            powershell -ExecutionPolicy Bypass -File tools\package_release.ps1 -Version "${{ steps.meta.outputs.version }}" -Configuration Release -SkipDemoMod -SelfContainedInstaller
           }
 
       - name: Upload Release Artifacts to GitHub Release
@@ -78,4 +78,5 @@ jobs:
           generate_release_notes: true
           files: |
             dist/*.zip
+            dist/MilkiDeliveryAccess-Installer-v*-win-x64.exe
             dist/SHA256SUMS.txt

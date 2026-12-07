@@ -13,7 +13,7 @@ namespace MilkiDeliveryAccess.Tests
 {
     public sealed class LocalizationTests
     {
-        private const int ExpectedModKeyCount = 495;
+        private const int ExpectedModKeyCount = 538;
         private const int ExpectedGameThKeyCount = 944;
 
         private static readonly Regex FormatPlaceholderRegex = new Regex(@"\{(\d+)(?:[^}]*)\}", RegexOptions.Compiled);
@@ -47,7 +47,7 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
-        public void EmbeddedModLocales_EnAndTh_Have495IdenticalKeysMatchingPlaceholdersAndCleanPunctuation()
+        public void EmbeddedModLocales_EnAndTh_Have538IdenticalKeysMatchingPlaceholdersAndCleanPunctuation()
         {
             var en = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_en.txt");
             var th = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_th.txt");

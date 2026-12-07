@@ -236,6 +236,61 @@ namespace MilkiDeliveryAccess.Tests
             Assert.False(failResult.UpdateAvailable);
             Assert.Contains("503", failResult.ErrorMessage);
         }
+
+        [Fact]
+        public void FindInstallerDemoAndFullAssets_PrefersSingleFileExeWithZipFallback_AndStrictlySelectsZipForMods()
+        {
+            // 1. When both .zip and .exe installer assets exist (even with .zip listed first), .exe wins!
+            var bothRelease = new GitHubReleaseInfo(
+                "v1.3.0",
+                SemVer.Parse("1.3.0"),
+                "v1.3.0",
+                "https://example.com/v1.3.0",
+                "Notes",
+                isPreRelease: false,
+                isDraft: false,
+                "2026-12-07T00:00:00Z",
+                new[]
+                {
+                    new GitHubReleaseAsset("MilkiDeliveryAccess-Installer-v1.3.0-win-x64.exe.sha256", "https://example.com/sha", 64),
+                    new GitHubReleaseAsset("MilkiDeliveryAccess-Installer-v1.3.0-win-x64.zip", "https://example.com/inst.zip", 1000),
+                    new GitHubReleaseAsset("MilkiDeliveryAccess-Installer-v1.3.0.exe", "https://example.com/inst-generic.exe", 2000),
+                    new GitHubReleaseAsset("MilkiDeliveryAccess-Installer-v1.3.0-win-x64.exe", "https://example.com/inst.exe", 3000),
+                    new GitHubReleaseAsset("MilkiDeliveryAccess-Demo-v1.3.0-win-x64.exe", "https://example.com/demo.exe", 4000),
+                    new GitHubReleaseAsset("MilkiDeliveryAccess-Demo-v1.3.0-win-x64.zip", "https://example.com/demo.zip", 5000),
+                    new GitHubReleaseAsset("MilkiDeliveryAccess-Full-v1.3.0-win-x64.exe", "https://example.com/full.exe", 6000)
+                });
+
+            Assert.Equal("MilkiDeliveryAccess-Installer-v1.3.0-win-x64.exe", bothRelease.FindInstallerAsset()?.Name);
+            Assert.Equal("MilkiDeliveryAccess-Installer-v1.3.0-win-x64.exe", GitHubUpdateChecker.FindInstallerAsset(bothRelease)?.Name);
+            Assert.Equal("MilkiDeliveryAccess-Demo-v1.3.0-win-x64.zip", bothRelease.FindDemoAsset()?.Name);
+            Assert.Equal("MilkiDeliveryAccess-Demo-v1.3.0-win-x64.zip", GitHubUpdateChecker.FindDemoAsset(bothRelease)?.Name);
+            Assert.Equal("MilkiDeliveryAccess-Demo-v1.3.0-win-x64.zip", bothRelease.FindAssetForEdition(GameEdition.Demo)?.Name);
+            // Full only has .exe (no .zip) -> strictly returns null!
+            Assert.Null(bothRelease.FindFullAsset());
+            Assert.Null(GitHubUpdateChecker.FindFullAsset(bothRelease));
+            Assert.Null(bothRelease.FindAssetForEdition(GameEdition.Full));
+
+            // 2. Fallback to .zip installer when no .exe is published
+            var zipOnlyRelease = new GitHubReleaseInfo(
+                "v1.2.0",
+                SemVer.Parse("1.2.0"),
+                "v1.2.0",
+                "https://example.com/v1.2.0",
+                "Legacy",
+                isPreRelease: false,
+                isDraft: false,
+                "2026-12-05T00:00:00Z",
+                new[]
+                {
+                    new GitHubReleaseAsset("MilkiDeliveryAccess-Installer-v1.2.0-win-x64.zip", "https://example.com/v12-inst.zip", 1500),
+                    new GitHubReleaseAsset("MilkiDeliveryAccess-Full-v1.2.0-win-x64.zip", "https://example.com/v12-full.zip", 2500)
+                });
+
+            Assert.Equal("MilkiDeliveryAccess-Installer-v1.2.0-win-x64.zip", zipOnlyRelease.FindInstallerAsset()?.Name);
+            Assert.Equal("MilkiDeliveryAccess-Full-v1.2.0-win-x64.zip", zipOnlyRelease.FindFullAsset()?.Name);
+            Assert.Null(GitHubUpdateChecker.FindInstallerAsset(null));
+        }
     }
 
     public sealed class SteamGameLocatorAndInstallerTests

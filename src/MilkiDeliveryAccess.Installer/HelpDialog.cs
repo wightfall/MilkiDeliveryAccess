@@ -43,7 +43,7 @@ namespace MilkiDeliveryAccess.Installer
                 TabIndex = 0,
                 BackColor = SystemColors.Window,
                 Text = ui.HelpDialogBody,
-                AccessibleName = ui.HelpDialogTitle,
+                AccessibleName = ui.Bi("Help Guide Content", "เนื้อหาคู่มือและปุ่มลัด"),
                 AccessibleDescription = ui.Bi("Use Up and Down arrows to read keyboard shortcuts.", "ใช้ปุ่มลูกศรขึ้นลงเพื่ออ่านรายการปุ่มลัด")
             };
 
@@ -69,10 +69,13 @@ namespace MilkiDeliveryAccess.Installer
 
             Shown += (_, _) =>
             {
-                ActiveControl = _txtHelp;
-                _txtHelp.SelectionStart = 0;
-                _txtHelp.SelectionLength = 0;
-                _txtHelp.Focus();
+                // Avoid redundant ActiveControl/Focus() calls; clear TextBox's initial SelectAll only if selected.
+                if (_txtHelp.SelectionLength > 0)
+                {
+                    _txtHelp.SelectionStart = 0;
+                    _txtHelp.SelectionLength = 0;
+                }
+
                 // Let dedicated screen readers (NVDA/JAWS/Narrator) announce the dialog title & focused textbox
                 // natively via UIA without cancelSpeech() cutting them off; speak non-interrupting only for TTS fallback.
                 if (!speech.IsScreenReaderBackend)

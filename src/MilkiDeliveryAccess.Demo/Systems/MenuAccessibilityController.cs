@@ -46,6 +46,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _fsi = fsi;
         }
 
+        public void ResetFirstLetter()
+        {
+            _mapNav.ResetFirstLetter();
+            _fsi.ResetFirstLetter();
+        }
+
         public void OnScreenChanged(ScreenId screen)
         {
             switch (screen)

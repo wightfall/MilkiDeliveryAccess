@@ -59,7 +59,7 @@ namespace MilkiDeliveryAccess.Installer
 
         // What's New & Update Status group
         private readonly GroupBox _grpWhatsNew;
-        private readonly RichTextBox _txtWhatsNew;
+        private readonly QuietRichTextBox _txtWhatsNew;
         private readonly Button _btnViewFullNotes;
 
         // Options group
@@ -72,7 +72,6 @@ namespace MilkiDeliveryAccess.Installer
         private readonly Button _btnCheckUpdates;
         private readonly Button _btnInstall;
         private readonly Button _btnInstallZip;
-        private readonly Button _btnReleaseNotes;
         private readonly Button _btnUninstall;
         private readonly Button _btnLaunch;
 
@@ -112,7 +111,9 @@ namespace MilkiDeliveryAccess.Installer
                 Dock = DockStyle.Fill,
                 Padding = new Padding(12),
                 ColumnCount = 1,
-                RowCount = 7
+                RowCount = 7,
+                TabIndex = 0,
+                TabStop = false
             };
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // Row 0: Top bar
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // Row 1: Game selection
@@ -129,7 +130,9 @@ namespace MilkiDeliveryAccess.Installer
                 ColumnCount = 4,
                 RowCount = 1,
                 AutoSize = true,
-                Margin = new Padding(0, 0, 0, 8)
+                Margin = new Padding(0, 0, 0, 8),
+                TabIndex = 0,
+                TabStop = false
             };
             topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -188,32 +191,34 @@ namespace MilkiDeliveryAccess.Installer
                 ColumnCount = 3,
                 RowCount = 3,
                 AutoSize = true,
-                Margin = new Padding(0, 0, 0, 8)
+                Margin = new Padding(0, 0, 0, 8),
+                TabIndex = 1,
+                TabStop = false
             };
             gamePanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             gamePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             gamePanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-            _lblEdition = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 8, 4), TabIndex = 3 };
-            _cmbEdition = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Margin = new Padding(0, 2, 8, 4), TabIndex = 4 };
+            _lblEdition = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 8, 4), TabIndex = 0 };
+            _cmbEdition = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Margin = new Padding(0, 2, 8, 4), TabIndex = 1 };
             _cmbEdition.SelectedIndexChanged += OnEditionChanged;
 
-            _lblDetected = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 8, 4), TabIndex = 5 };
-            _cmbDetected = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Margin = new Padding(0, 2, 8, 4), TabIndex = 6 };
+            _lblDetected = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 8, 4), TabIndex = 2 };
+            _cmbDetected = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Margin = new Padding(0, 2, 8, 4), TabIndex = 3 };
             _cmbDetected.SelectedIndexChanged += OnDetectedInstallChanged;
 
-            _btnDetect = new Button { AutoSize = true, MinimumSize = new Size(140, 32), Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 0, 4), TabIndex = 7 };
+            _btnDetect = new Button { AutoSize = true, MinimumSize = new Size(140, 32), Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 0, 4), TabIndex = 4 };
             _btnDetect.Click += (_, _) =>
             {
                 _userHasInteracted = true;
                 DetectInstallations(announce: true, logStatus: true);
             };
 
-            _lblFolder = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 8, 0), TabIndex = 8 };
-            _txtGamePath = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 8, 0), TabIndex = 9 };
+            _lblFolder = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 8, 0), TabIndex = 5 };
+            _txtGamePath = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 8, 0), TabIndex = 6 };
             _txtGamePath.TextChanged += OnFolderTextChanged;
 
-            _btnBrowse = new Button { AutoSize = true, MinimumSize = new Size(140, 32), Anchor = AnchorStyles.Right, Margin = new Padding(0), TabIndex = 10 };
+            _btnBrowse = new Button { AutoSize = true, MinimumSize = new Size(140, 32), Anchor = AnchorStyles.Right, Margin = new Padding(0), TabIndex = 7 };
             _btnBrowse.Click += (_, _) =>
             {
                 _userHasInteracted = true;
@@ -241,6 +246,7 @@ namespace MilkiDeliveryAccess.Installer
                 AutoSize = true,
                 Padding = new Padding(10, 6, 10, 8),
                 Margin = new Padding(0, 0, 0, 8),
+                TabIndex = 2,
                 TabStop = false
             };
             var statusStack = new TableLayoutPanel
@@ -248,7 +254,9 @@ namespace MilkiDeliveryAccess.Installer
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
                 RowCount = 3,
-                AutoSize = true
+                AutoSize = true,
+                TabIndex = 0,
+                TabStop = false
             };
             _lblInstalledVersion = new Label { AutoSize = true, Margin = new Padding(0, 2, 0, 2), AccessibleRole = AccessibleRole.StaticText };
             _lblBepInExStatus = new Label { AutoSize = true, Margin = new Padding(0, 2, 0, 2), AccessibleRole = AccessibleRole.StaticText };
@@ -265,20 +273,24 @@ namespace MilkiDeliveryAccess.Installer
                 Dock = DockStyle.Fill,
                 Padding = new Padding(10, 6, 10, 8),
                 Margin = new Padding(0, 0, 0, 8),
-                TabIndex = 11
+                TabIndex = 3,
+                TabStop = false
             };
             var whatsNewLayout = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 2,
-                RowCount = 1
+                RowCount = 1,
+                TabIndex = 0,
+                TabStop = false
             };
             whatsNewLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             whatsNewLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-            _txtWhatsNew = new RichTextBox
+            _txtWhatsNew = new QuietRichTextBox
             {
                 ReadOnly = true,
+                AcceptsTab = false,
                 BorderStyle = BorderStyle.FixedSingle,
                 ScrollBars = RichTextBoxScrollBars.Vertical,
                 DetectUrls = false,
@@ -286,7 +298,7 @@ namespace MilkiDeliveryAccess.Installer
                 ShortcutsEnabled = true,
                 Dock = DockStyle.Fill,
                 TabStop = true,
-                TabIndex = 12,
+                TabIndex = 0,
                 BackColor = SystemColors.Window,
                 ForeColor = SystemColors.ControlText,
                 Margin = new Padding(0, 0, 8, 0)
@@ -298,7 +310,7 @@ namespace MilkiDeliveryAccess.Installer
                 MinimumSize = new Size(155, 34),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 Enabled = false,
-                TabIndex = 13,
+                TabIndex = 1,
                 Margin = new Padding(0)
             };
             _btnViewFullNotes.Click += (_, _) =>
@@ -319,17 +331,20 @@ namespace MilkiDeliveryAccess.Installer
                 AutoSize = true,
                 Padding = new Padding(10, 6, 10, 8),
                 Margin = new Padding(0, 0, 0, 8),
-                TabIndex = 14
+                TabIndex = 4,
+                TabStop = false
             };
             var optPanel = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.LeftToRight,
                 WrapContents = true,
-                AutoSize = true
+                AutoSize = true,
+                TabIndex = 0,
+                TabStop = false
             };
-            _chkKeepConfig = new CheckBox { AutoSize = true, Checked = true, Margin = new Padding(0, 2, 20, 2), TabIndex = 15 };
-            _chkRemoveBepInEx = new CheckBox { AutoSize = true, Checked = false, Margin = new Padding(0, 2, 8, 2), TabIndex = 16 };
+            _chkKeepConfig = new CheckBox { AutoSize = true, Checked = true, Margin = new Padding(0, 2, 20, 2), TabIndex = 0 };
+            _chkRemoveBepInEx = new CheckBox { AutoSize = true, Checked = false, Margin = new Padding(0, 2, 8, 2), TabIndex = 1 };
             _chkKeepConfig.CheckedChanged += (_, _) => _userHasInteracted = true;
             _chkRemoveBepInEx.CheckedChanged += (_, _) => _userHasInteracted = true;
             optPanel.Controls.Add(_chkKeepConfig);
@@ -344,53 +359,48 @@ namespace MilkiDeliveryAccess.Installer
                 AutoSize = true,
                 Padding = new Padding(10, 6, 10, 8),
                 Margin = new Padding(0, 0, 0, 8),
-                TabIndex = 17
+                TabIndex = 5,
+                TabStop = false
             };
             var actionFlow = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.LeftToRight,
                 WrapContents = true,
-                AutoSize = true
+                AutoSize = true,
+                TabIndex = 0,
+                TabStop = false
             };
 
-            _btnCheckUpdates = CreateActionButton(18);
+            _btnCheckUpdates = CreateActionButton(0);
             _btnCheckUpdates.Click += async (_, _) =>
             {
                 _userHasInteracted = true;
                 await CheckForUpdatesAsync(announceWhenUpToDate: true);
             };
 
-            _btnInstall = CreateActionButton(19);
+            _btnInstall = CreateActionButton(1);
             _btnInstall.Click += async (_, _) =>
             {
                 _userHasInteracted = true;
                 await InstallOrUpdateFromGitHubAsync();
             };
 
-            _btnInstallZip = CreateActionButton(20);
+            _btnInstallZip = CreateActionButton(2);
             _btnInstallZip.Click += async (_, _) =>
             {
                 _userHasInteracted = true;
                 await InstallFromLocalZipAsync();
             };
 
-            _btnReleaseNotes = CreateActionButton(21);
-            _btnReleaseNotes.Enabled = false;
-            _btnReleaseNotes.Click += (_, _) =>
-            {
-                _userHasInteracted = true;
-                ShowReleaseNotesDialog(_btnReleaseNotes);
-            };
-
-            _btnUninstall = CreateActionButton(22);
+            _btnUninstall = CreateActionButton(3);
             _btnUninstall.Click += async (_, _) =>
             {
                 _userHasInteracted = true;
                 await UninstallModAsync();
             };
 
-            _btnLaunch = CreateActionButton(23);
+            _btnLaunch = CreateActionButton(4);
             _btnLaunch.Click += (_, _) =>
             {
                 _userHasInteracted = true;
@@ -399,7 +409,7 @@ namespace MilkiDeliveryAccess.Installer
 
             actionFlow.Controls.AddRange(new Control[]
             {
-                _btnCheckUpdates, _btnInstall, _btnInstallZip, _btnReleaseNotes, _btnUninstall, _btnLaunch
+                _btnCheckUpdates, _btnInstall, _btnInstallZip, _btnUninstall, _btnLaunch
             });
             _grpActions.Controls.Add(actionFlow);
             root.Controls.Add(_grpActions, 0, 5);
@@ -409,7 +419,9 @@ namespace MilkiDeliveryAccess.Installer
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 3
+                RowCount = 3,
+                TabIndex = 6,
+                TabStop = false
             };
             bottomPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             bottomPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -423,6 +435,8 @@ namespace MilkiDeliveryAccess.Installer
                 Value = 0,
                 Height = 22,
                 Margin = new Padding(0, 0, 0, 4),
+                TabIndex = 0,
+                TabStop = false,
                 AccessibleRole = AccessibleRole.ProgressBar
             };
 
@@ -430,6 +444,8 @@ namespace MilkiDeliveryAccess.Installer
             {
                 AutoSize = true,
                 Margin = new Padding(0, 0, 0, 6),
+                TabIndex = 1,
+                TabStop = false,
                 AccessibleRole = AccessibleRole.StaticText
             };
 
@@ -437,7 +453,8 @@ namespace MilkiDeliveryAccess.Installer
             {
                 Dock = DockStyle.Fill,
                 Padding = new Padding(8, 4, 8, 8),
-                TabIndex = 24
+                TabIndex = 2,
+                TabStop = false
             };
             _txtLog = new TextBox
             {
@@ -446,7 +463,7 @@ namespace MilkiDeliveryAccess.Installer
                 ScrollBars = ScrollBars.Vertical,
                 Dock = DockStyle.Fill,
                 TabStop = true,
-                TabIndex = 25,
+                TabIndex = 0,
                 BackColor = SystemColors.Window
             };
             _grpLog.Controls.Add(_txtLog);
@@ -463,7 +480,7 @@ namespace MilkiDeliveryAccess.Installer
             {
                 _cmbLanguage, _btnHelp, _cmbEdition, _cmbDetected, _btnDetect,
                 _txtGamePath, _btnBrowse, _btnViewFullNotes, _chkKeepConfig, _chkRemoveBepInEx,
-                _btnCheckUpdates, _btnInstall, _btnInstallZip, _btnReleaseNotes,
+                _btnCheckUpdates, _btnInstall, _btnInstallZip,
                 _btnUninstall, _btnLaunch
             };
 
@@ -579,8 +596,10 @@ namespace MilkiDeliveryAccess.Installer
 
             _grpWhatsNew.Text = _ui.WhatsNewGroupTitle.Replace("&", "&&");
             _grpWhatsNew.AccessibleName = _ui.WhatsNewGroupTitle;
-            _txtWhatsNew.AccessibleName = _ui.WhatsNewGroupTitle;
-            _txtWhatsNew.AccessibleDescription = _ui.WhatsNewSummaryLabel;
+            _txtWhatsNew.AccessibleName = _ui.WhatsNewSummaryLabel;
+            _txtWhatsNew.AccessibleDescription = _ui.Bi(
+                "Formatted summary of the latest release. Use arrow keys to read line by line.",
+                "สรุปรายละเอียดเวอร์ชันล่าสุดแบบจัดรูปแบบ ใช้ปุ่มลูกศรเพื่ออ่านทีละบรรทัด");
             _btnViewFullNotes.Text = _ui.BtnViewFullNotes;
             _btnViewFullNotes.AccessibleName = _ui.T("installer.btn.view_full_notes");
 
@@ -592,7 +611,6 @@ namespace MilkiDeliveryAccess.Installer
             _btnCheckUpdates.Text = _ui.BtnCheckUpdates;
             _btnInstall.Text = _ui.BtnInstall;
             _btnInstallZip.Text = _ui.BtnInstallZip;
-            _btnReleaseNotes.Text = _ui.BtnReleaseNotes;
             _btnUninstall.Text = _ui.BtnUninstall;
             _btnLaunch.Text = _ui.BtnLaunch;
 
@@ -663,8 +681,6 @@ namespace MilkiDeliveryAccess.Installer
                     if (shouldFocusWhatsNew && !_userHasInteracted && !_isBusy && Visible && ContainsFocus)
                     {
                         FocusGuard.RestoreFocusSafely(this, _txtWhatsNew, _txtGamePath);
-                        _txtWhatsNew.SelectionStart = 0;
-                        _txtWhatsNew.SelectionLength = 0;
                     }
 
                     SetStatus(statusMsg, speak: shouldFocusWhatsNew && !_speech.IsScreenReaderBackend, interrupt: false);
@@ -887,7 +903,6 @@ namespace MilkiDeliveryAccess.Installer
                 bool editionSupported = SelectedEdition == GameEdition.Demo;
                 _btnInstall.Enabled = validDir && editionSupported;
                 _btnInstallZip.Enabled = validDir;
-                _btnReleaseNotes.Enabled = _latestRelease != null;
                 _btnViewFullNotes.Enabled = _latestRelease != null;
                 _btnUninstall.Enabled = validDir && (manifest != null || hasBepInEx ||
                     Directory.Exists(Path.Combine(gameDir, ModInstallerEngine.PluginRelativeFolder)));
@@ -1012,11 +1027,6 @@ namespace MilkiDeliveryAccess.Installer
                         ? (Control)_txtWhatsNew
                         : (returnTarget ?? _btnCheckUpdates);
                     EndBusy(preferred, finalStatus, speakFinal);
-                    if (updateAvailable && ReferenceEquals(FocusGuard.GetDeepestActiveControl(this), _txtWhatsNew))
-                    {
-                        _txtWhatsNew.SelectionStart = 0;
-                        _txtWhatsNew.SelectionLength = 0;
-                    }
                 }
             }
         }
@@ -1283,7 +1293,7 @@ namespace MilkiDeliveryAccess.Installer
             FocusGuard.RunModalWithFocusRestore(
                 this,
                 () => dlg.ShowDialog(this),
-                fallback: explicitReturnTarget ?? _btnReleaseNotes,
+                fallback: explicitReturnTarget ?? _btnViewFullNotes,
                 explicitReturnTarget: explicitReturnTarget);
         }
 

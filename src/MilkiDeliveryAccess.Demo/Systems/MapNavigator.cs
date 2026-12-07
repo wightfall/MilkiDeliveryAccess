@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using MilkiDeliveryAccess.Core.Help;
 using MilkiDeliveryAccess.Core.Localization;
+using MilkiDeliveryAccess.Core.Navigation;
 using MilkiDeliveryAccess.Core.Settings;
 using MilkiDeliveryAccess.Core.Speech;
 using MilkiDeliveryAccess.Demo.Audio;
@@ -25,7 +26,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private readonly ModSettingsData _settings;
 
         private readonly List<MapPoint> _points = new List<MapPoint>();
+        private readonly FirstLetterNavigator _firstLetter = new FirstLetterNavigator();
         private int _index;
+
+        public void ResetFirstLetter() => _firstLetter.Reset();
 
         public MapNavigator(
             PrismSpeechService speech,
@@ -41,6 +45,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         public void OnOpened()
         {
+            _firstLetter.Reset();
             RebuildPoints();
             if (_points.Count == 0) return;
 
@@ -74,6 +79,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Down || input.Right || input.Tab)
             {
+                _firstLetter.Reset();
                 int next = NavigationHelper.StepIndex(_index, +1, _points.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
                 if (hitBoundary && next == _index)
                 {
@@ -88,6 +94,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Up || input.Left || input.ShiftTab)
             {
+                _firstLetter.Reset();
                 int prev = NavigationHelper.StepIndex(_index, -1, _points.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
                 if (hitBoundary && prev == _index)
                 {
@@ -102,6 +109,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Home)
             {
+                _firstLetter.Reset();
                 if (_index == 0)
                 {
                     _audio.PlayModCue(ModAudioCue.UiBoundary);
@@ -114,6 +122,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.End)
             {
+                _firstLetter.Reset();
                 int last = _points.Count - 1;
                 if (_index == last)
                 {
@@ -127,7 +136,28 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Confirm)
             {
+                _firstLetter.Reset();
                 TryTravelToSelected();
+                return;
+            }
+
+            if (_settings.FirstLetterNavigation && input.HasTypedText)
+            {
+                var labels = new List<string>(_points.Count);
+                for (int i = 0; i < _points.Count; i++)
+                {
+                    var pData = Database.World.GetLocationData(_points[i].LocationId);
+                    string label = pData != null && pData.IsVisited
+                        ? _loc.TranslateGameText(pData.DataObject.DisplayName)
+                        : _loc.TranslateGameText("Undiscovered");
+                    labels.Add(label);
+                }
+
+                if (FirstLetterHelper.TryHandle(_firstLetter, input, labels, _index, _settings, _loc, _audio, _speech, out int matched))
+                {
+                    _index = matched;
+                    SelectAndAnnounce();
+                }
             }
         }
 
@@ -214,6 +244,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         roadDetail = $"{roadDetail}, {_loc.TranslateGameText("Slow")}";
                     }
                     parts.Add(reqState);
+                    if (_settings.AnnounceVisualCues && ProgressData.IsPathBlocked(TripManager.CurrentLocationId, pt.LocationId))
+                    {
+                        parts.Add(_loc.T("mod.visual.broken_path"));
+                    }
                     parts.Add(roadDetail);
                 }
             }
@@ -238,12 +272,15 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (DeliveriesManager.HasDelivery(pt.LocationId) && DayNightManager.DayState != EDayState.Night)
             {
                 var deliv = DeliveriesManager.GetDeliveryInfo(pt.LocationId);
-                parts.Add(_loc.TranslateGameText($"Deliver {deliv.MilkCount} fresh milk"));
+                string delivText = _loc.TranslateGameText($"Deliver {deliv.MilkCount} fresh milk");
+                parts.Add(_settings.AnnounceVisualCues
+                    ? $"{_loc.T("mod.visual.delivery_ready")}, {delivText}"
+                    : delivText);
             }
 
             if (QuestsManager.IsQuestActionAtLocation(pt.LocationId) && DayNightManager.DayState != EDayState.Night)
             {
-                parts.Add(_loc.TranslateGameText("Has an ongoing quest"));
+                parts.Add(GetLocationQuestCueText(pt.LocationId));
             }
 
             // Pickable resources & utilities when revealed
@@ -312,6 +349,32 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             UIManager.Map.SelectDestination(pt.LocationId);
             _audio.RunWithCueFallback(() => UIManager.Map.ConfirmDestination(), ModAudioCue.UiActivate);
+        }
+
+        private string GetLocationQuestCueText(ELocationId locationId)
+        {
+            if (_settings.AnnounceVisualCues && GameReflection.HasMultiSceneSingleton<QuestsManager>())
+            {
+                var qMgr = GameReflection.GetMultiSceneSingleton<QuestsManager>();
+                var quests = GameReflection.GetField<Quest[]>(GameReflection.QuestsManager_Quests, qMgr);
+                if (quests != null)
+                {
+                    bool hasAvailable = false;
+                    bool hasOngoing = false;
+                    for (int i = 0; i < quests.Length; i++)
+                    {
+                        var q = quests[i];
+                        if (q == null || !q.IsActive || !q.IsQuestActionAtLocation(locationId)) continue;
+                        if (q.Status == EQuestStatus.Available) hasAvailable = true;
+                        else if (q.Status == EQuestStatus.Ongoing) hasOngoing = true;
+                    }
+
+                    if (hasOngoing) return _loc.T("mod.visual.quest_complete_ready");
+                    if (hasAvailable) return _loc.T("mod.visual.quest_available");
+                }
+            }
+
+            return _loc.TranslateGameText("Has an ongoing quest");
         }
     }
 }

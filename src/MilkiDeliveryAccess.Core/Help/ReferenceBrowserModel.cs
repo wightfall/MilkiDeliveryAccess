@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using MilkiDeliveryAccess.Core.Localization;
+using MilkiDeliveryAccess.Core.Navigation;
 using MilkiDeliveryAccess.Core.Text;
 
 namespace MilkiDeliveryAccess.Core.Help
@@ -305,6 +306,94 @@ namespace MilkiDeliveryAccess.Core.Help
         }
 
         /// <summary>
+        /// Jumps to the next matching group heading or entry whose localized title/label starts with
+        /// <paramref name="query"/> using <see cref="FirstLetterNavigator"/>. Respects <see cref="WrapNavigation"/>
+        /// and updates <see cref="LastWrapped"/> and <see cref="LastHitBoundary"/>.
+        /// </summary>
+        public BrowserMoveResult FindFirstLetter(string query, LocalizationManager loc, bool cycleFromNext = true)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+
+            var labels = new List<string>();
+            var nodeGroups = new List<int>();
+            var nodeEntries = new List<int>();
+            int currentFlatIndex = -1;
+
+            for (int g = 0; g < _groups.Count; g++)
+            {
+                if (g == _groupIndex && _entryIndex == -1)
+                {
+                    currentFlatIndex = labels.Count;
+                }
+                labels.Add(loc.T(_groups[g].TitleKey));
+                nodeGroups.Add(g);
+                nodeEntries.Add(-1);
+
+                var entries = _groups[g].Entries;
+                for (int e = 0; e < entries.Count; e++)
+                {
+                    if (g == _groupIndex && e == _entryIndex)
+                    {
+                        currentFlatIndex = labels.Count;
+                    }
+                    labels.Add(loc.T(entries[e].LabelKey));
+                    nodeGroups.Add(g);
+                    nodeEntries.Add(e);
+                }
+            }
+
+            FirstLetterMatchResult match = FirstLetterNavigator.FindMatch(
+                labels,
+                currentFlatIndex,
+                query,
+                cycleFromNext,
+                WrapNavigation);
+
+            if (match.Matched)
+            {
+                int prevGroup = _groupIndex;
+                int prevEntry = _entryIndex;
+                _groupIndex = nodeGroups[match.Index];
+                _entryIndex = nodeEntries[match.Index];
+                LastWrapped = match.Wrapped;
+                LastHitBoundary = false;
+
+                bool moved = _groupIndex != prevGroup || _entryIndex != prevEntry;
+                bool changedGroup = _groupIndex != prevGroup;
+                return new BrowserMoveResult(
+                    FormatCurrentAnnouncement(loc),
+                    moved: moved,
+                    hitBoundary: false,
+                    changedGroup: changedGroup,
+                    wrapped: match.Wrapped);
+            }
+
+            if (match.HitBoundary)
+            {
+                LastWrapped = false;
+                LastHitBoundary = true;
+                return new BrowserMoveResult(
+                    FormatCurrentAnnouncement(loc),
+                    moved: false,
+                    hitBoundary: true,
+                    changedGroup: false,
+                    wrapped: false);
+            }
+
+            LastWrapped = false;
+            LastHitBoundary = false;
+            string noMatchAnnouncement = match.Query.Length > 0
+                ? TextSanitizer.NormalizeForSpeech(loc.T("mod.first_letter.no_match", match.Query), loc.CurrentLanguage)
+                : string.Empty;
+            return new BrowserMoveResult(
+                noMatchAnnouncement,
+                moved: false,
+                hitBoundary: false,
+                changedGroup: false,
+                wrapped: false);
+        }
+
+        /// <summary>
         /// Enter:
         /// - On a Group Heading: re-announces the group heading plus a hint to press Down arrow.
         /// - On a sound cue item: invokes <paramref name="onPlayCue"/>; returns localized "Playing &lt;cue&gt;" when
@@ -545,6 +634,7 @@ namespace MilkiDeliveryAccess.Core.Help
                     new[]
                     {
                         new ReferenceEntry("key.menu_nav", "key.menu_nav.label", "key.menu_nav.desc"),
+                        new ReferenceEntry("key.first_letter", "key.first_letter.label", "key.first_letter.desc"),
                         new ReferenceEntry("key.menu_activate", "key.menu_activate.label", "key.menu_activate.desc"),
                         new ReferenceEntry("key.menu_tabs", "key.menu_tabs.label", "key.menu_tabs.desc"),
                         new ReferenceEntry("key.menu_pages", "key.menu_pages.label", "key.menu_pages.desc"),

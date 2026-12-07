@@ -263,6 +263,91 @@ namespace MilkiDeliveryAccess.Core.Navigation
         }
 
         /// <summary>
+        /// Jumps to the next matching filtered target whose displayed name (or type fallback) starts with
+        /// <paramref name="query"/> using <see cref="FirstLetterNavigator"/>. Respects <see cref="WrapNavigation"/>
+        /// and updates <see cref="LastWrapped"/> and <see cref="LastHitBoundary"/>.
+        /// </summary>
+        public ScannerMoveResult FindFirstLetter(string query, LocalizationManager loc, bool cycleFromNext = true)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+
+            if (_filteredEntries.Count == 0)
+            {
+                LastWrapped = false;
+                LastHitBoundary = true;
+                return new ScannerMoveResult(
+                    FormatEmptyCategory(loc),
+                    null,
+                    ActiveCategory,
+                    moved: false,
+                    hitBoundary: true);
+            }
+
+            var labels = new List<string>(_filteredEntries.Count);
+            for (int i = 0; i < _filteredEntries.Count; i++)
+            {
+                ScannerEntry entry = _filteredEntries[i];
+                string cleanName = TextSanitizer.NormalizeForSpeech(entry.Name, loc.CurrentLanguage);
+                if (cleanName.Length > 0)
+                {
+                    labels.Add(cleanName);
+                }
+                else
+                {
+                    labels.Add(TextSanitizer.NormalizeForSpeech(entry.TypeLabel, loc.CurrentLanguage));
+                }
+            }
+
+            FirstLetterMatchResult match = FirstLetterNavigator.FindMatch(
+                labels,
+                _currentIndex,
+                query,
+                cycleFromNext,
+                WrapNavigation);
+
+            if (match.Matched)
+            {
+                bool moved = _currentIndex != match.Index;
+                _currentIndex = match.Index;
+                LastWrapped = match.Wrapped;
+                LastHitBoundary = false;
+                return new ScannerMoveResult(
+                    FormatCurrentAnnouncement(loc),
+                    CurrentEntry,
+                    ActiveCategory,
+                    moved: moved,
+                    hitBoundary: false,
+                    wrapped: match.Wrapped);
+            }
+
+            if (match.HitBoundary)
+            {
+                LastWrapped = false;
+                LastHitBoundary = true;
+                return new ScannerMoveResult(
+                    FormatCurrentAnnouncement(loc),
+                    CurrentEntry,
+                    ActiveCategory,
+                    moved: false,
+                    hitBoundary: true,
+                    wrapped: false);
+            }
+
+            LastWrapped = false;
+            LastHitBoundary = false;
+            string noMatchAnnouncement = match.Query.Length > 0
+                ? TextSanitizer.NormalizeForSpeech(loc.T("mod.first_letter.no_match", match.Query), loc.CurrentLanguage)
+                : string.Empty;
+            return new ScannerMoveResult(
+                noMatchAnnouncement,
+                CurrentEntry,
+                ActiveCategory,
+                moved: false,
+                hitBoundary: false,
+                wrapped: false);
+        }
+
+        /// <summary>
         /// Produces a concise localized summary of all objects in the active category.
         /// Uses singular phrasing for 1 object without a redundant "Nearest:" prefix,
         /// and highlights the nearest object when multiple objects are present.

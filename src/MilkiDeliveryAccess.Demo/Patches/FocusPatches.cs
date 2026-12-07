@@ -1,4 +1,7 @@
+using System;
+using BepInEx.Logging;
 using HarmonyLib;
+using MilkiDeliveryAccess.Core.Diagnostics;
 using MilkiDeliveryAccess.Core.Speech;
 using MilkiDeliveryAccess.Demo.Reflection;
 using MilkiDeliveryAccess.Demo.Systems;
@@ -13,132 +16,199 @@ namespace MilkiDeliveryAccess.Demo.Patches
     /// - Prevents ButtonToggle (92 instances) and DropdownAutoscroller from clearing EventSystem selection.
     /// - Restores default selection on MenuPanelMain.Open() (unless TEMP_LettersManager is active).
     /// - Prevents InputSystemUIInputModule from double-processing Arrows/Submit/Cancel alongside mod controllers.
-    /// - Blocks OnUISubmit, OnUICancel, OnPlayerInventory (I), and OnPlayerMap (M) when overlays/modals are open
-    ///   or when the window is unfocused (Steam Overlay / Alt-Tab safety).
+    /// - Blocks OnUISubmit, OnUICancel, OnPlayerInventory (I), and OnPlayerMap (M) when overlays/modals are open,
+    ///   when typing inside a menu with FirstLetterNavigation enabled, or when the window is unfocused.
+    /// Every hook is registered individually via <see cref="ResilientPatcher"/> and wrapped in try/catch.
     /// </summary>
     internal static class FocusPatches
     {
-        [HarmonyPatch(typeof(ButtonToggle), nameof(ButtonToggle.OnSelect))]
-        [HarmonyPrefix]
+        private const string Group = "FocusPatches";
+
+        internal static void Register(Harmony harmony, PatchHealthReport report, ManualLogSource? logger)
+        {
+            Type self = typeof(FocusPatches);
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "ButtonToggle_OnSelect", "ButtonToggle", "OnSelect", self, prefixMethodName: nameof(ButtonToggle_OnSelect_Prefix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "DropdownAutoscroller_OnSelect", "DropdownAutoscroller", "OnSelect", self, prefixMethodName: nameof(DropdownAutoscroller_OnSelect_Prefix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "MenuPanelMain_Open", "MenuPanelMain", "Open", self, postfixMethodName: nameof(MenuPanelMain_Open_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "InputsManager_RefreshMenuActions", "InputsManager", "RefreshMenuActions", self, postfixMethodName: nameof(InputsManager_RefreshMenuActions_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "InputsManager_OnUISubmit", "InputsManager", "OnUISubmit", self, prefixMethodName: nameof(InputsManager_OnUISubmit_Prefix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "InputsManager_OnUICancel", "InputsManager", "OnUICancel", self, prefixMethodName: nameof(InputsManager_OnUICancel_Prefix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "InputsManager_OnPlayerInventory", "InputsManager", "OnPlayerInventory", self, prefixMethodName: nameof(InputsManager_OnPlayerInventory_Prefix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "InputsManager_OnPlayerMap", "InputsManager", "OnPlayerMap", self, prefixMethodName: nameof(InputsManager_OnPlayerMap_Prefix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "SaveReset_Open", "SaveReset", "Open", self, postfixMethodName: nameof(SaveReset_Open_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "SaveReset_Close", "SaveReset", "Close", self, postfixMethodName: nameof(SaveReset_Close_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "SaveReset_OnButtonYesClicked", "SaveReset", "OnButtonYesClicked", self, postfixMethodName: nameof(SaveReset_OnButtonYesClicked_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "FarmFoodSlot_OnInputMouseClick", "FarmFoodSlot", "OnInputMouseClick", self, prefixMethodName: nameof(FarmFoodSlot_OnInputMouseClick_Prefix));
+        }
+
         private static bool ButtonToggle_OnSelect_Prefix()
         {
             // Skip WaitAndDeselect() so keyboard/controller focus is never cleared
             return false;
         }
 
-        [HarmonyPatch(typeof(DropdownAutoscroller), nameof(DropdownAutoscroller.OnSelect))]
-        [HarmonyPrefix]
         private static bool DropdownAutoscroller_OnSelect_Prefix()
         {
             // Skip WaitAndDeselect() so TMP_Dropdown keeps focus
             return false;
         }
 
-        [HarmonyPatch(typeof(MenuPanelMain), nameof(MenuPanelMain.Open))]
-        [HarmonyPostfix]
         private static void MenuPanelMain_Open_Postfix()
         {
-            if (Singleton<TEMP_LettersManager>.HasInstance && TEMP_LettersManager.IsActive)
+            try
             {
-                return;
+                if (Singleton<TEMP_LettersManager>.HasInstance && TEMP_LettersManager.IsActive)
+                {
+                    return;
+                }
+                // Set EventSystem focus silently; OnScreenTransition -> FocusManager.OnScreenChanged
+                // owns the single "Main Menu. Play, button, 1 of 5" announcement so Escape never double-speaks.
+                MilkiDeliveryAccessPlugin.Instance?.FocusManager?.EnsureMainMenuFocus(announce: false);
             }
-            // Set EventSystem focus silently; OnScreenTransition -> FocusManager.OnScreenChanged
-            // owns the single "Main Menu. Play, button, 1 of 5" announcement so Escape never double-speaks.
-            MilkiDeliveryAccessPlugin.Instance?.FocusManager?.EnsureMainMenuFocus(announce: false);
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("MenuPanelMain.Open", ex);
+            }
         }
 
-        [HarmonyPatch(typeof(InputsManager), "RefreshMenuActions")]
-        [HarmonyPostfix]
         private static void InputsManager_RefreshMenuActions_Postfix()
         {
-            // Keep EventSystem visual selection intact while preventing InputSystemUIInputModule
-            // from double-processing Arrows/Submit/Cancel alongside FocusManager and MenuAccessibilityController.
-            if (EventSystem.current != null)
+            try
             {
-                EventSystem.current.sendNavigationEvents = false;
+                // Keep EventSystem visual selection intact while preventing InputSystemUIInputModule
+                // from double-processing Arrows/Submit/Cancel alongside FocusManager and MenuAccessibilityController.
+                if (EventSystem.current != null)
+                {
+                    EventSystem.current.sendNavigationEvents = false;
+                }
+            }
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("InputsManager.RefreshMenuActions", ex);
             }
         }
 
-        [HarmonyPatch(typeof(InputsManager), nameof(InputsManager.OnUISubmit))]
-        [HarmonyPrefix]
         private static bool InputsManager_OnUISubmit_Prefix(InputAction.CallbackContext context)
         {
-            if (!Application.isFocused) return false;
-            var plugin = MilkiDeliveryAccessPlugin.Instance;
-            if (plugin != null && plugin.IsAnyModOverlayOpen)
+            try
             {
-                return false;
+                if (!Application.isFocused) return false;
+                var plugin = MilkiDeliveryAccessPlugin.Instance;
+                if (plugin != null && plugin.IsAnyModOverlayOpen)
+                {
+                    return false;
+                }
+                return true;
             }
-            return true;
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("InputsManager.OnUISubmit", ex);
+                return true;
+            }
         }
 
-        [HarmonyPatch(typeof(InputsManager), nameof(InputsManager.OnUICancel))]
-        [HarmonyPrefix]
         private static bool InputsManager_OnUICancel_Prefix(InputAction.CallbackContext context)
         {
-            if (!Application.isFocused) return false;
-            var plugin = MilkiDeliveryAccessPlugin.Instance;
-            if (plugin == null) return true;
-
-            if (ShouldBlockGameCancel(plugin))
+            try
             {
-                return false;
+                if (!Application.isFocused) return false;
+                var plugin = MilkiDeliveryAccessPlugin.Instance;
+                if (plugin == null) return true;
+
+                return !ShouldBlockGameCancel(plugin);
             }
-            return true;
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("InputsManager.OnUICancel", ex);
+                return true;
+            }
         }
 
-        [HarmonyPatch(typeof(InputsManager), nameof(InputsManager.OnPlayerInventory))]
-        [HarmonyPrefix]
         private static bool InputsManager_OnPlayerInventory_Prefix(InputAction.CallbackContext context)
         {
-            return !ShouldBlockHudHotkeys();
+            try
+            {
+                return !ShouldBlockHudHotkeys();
+            }
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("InputsManager.OnPlayerInventory", ex);
+                return true;
+            }
         }
 
-        [HarmonyPatch(typeof(InputsManager), nameof(InputsManager.OnPlayerMap))]
-        [HarmonyPrefix]
         private static bool InputsManager_OnPlayerMap_Prefix(InputAction.CallbackContext context)
         {
-            return !ShouldBlockHudHotkeys();
+            try
+            {
+                return !ShouldBlockHudHotkeys();
+            }
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("InputsManager.OnPlayerMap", ex);
+                return true;
+            }
         }
 
-        [HarmonyPatch(typeof(SaveReset), "Open")]
-        [HarmonyPostfix]
         private static void SaveReset_Open_Postfix()
         {
-            ScreenDetector.IsSaveResetOpen = true;
-            MilkiDeliveryAccessPlugin.LogDebug("SaveReset opened.");
+            try
+            {
+                ScreenDetector.IsSaveResetOpen = true;
+                MilkiDeliveryAccessPlugin.LogDebug("SaveReset opened.");
+            }
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("SaveReset.Open", ex);
+            }
         }
 
-        [HarmonyPatch(typeof(SaveReset), "Close")]
-        [HarmonyPostfix]
         private static void SaveReset_Close_Postfix()
         {
-            ScreenDetector.IsSaveResetOpen = false;
-            MilkiDeliveryAccessPlugin.LogDebug("SaveReset closed.");
+            try
+            {
+                ScreenDetector.IsSaveResetOpen = false;
+                MilkiDeliveryAccessPlugin.LogDebug("SaveReset closed.");
+            }
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("SaveReset.Close", ex);
+            }
         }
 
-        [HarmonyPatch(typeof(SaveReset), nameof(SaveReset.OnButtonYesClicked))]
-        [HarmonyPostfix]
         private static void SaveReset_OnButtonYesClicked_Postfix(SaveReset __instance)
         {
-            bool isSure = GameReflection.GetBool(GameReflection.SaveReset_IsSure, __instance, false);
-            if (isSure)
+            try
             {
-                var plugin = MilkiDeliveryAccessPlugin.Instance;
-                plugin?.SpeakModKey("mod.ui.save_reset_step2", SpeechPriority.High);
+                bool isSure = GameReflection.GetBool(GameReflection.SaveReset_IsSure, __instance, false);
+                if (isSure)
+                {
+                    var plugin = MilkiDeliveryAccessPlugin.Instance;
+                    plugin?.SpeakModKey("mod.ui.save_reset_step2", SpeechPriority.High);
+                }
+            }
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("SaveReset.OnButtonYesClicked", ex);
             }
         }
 
-        [HarmonyPatch(typeof(FarmFoodSlot), nameof(FarmFoodSlot.OnInputMouseClick))]
-        [HarmonyPrefix]
         private static bool FarmFoodSlot_OnInputMouseClick_Prefix()
         {
-            // Don't auto-close food selection panel while keyboard food selection is active
-            if (MilkiDeliveryAccessPlugin.Instance?.IsSelectingCowFood ?? false)
+            try
             {
-                return false;
+                // Don't auto-close food selection panel while keyboard food selection is active
+                if (MilkiDeliveryAccessPlugin.Instance?.IsSelectingCowFood ?? false)
+                {
+                    return false;
+                }
+                return true;
             }
-            return true;
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("FarmFoodSlot.OnInputMouseClick", ex);
+                return true;
+            }
         }
 
         private static bool ShouldBlockGameCancel(MilkiDeliveryAccessPlugin plugin)
@@ -204,6 +274,16 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 || plugin.IsSelectingCowFood
                 || (Singleton<TEMP_LettersManager>.HasInstance && TEMP_LettersManager.IsActive)
                 || (Singleton<DayNightManager>.HasInstance && DayNightManager.IsSleeping))
+            {
+                return true;
+            }
+
+            // While inside any game menu with FirstLetterNavigation enabled, typing 'I' or 'M'
+            // (or Thai keys mapped to physical I/M) must search the list instead of closing/switching menus.
+            if (plugin.Settings != null
+                && plugin.Settings.FirstLetterNavigation
+                && Singleton<UIManager>.HasInstance
+                && UIManager.IsAnyMenuOpened)
             {
                 return true;
             }

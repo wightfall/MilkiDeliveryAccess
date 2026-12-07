@@ -1,8 +1,10 @@
 using System;
 using MilkiDeliveryAccess.Core.Help;
 using MilkiDeliveryAccess.Core.Localization;
+using MilkiDeliveryAccess.Core.Navigation;
 using MilkiDeliveryAccess.Core.Settings;
 using MilkiDeliveryAccess.Core.Speech;
+using MilkiDeliveryAccess.Core.Text;
 using MilkiDeliveryAccess.Demo.Audio;
 using MilkiDeliveryAccess.Demo.Input;
 using UnityEngine;
@@ -24,6 +26,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private readonly Action<string> _onLanguageChangedPersist;
         private readonly Action<GameObject?, bool>? _onRestoreFocus;
         private readonly ReferenceBrowserModel _model = new ReferenceBrowserModel();
+        private readonly FirstLetterNavigator _firstLetter = new FirstLetterNavigator();
 
         private float _savedTimeScale = 1f;
         private GameObject? _savedSelectedObject;
@@ -150,18 +153,21 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.PageDown || input.TabNext)
             {
+                _firstLetter.Reset();
                 EmitMoveResult(_model.NextGroup(_loc));
                 return true;
             }
 
             if (input.PageUp || input.TabPrev)
             {
+                _firstLetter.Reset();
                 EmitMoveResult(_model.PreviousGroup(_loc));
                 return true;
             }
 
             if (input.Home)
             {
+                _firstLetter.Reset();
                 var res = _model.First(_loc);
                 EmitMoveResult(res, playBoundaryIfNotMoved: true);
                 return true;
@@ -169,6 +175,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.End)
             {
+                _firstLetter.Reset();
                 var res = _model.Last(_loc);
                 EmitMoveResult(res, playBoundaryIfNotMoved: true);
                 return true;
@@ -176,18 +183,21 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Down || input.Right || input.Tab)
             {
+                _firstLetter.Reset();
                 EmitMoveResult(_model.MoveNext(_loc));
                 return true;
             }
 
             if (input.Up || input.Left || input.ShiftTab)
             {
+                _firstLetter.Reset();
                 EmitMoveResult(_model.MovePrevious(_loc));
                 return true;
             }
 
             if (input.Confirm)
             {
+                _firstLetter.Reset();
                 string msg = _model.Activate(
                     _loc,
                     cue => _audio.PlayReferenceCue(cue),
@@ -200,11 +210,33 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return true;
             }
 
+            if (_settings.FirstLetterNavigation && input.HasTypedText)
+            {
+                BrowserMoveResult? lastResult = null;
+                string lastQuery = string.Empty;
+                var chars = input.TypedChars;
+                for (int i = 0; i < chars.Count; i++)
+                {
+                    if (_firstLetter.TryProcessCharacter(chars[i], out string query, out bool cycleFromNext))
+                    {
+                        lastQuery = query;
+                        lastResult = _model.FindFirstLetter(query, _loc, cycleFromNext);
+                    }
+                }
+
+                if (lastResult.HasValue)
+                {
+                    EmitFirstLetterResult(lastResult.Value, lastQuery);
+                }
+                return true;
+            }
+
             return true;
         }
 
         public void ForceCloseOnTeardown()
         {
+            _firstLetter.Reset();
             if (_model.IsOpen)
             {
                 _audio.StopPreview();
@@ -239,8 +271,40 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
         }
 
+        private void EmitFirstLetterResult(BrowserMoveResult res, string query)
+        {
+            string expectedNoMatch = query.Length > 0
+                ? TextSanitizer.NormalizeForSpeech(_loc.T("mod.first_letter.no_match", query), _loc.CurrentLanguage)
+                : string.Empty;
+            bool isNoMatch = !res.Moved && !res.HitBoundary && !res.Wrapped
+                && expectedNoMatch.Length > 0
+                && string.Equals(res.Announcement, expectedNoMatch, StringComparison.Ordinal);
+
+            if (res.Wrapped)
+            {
+                _audio.PlayModCue(ModAudioCue.UiWrap);
+            }
+            else if (res.HitBoundary || isNoMatch)
+            {
+                _audio.PlayModCue(ModAudioCue.UiBoundary);
+            }
+
+            if (res.HitBoundary && !res.Moved)
+            {
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(res.Announcement))
+            {
+                _speech.Enqueue(
+                    res.Announcement,
+                    _settings.InterruptOnNavigation ? SpeechPriority.Interrupt : SpeechPriority.Queued);
+            }
+        }
+
         private void OpenBrowser()
         {
+            _firstLetter.Reset();
             SyncSettings();
             _savedTimeScale = Time.timeScale;
             _savedSelectedObject = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
@@ -254,6 +318,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         private void CloseBrowser(bool announce)
         {
+            _firstLetter.Reset();
             _audio.StopPreview();
             string msg = _model.Close(_loc);
             Time.timeScale = _savedTimeScale;

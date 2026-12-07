@@ -1,11 +1,13 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using BepInEx;
 using BepInEx.Logging;
 using HarmonyLib;
 using MilkiDeliveryAccess.Core;
+using MilkiDeliveryAccess.Core.Diagnostics;
 using MilkiDeliveryAccess.Core.Help;
 using MilkiDeliveryAccess.Core.Localization;
 using MilkiDeliveryAccess.Core.Settings;
@@ -24,15 +26,30 @@ namespace MilkiDeliveryAccess.Demo
     [BepInPlugin(ModInfo.DemoPluginGuid, ModInfo.DemoPluginName, ModInfo.Version)]
     public sealed class MilkiDeliveryAccessPlugin : BaseUnityPlugin
     {
+        private const int SubsystemFailurePauseThreshold = 5;
+        private const float SubsystemErrorLogThrottleSeconds = 5f;
+
+        private sealed class SubsystemFaultState
+        {
+            public int ConsecutiveErrors;
+            public bool Paused;
+            public float LastLogTime = -999f;
+        }
+
         internal static MilkiDeliveryAccessPlugin? Instance { get; private set; }
         internal static ManualLogSource? Log { get; private set; }
 
         internal PrismSpeechService Speech { get; private set; } = null!;
         internal LocalizationManager Loc { get; private set; } = null!;
         internal ModSettingsData Settings { get; private set; } = null!;
+        internal PatchHealthReport PatchHealth { get; private set; } = new PatchHealthReport();
         internal AudioBeaconSystem? Audio { get; private set; }
         internal FocusManager? FocusManager { get; private set; }
         internal MessageBufferController? MessageBuffer { get; private set; }
+
+        private readonly Dictionary<string, SubsystemFaultState> _subsystemFaults =
+            new Dictionary<string, SubsystemFaultState>(StringComparer.Ordinal);
+        private bool _announcedSubsystemError;
 
         private Harmony? _harmony;
         private ModConfigStore _configStore = null!;
@@ -79,7 +96,7 @@ namespace MilkiDeliveryAccess.Demo
             Instance = this;
             Log = Logger;
 
-            // 1. Bind & load all 39 ModSettingsData entries from BepInEx config
+            // 1. Bind & load all 43 ModSettingsData entries from BepInEx config
             _configStore = new ModConfigStore(Config);
             Settings = _configStore.Load();
 
@@ -151,13 +168,23 @@ namespace MilkiDeliveryAccess.Demo
             MessageBuffer = new MessageBufferController(Speech, Loc, Audio, Settings);
             _debugRunner = new DebugCommandRunner(this, pluginDir);
 
-            // 5. Apply Harmony patch groups with isolated try/catch guards
+            // 5. Apply every Harmony hook individually inside its own try/catch via ResilientPatcher
             _harmony = new Harmony(ModInfo.DemoPluginGuid);
-            ApplyPatchGroup(typeof(FocusPatches), "FocusPatches");
-            ApplyPatchGroup(typeof(DialogueAndPopupPatches), "DialogueAndPopupPatches");
-            ApplyPatchGroup(typeof(GameplayPatches), "GameplayPatches");
+            PatchHealth = ResilientPatcher.ApplyAll(_harmony, Logger);
+            Logger.LogInfo(PatchHealth.FormatSummary());
+            if (!PatchHealth.IsFullyHealthy)
+            {
+                Logger.LogWarning(PatchHealth.FormatFailedDetails());
+            }
 
-            _lastGameLanguageIndex = PlayerPrefsController.LanguageIndex;
+            try
+            {
+                _lastGameLanguageIndex = PlayerPrefsController.LanguageIndex;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning($"Could not read initial PlayerPrefsController.LanguageIndex: {ex.Message}");
+            }
             SceneManager.sceneLoaded += OnSceneLoaded;
 
             string prismVersion = "unavailable";
@@ -179,8 +206,8 @@ namespace MilkiDeliveryAccess.Demo
                 $"=== {ModInfo.DemoPluginName} v{ModInfo.Version} Startup Summary === " +
                 $"Prism={prismVersion} (Backend='{Speech.ActiveBackendName}', ScreenReader={Speech.IsScreenReaderBackend}, Available={Speech.IsAvailable}) | " +
                 $"Language='{Loc.CurrentLanguage}' (ExternalFiles={loadedLocales}, ThaiGameStrings={thaiStrings}) | " +
-                $"WrapMenus={Settings.WrapMenus}, ShiftTab={Settings.EnableShiftTabNavigation}, DebugLogging={Settings.DebugLogging} | " +
-                $"HarmonyPatchesApplied={patchCount}");
+                $"WrapMenus={Settings.WrapMenus}, FirstLetterNav={Settings.FirstLetterNavigation}, ShiftTab={Settings.EnableShiftTabNavigation}, DebugLogging={Settings.DebugLogging} | " +
+                $"HarmonyPatchesApplied={patchCount} (Healthy={PatchHealth.SucceededCount}/{PatchHealth.TotalCount}, Failed={PatchHealth.FailedCount})");
         }
 
         private void OnLanguageChanged(string newCode)
@@ -214,10 +241,17 @@ namespace MilkiDeliveryAccess.Demo
             _worldScanner?.SyncSettings();
             MessageBuffer?.SyncSettings();
 
-            if (settings.AutoEnableAutoClickAnimals && SaveManager.IsSaveLoaded && !SettingsData.IsAutoClickAnimals)
+            try
             {
-                SettingsData.SetIsAutoClickAnimals(true);
-                SaveManager.SaveSettings();
+                if (settings.AutoEnableAutoClickAnimals && SaveManager.IsSaveLoaded && !SettingsData.IsAutoClickAnimals)
+                {
+                    SettingsData.SetIsAutoClickAnimals(true);
+                    SaveManager.SaveSettings();
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning($"Failed syncing AutoClickAnimals preference: {ex.Message}");
             }
 
             bool isReset = string.Equals(changedId, "reset_defaults", StringComparison.Ordinal);
@@ -230,34 +264,35 @@ namespace MilkiDeliveryAccess.Demo
             }
         }
 
-        private void ApplyPatchGroup(Type patchType, string groupName)
-        {
-            try
-            {
-                _harmony?.PatchAll(patchType);
-                Logger.LogInfo($"Applied Harmony patch group: {groupName}");
-            }
-            catch (Exception ex)
-            {
-                Logger.LogError($"Failed to apply Harmony patch group {groupName}: {ex}");
-            }
-        }
-
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             Logger.LogInfo($"Scene loaded: '{scene.name}' (mode={mode})");
+            ResetSubsystemFaults();
+            ResilientPatcher.ResetErrorThrottle();
             ScreenDetector.IsSaveResetOpen = false;
             ScreenDetector.IsFarmResultsOpen = false;
             ScreenDetector.IsFarmResultsClosing = false;
-            _modSettings?.Close(announce: false);
-            _helpBrowser?.CloseIfOpen(announce: false);
-            _worldScanner?.Close(announce: false);
-            if (scene.name == SceneTransitionManager.SCENE_MENU_MAIN)
+            RunSubsystem("ModSettings", () => _modSettings?.Close(announce: false));
+            RunSubsystem("HelpBrowser", () => _helpBrowser?.CloseIfOpen(announce: false));
+            RunSubsystem("WorldScanner", () => _worldScanner?.Close(announce: false));
+            try
             {
-                MessageBuffer?.Clear(resetActiveCategory: true);
-                GameplayPatches.ResetSessionFlags();
+                if (scene.name == SceneTransitionManager.SCENE_MENU_MAIN)
+                {
+                    MessageBuffer?.Clear(resetActiveCategory: true);
+                    GameplayPatches.ResetSessionFlags();
+                }
+                else
+                {
+                    GameplayPatches.OnSceneChanged();
+                }
             }
-            FocusManager?.OnSceneReset();
+            catch (Exception ex)
+            {
+                Logger.LogWarning($"OnSceneLoaded session reset warning: {ex.Message}");
+            }
+            RunSubsystem("FocusManager", () => FocusManager?.OnSceneReset());
+            _menuCtrl?.ResetFirstLetter();
             _lastScreen = ScreenId.Unknown;
 
             // Probe for a dedicated screen reader (e.g. Windows Narrator UIA) as early as possible
@@ -282,16 +317,32 @@ namespace MilkiDeliveryAccess.Demo
                 _announcedWelcome = true;
                 // Queue so startup mod.loaded NEVER interrupts or cuts off the Demo welcome popup!
                 Speech.Enqueue(Loc.T("mod.loaded"), SpeechPriority.Queued);
+
+                if (PatchHealth != null && !PatchHealth.IsFullyHealthy)
+                {
+                    string warn = PatchHealth.FormatWarningAnnouncement(Loc);
+                    if (!string.IsNullOrEmpty(warn))
+                    {
+                        Speech.Enqueue(warn, SpeechPriority.Queued);
+                    }
+                }
             }
 
-            if (!_appliedAutoClickPref && Settings.AutoEnableAutoClickAnimals && SaveManager.IsSaveLoaded)
+            try
             {
-                _appliedAutoClickPref = true;
-                if (!SettingsData.IsAutoClickAnimals)
+                if (!_appliedAutoClickPref && Settings.AutoEnableAutoClickAnimals && SaveManager.IsSaveLoaded)
                 {
-                    SettingsData.SetIsAutoClickAnimals(true);
-                    SaveManager.SaveSettings();
+                    _appliedAutoClickPref = true;
+                    if (!SettingsData.IsAutoClickAnimals)
+                    {
+                        SettingsData.SetIsAutoClickAnimals(true);
+                        SaveManager.SaveSettings();
+                    }
                 }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning($"Failed applying startup AutoClickAnimals preference: {ex.Message}");
             }
         }
 
@@ -301,7 +352,7 @@ namespace MilkiDeliveryAccess.Demo
 
             if (!hasFocus)
             {
-                Audio?.StopAll();
+                RunSubsystem("AudioBeaconSystem", () => Audio?.StopAll());
                 LogDebug("Application lost focus (Alt-Tab / Steam Overlay) — paused mod input and beacon.");
             }
             else
@@ -315,7 +366,8 @@ namespace MilkiDeliveryAccess.Demo
                 }
                 if (!IsAnyModOverlayOpen && _screenDetector != null)
                 {
-                    FocusManager?.HealCurrentScreenFocus(_screenDetector.Detect(false, false, false));
+                    ScreenId cur = RunSubsystem("ScreenDetector", () => _screenDetector.Detect(false, false, false), ScreenId.Unknown);
+                    RunSubsystem("FocusManager", () => FocusManager?.HealCurrentScreenFocus(cur));
                 }
                 LogDebug("Application regained focus.");
             }
@@ -369,33 +421,47 @@ namespace MilkiDeliveryAccess.Demo
                 _input.Clear();
                 if (Settings.EnableDebugCommands && _debugRunner != null)
                 {
-                    _debugRunner.Update(_screenDetector.Detect(IsHelpBrowserOpen, IsModSettingsOpen, IsWorldScannerOpen));
+                    ScreenId bgScreen = RunSubsystem(
+                        "ScreenDetector",
+                        () => _screenDetector.Detect(IsHelpBrowserOpen, IsModSettingsOpen, IsWorldScannerOpen),
+                        ScreenId.Unknown);
+                    RunSubsystem("DebugCommandRunner", () => _debugRunner.Update(bgScreen));
                 }
                 return;
             }
 
             // Watch PlayerPrefsController.LanguageIndex in case a future game update adds languages
-            int gameLangIdx = PlayerPrefsController.LanguageIndex;
-            if (gameLangIdx != _lastGameLanguageIndex)
+            try
             {
-                _lastGameLanguageIndex = gameLangIdx;
-                Logger.LogInfo($"Detected PlayerPrefsController.LanguageIndex change -> {gameLangIdx}.");
+                int gameLangIdx = PlayerPrefsController.LanguageIndex;
+                if (gameLangIdx != _lastGameLanguageIndex)
+                {
+                    _lastGameLanguageIndex = gameLangIdx;
+                    Logger.LogInfo($"Detected PlayerPrefsController.LanguageIndex change -> {gameLangIdx}.");
+                }
+            }
+            catch
+            {
+                // Ignore if PlayerPrefsController layout changes in a future build
             }
 
             _input.Poll(Settings.EnableShiftTabNavigation);
 
-            ScreenId currentScreen = _screenDetector.Detect(IsHelpBrowserOpen, IsModSettingsOpen, IsWorldScannerOpen);
-            _debugRunner.Update(currentScreen);
+            ScreenId currentScreen = RunSubsystem(
+                "ScreenDetector",
+                () => _screenDetector.Detect(IsHelpBrowserOpen, IsModSettingsOpen, IsWorldScannerOpen),
+                ScreenId.Unknown);
+            RunSubsystem("DebugCommandRunner", () => _debugRunner.Update(currentScreen));
 
-            // 1. Global screen-reader hotkeys (Ctrl, F4, F5, F2, Shift+F1, F1)
-            if (_helpBrowser.HandleGlobalHotkeys(
+            // 1. Global screen-reader hotkeys (Ctrl, F4, F5, F2, Shift+F1, F1) — isolated so F1/Shift+F1 always stay alive
+            if (RunSubsystem("HelpBrowser", () => _helpBrowser.HandleGlobalHotkeys(
                 _input,
                 currentScreen,
                 beforeOpenBrowser: () =>
                 {
-                    _modSettings.Close(announce: false);
-                    _worldScanner.Close(announce: false);
-                }))
+                    RunSubsystem("ModSettings", () => _modSettings.Close(announce: false));
+                    RunSubsystem("WorldScanner", () => _worldScanner.Close(announce: false));
+                }), false))
             {
                 return;
             }
@@ -403,16 +469,19 @@ namespace MilkiDeliveryAccess.Demo
             // 2. F6 Mod Settings toggle (available on any screen)
             if (_input.ModSettingsF6)
             {
-                if (_modSettings.IsOpen)
+                RunSubsystem("ModSettings", () =>
                 {
-                    _modSettings.Close(announce: true);
-                }
-                else
-                {
-                    _helpBrowser.CloseIfOpen(announce: false);
-                    _worldScanner.Close(announce: false);
-                    _modSettings.Open();
-                }
+                    if (_modSettings.IsOpen)
+                    {
+                        _modSettings.Close(announce: true);
+                    }
+                    else
+                    {
+                        _helpBrowser.CloseIfOpen(announce: false);
+                        _worldScanner.Close(announce: false);
+                        _modSettings.Open();
+                    }
+                });
                 return;
             }
 
@@ -421,34 +490,37 @@ namespace MilkiDeliveryAccess.Demo
             {
                 if (_worldScanner.IsOpen)
                 {
-                    _worldScanner.Close(announce: true);
+                    RunSubsystem("WorldScanner", () => _worldScanner.Close(announce: true));
                     return;
                 }
                 if (currentScreen == ScreenId.GameplayStopped)
                 {
-                    _helpBrowser.CloseIfOpen(announce: false);
-                    _modSettings.Close(announce: false);
-                    _worldScanner.TryOpen(_worldNav);
+                    RunSubsystem("WorldScanner", () =>
+                    {
+                        _helpBrowser.CloseIfOpen(announce: false);
+                        _modSettings.Close(announce: false);
+                        _worldScanner.TryOpen(_worldNav);
+                    });
                     return;
                 }
             }
 
             // 3b. Opt-in debug hotkeys (F9 status, Shift+F9 audit_cues; strictly disabled unless EnableDebugCommands == true)
-            if (_debugRunner.TryHandleHotkey(_input, currentScreen))
+            if (RunSubsystem("DebugCommandRunner", () => _debugRunner.TryHandleHotkey(_input, currentScreen), false))
             {
                 return;
             }
 
             // 4. Active mod overlay modal input routing
-            if (_helpBrowser.HandleBrowserInput(_input))
+            if (RunSubsystem("HelpBrowser", () => _helpBrowser.HandleBrowserInput(_input), false))
             {
                 return;
             }
-            if (_modSettings.HandleInput(_input))
+            if (RunSubsystem("ModSettings", () => _modSettings.HandleInput(_input), false))
             {
                 return;
             }
-            if (_worldScanner.HandleInput(_input, _worldNav))
+            if (RunSubsystem("WorldScanner", () => _worldScanner.HandleInput(_input, _worldNav), false))
             {
                 return;
             }
@@ -462,22 +534,22 @@ namespace MilkiDeliveryAccess.Demo
             }
 
             // 5b. Gameplay-only categorized message buffer review (, / . / [ / ] + Shift + Controller Right Stick)
-            if (MessageBuffer != null && MessageBuffer.HandleInput(_input, currentScreen))
+            if (MessageBuffer != null && RunSubsystem("MessageBuffer", () => MessageBuffer.HandleInput(_input, currentScreen), false))
             {
                 return;
             }
 
-            // 6. Route input to active game screen controller
+            // 6. Route input to active game screen controller (independently fault-isolated)
             switch (currentScreen)
             {
                 case ScreenId.MenuTransition:
                 case ScreenId.SceneTransition:
                     break;
                 case ScreenId.GameplayStopped:
-                    _worldNav.UpdateWorldStop(_input);
+                    RunSubsystem("WorldNavigationController", () => _worldNav.UpdateWorldStop(_input));
                     break;
                 case ScreenId.GameplayTraveling:
-                    _worldNav.UpdateTraveling(_input);
+                    RunSubsystem("WorldNavigationController", () => _worldNav.UpdateTraveling(_input));
                     break;
                 case ScreenId.Map:
                 case ScreenId.Inventory:
@@ -485,16 +557,16 @@ namespace MilkiDeliveryAccess.Demo
                 case ScreenId.Upgrades:
                 case ScreenId.Shop:
                 case ScreenId.FarmCow:
-                    _menuCtrl.Update(_input, currentScreen);
+                    RunSubsystem("MenuAccessibilityController", () => _menuCtrl.Update(_input, currentScreen));
                     break;
                 case ScreenId.InGamePauseSettings:
-                    if (!_menuCtrl.Update(_input, currentScreen))
+                    if (!RunSubsystem("MenuAccessibilityController", () => _menuCtrl.Update(_input, currentScreen), false))
                     {
-                        FocusManager?.Update(_input, currentScreen);
+                        RunSubsystem("FocusManager", () => FocusManager?.Update(_input, currentScreen));
                     }
                     break;
                 default:
-                    FocusManager?.Update(_input, currentScreen);
+                    RunSubsystem("FocusManager", () => FocusManager?.Update(_input, currentScreen));
                     break;
             }
         }
@@ -502,6 +574,17 @@ namespace MilkiDeliveryAccess.Demo
         private void OnScreenTransition(ScreenId previous, ScreenId current)
         {
             Logger.LogInfo($"Screen transition: {previous} -> {current}");
+
+            // Always clear DemoLetters panel dedupe cache BEFORE early returns / GameplayStopped branches
+            // so reopening Farm Mailbox always re-reads the letter body and focuses the button!
+            if (previous == ScreenId.DemoLetters && current != ScreenId.DemoLetters)
+            {
+                FocusManager?.ClearDemoLetterState();
+            }
+
+            // Always reset type-ahead buffers whenever the active screen changes.
+            FocusManager?.ResetFirstLetter();
+            _menuCtrl?.ResetFirstLetter();
 
             if (current == ScreenId.Unknown
                 || current == ScreenId.GameplayActionSequence
@@ -537,16 +620,96 @@ namespace MilkiDeliveryAccess.Demo
 
             if (current == ScreenId.GameplayStopped)
             {
-                _worldNav.OnEnteredWorldStop();
+                GameplayPatches.MarkGameplayEntered();
+                RunSubsystem("WorldNavigationController", () => _worldNav.OnEnteredWorldStop());
             }
             else if (current == ScreenId.GameplayTraveling)
             {
-                _worldNav.OnEnteredTraveling();
+                GameplayPatches.MarkGameplayEntered();
+                RunSubsystem("WorldNavigationController", () => _worldNav.OnEnteredTraveling());
             }
             else
             {
-                _menuCtrl.OnScreenChanged(current);
-                FocusManager?.OnScreenChanged(current);
+                RunSubsystem("MenuAccessibilityController", () => _menuCtrl?.OnScreenChanged(current));
+                RunSubsystem("FocusManager", () => FocusManager?.OnScreenChanged(current));
+            }
+        }
+
+        private void ResetSubsystemFaults()
+        {
+            _subsystemFaults.Clear();
+            _announcedSubsystemError = false;
+        }
+
+        internal void ReportSubsystemFault(string subsystemName, Exception ex)
+        {
+            if (!_subsystemFaults.TryGetValue(subsystemName, out var state))
+            {
+                state = new SubsystemFaultState();
+                _subsystemFaults[subsystemName] = state;
+            }
+
+            state.ConsecutiveErrors++;
+            float now = Time.unscaledTime;
+            if (now - state.LastLogTime >= SubsystemErrorLogThrottleSeconds)
+            {
+                state.LastLogTime = now;
+                Logger.LogError($"Subsystem '{subsystemName}' error ({state.ConsecutiveErrors}/{SubsystemFailurePauseThreshold}): {ex}");
+            }
+
+            if (!state.Paused && state.ConsecutiveErrors >= SubsystemFailurePauseThreshold)
+            {
+                state.Paused = true;
+                Logger.LogWarning($"Subsystem '{subsystemName}' paused for the remainder of this scene after {SubsystemFailurePauseThreshold} consecutive errors; other accessibility features remain active.");
+                if (!_announcedSubsystemError && Speech != null && Loc != null)
+                {
+                    _announcedSubsystemError = true;
+                    Speech.Enqueue(Loc.T("mod.subsystem_error"), SpeechPriority.Queued);
+                }
+            }
+        }
+
+        private void RunSubsystem(string subsystemName, Action action)
+        {
+            if (_subsystemFaults.TryGetValue(subsystemName, out var state) && state.Paused)
+            {
+                return;
+            }
+
+            try
+            {
+                action();
+                if (state != null)
+                {
+                    state.ConsecutiveErrors = 0;
+                }
+            }
+            catch (Exception ex)
+            {
+                ReportSubsystemFault(subsystemName, ex);
+            }
+        }
+
+        private T RunSubsystem<T>(string subsystemName, Func<T> func, T fallback)
+        {
+            if (_subsystemFaults.TryGetValue(subsystemName, out var state) && state.Paused)
+            {
+                return fallback;
+            }
+
+            try
+            {
+                T value = func();
+                if (state != null)
+                {
+                    state.ConsecutiveErrors = 0;
+                }
+                return value;
+            }
+            catch (Exception ex)
+            {
+                ReportSubsystemFault(subsystemName, ex);
+                return fallback;
             }
         }
 
@@ -577,10 +740,17 @@ namespace MilkiDeliveryAccess.Demo
             _worldScanner?.SyncSettings();
             MessageBuffer?.SyncSettings();
 
-            if (Settings.AutoEnableAutoClickAnimals && SaveManager.IsSaveLoaded && !SettingsData.IsAutoClickAnimals)
+            try
             {
-                SettingsData.SetIsAutoClickAnimals(true);
-                SaveManager.SaveSettings();
+                if (Settings.AutoEnableAutoClickAnimals && SaveManager.IsSaveLoaded && !SettingsData.IsAutoClickAnimals)
+                {
+                    SettingsData.SetIsAutoClickAnimals(true);
+                    SaveManager.SaveSettings();
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning($"Failed syncing AutoClickAnimals preference (debug): {ex.Message}");
             }
 
             _configStore.Save(Settings);
@@ -595,6 +765,11 @@ namespace MilkiDeliveryAccess.Demo
         internal bool QueueSyntheticPadForDebug(string actionName)
         {
             return _input != null && _input.QueueSyntheticPad(actionName);
+        }
+
+        internal bool QueueSyntheticTextForDebug(string text)
+        {
+            return _input != null && _input.QueueSyntheticText(text);
         }
 
         internal void SpeakModKey(string key, SpeechPriority priority = SpeechPriority.Interrupt, params object[] args)
@@ -617,6 +792,7 @@ namespace MilkiDeliveryAccess.Demo
             _helpBrowser?.ForceCloseOnTeardown();
             _modSettings?.ForceCloseOnTeardown();
             _worldScanner?.ForceCloseOnTeardown();
+            _input?.Dispose();
             Audio?.StopAll();
             _harmony?.UnpatchSelf();
             Speech?.Dispose();

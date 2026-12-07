@@ -5,7 +5,7 @@ using MilkiDeliveryAccess.Core.Navigation;
 namespace MilkiDeliveryAccess.Core.Settings
 {
     /// <summary>
-    /// Complete engine-agnostic Mod Settings data contract for MilkiDeliveryAccess v1.2+ (39 stored settings).
+    /// Complete engine-agnostic Mod Settings data contract for MilkiDeliveryAccess v1.3+ (43 stored settings).
     /// Synced with BepInEx config in the Unity mod and edited via the accessible F6 <see cref="ModSettingsMenuModel"/>.
     /// </summary>
     public sealed class ModSettingsData
@@ -15,7 +15,7 @@ namespace MilkiDeliveryAccess.Core.Settings
         public const float VolumeStep = 0.05f;
         public const int VolumeStepPercent = 5;
 
-        // Group 1 — General & Speech (17 stored settings)
+        // Group 1 — General & Speech (20 stored settings)
         public string Language { get; set; } = "en";
         public bool InterruptOnNavigation { get; set; } = true;
         public bool AnnounceSoundCuePreview { get; set; } = true;
@@ -26,6 +26,9 @@ namespace MilkiDeliveryAccess.Core.Settings
         public bool AnnounceModDescriptions { get; set; } = true;
         public bool AnnounceModHints { get; set; } = true;
         public bool AnnounceGameDescriptions { get; set; } = true;
+        public bool AnnounceQuestRewards { get; set; } = true;
+        public bool AnnounceResourceChanges { get; set; } = true;
+        public bool AnnounceVisualCues { get; set; } = true;
         public bool AnnounceTravelMilestones { get; set; } = true;
         public int TravelMilestoneMeters { get; set; } = 50;
         public bool AutoEnableAutoClickAnimals { get; set; } = true;
@@ -56,8 +59,9 @@ namespace MilkiDeliveryAccess.Core.Settings
         public bool EffectiveAnnounceModHints => AnnounceModHints && !ConciseSpeech;
         public bool EffectiveAnnounceGameDescriptions => AnnounceGameDescriptions && !ConciseSpeech;
 
-        // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (5 stored settings)
+        // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (6 stored settings)
         public bool WrapMenus { get; set; } = true;
+        public bool FirstLetterNavigation { get; set; } = true;
         public bool ScannerEnabled { get; set; } = true;
         public ScannerCategory ScannerCategory { get; set; } = ScannerCategory.All;
         public bool AutoAnnouncePassingObjects { get; set; } = true;
@@ -98,6 +102,9 @@ namespace MilkiDeliveryAccess.Core.Settings
                 AnnounceModDescriptions = AnnounceModDescriptions,
                 AnnounceModHints = AnnounceModHints,
                 AnnounceGameDescriptions = AnnounceGameDescriptions,
+                AnnounceQuestRewards = AnnounceQuestRewards,
+                AnnounceResourceChanges = AnnounceResourceChanges,
+                AnnounceVisualCues = AnnounceVisualCues,
                 AnnounceTravelMilestones = AnnounceTravelMilestones,
                 TravelMilestoneMeters = TravelMilestoneMeters,
                 AutoEnableAutoClickAnimals = AutoEnableAutoClickAnimals,
@@ -106,6 +113,7 @@ namespace MilkiDeliveryAccess.Core.Settings
                 DebugLogging = DebugLogging,
                 EnableDebugCommands = EnableDebugCommands,
                 WrapMenus = WrapMenus,
+                FirstLetterNavigation = FirstLetterNavigation,
                 ScannerEnabled = ScannerEnabled,
                 ScannerCategory = ScannerCategory,
                 AutoAnnouncePassingObjects = AutoAnnouncePassingObjects,
@@ -142,6 +150,9 @@ namespace MilkiDeliveryAccess.Core.Settings
             AnnounceModDescriptions = true;
             AnnounceModHints = true;
             AnnounceGameDescriptions = true;
+            AnnounceQuestRewards = true;
+            AnnounceResourceChanges = true;
+            AnnounceVisualCues = true;
             AnnounceTravelMilestones = true;
             TravelMilestoneMeters = 50;
             AutoEnableAutoClickAnimals = true;
@@ -151,6 +162,7 @@ namespace MilkiDeliveryAccess.Core.Settings
             EnableDebugCommands = false;
 
             WrapMenus = true;
+            FirstLetterNavigation = true;
             ScannerEnabled = true;
             ScannerCategory = ScannerCategory.All;
             AutoAnnouncePassingObjects = true;

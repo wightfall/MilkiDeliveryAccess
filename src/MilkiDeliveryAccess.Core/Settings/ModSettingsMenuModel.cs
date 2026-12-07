@@ -352,6 +352,100 @@ namespace MilkiDeliveryAccess.Core.Settings
                 changedGroup: _groupIndex != prevGroup);
         }
 
+        /// <summary>
+        /// Jumps to the next matching group heading or setting whose localized title/label starts with
+        /// <paramref name="query"/> using <see cref="FirstLetterNavigator"/>. Respects <see cref="ModSettingsData.WrapMenus"/>
+        /// and updates <see cref="LastWrapped"/> and <see cref="LastHitBoundary"/>.
+        /// </summary>
+        public SettingsActionResult FindFirstLetter(string query, LocalizationManager loc, bool cycleFromNext = true)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+            ClearLastChange();
+
+            var labels = new List<string>();
+            var nodeGroups = new List<int>();
+            var nodeEntries = new List<int>();
+            int currentFlatIndex = -1;
+
+            for (int g = 0; g < _groups.Count; g++)
+            {
+                if (g == _groupIndex && _entryIndex == -1)
+                {
+                    currentFlatIndex = labels.Count;
+                }
+                labels.Add(loc.T(_groups[g].TitleKey));
+                nodeGroups.Add(g);
+                nodeEntries.Add(-1);
+
+                var items = _groups[g].Items;
+                for (int i = 0; i < items.Count; i++)
+                {
+                    if (g == _groupIndex && i == _entryIndex)
+                    {
+                        currentFlatIndex = labels.Count;
+                    }
+                    labels.Add(loc.T(items[i].LabelKey));
+                    nodeGroups.Add(g);
+                    nodeEntries.Add(i);
+                }
+            }
+
+            FirstLetterMatchResult match = FirstLetterNavigator.FindMatch(
+                labels,
+                currentFlatIndex,
+                query,
+                cycleFromNext,
+                Settings.WrapMenus);
+
+            if (match.Matched)
+            {
+                int prevGroup = _groupIndex;
+                int prevEntry = _entryIndex;
+                _groupIndex = nodeGroups[match.Index];
+                _entryIndex = nodeEntries[match.Index];
+                LastWrapped = match.Wrapped;
+                LastHitBoundary = false;
+
+                bool moved = _groupIndex != prevGroup || _entryIndex != prevEntry;
+                bool changedGroup = _groupIndex != prevGroup;
+                if (moved)
+                {
+                    IsResetConfirmationPending = false;
+                }
+
+                return new SettingsActionResult(
+                    FormatCurrentAnnouncement(loc),
+                    moved: moved,
+                    hitBoundary: false,
+                    changedGroup: changedGroup,
+                    wrapped: match.Wrapped);
+            }
+
+            if (match.HitBoundary)
+            {
+                LastWrapped = false;
+                LastHitBoundary = true;
+                return new SettingsActionResult(
+                    FormatCurrentAnnouncement(loc),
+                    moved: false,
+                    hitBoundary: true,
+                    changedGroup: false,
+                    wrapped: false);
+            }
+
+            LastWrapped = false;
+            LastHitBoundary = false;
+            string noMatchAnnouncement = match.Query.Length > 0
+                ? TextSanitizer.NormalizeForSpeech(loc.T("mod.first_letter.no_match", match.Query), loc.CurrentLanguage)
+                : string.Empty;
+            return new SettingsActionResult(
+                noMatchAnnouncement,
+                moved: false,
+                hitBoundary: false,
+                changedGroup: false,
+                wrapped: false);
+        }
+
         public SettingsActionResult AdjustLeft(LocalizationManager loc) => AdjustValue(loc, -1);
 
         public SettingsActionResult AdjustRight(LocalizationManager loc) => AdjustValue(loc, 1);
@@ -829,6 +923,9 @@ namespace MilkiDeliveryAccess.Core.Settings
             "announce_mod_descriptions" => Settings.AnnounceModDescriptions,
             "announce_mod_hints" => Settings.AnnounceModHints,
             "announce_game_descriptions" => Settings.AnnounceGameDescriptions,
+            "announce_quest_rewards" => Settings.AnnounceQuestRewards,
+            "announce_resource_changes" => Settings.AnnounceResourceChanges,
+            "announce_visual_cues" => Settings.AnnounceVisualCues,
             "announce_travel_milestones" => Settings.AnnounceTravelMilestones,
             "auto_click_animals" => Settings.AutoEnableAutoClickAnimals,
             "concise_speech" => Settings.ConciseSpeech,
@@ -836,6 +933,7 @@ namespace MilkiDeliveryAccess.Core.Settings
             "debug_logging" => Settings.DebugLogging,
             "enable_debug_commands" => Settings.EnableDebugCommands,
             "wrap_menus" => Settings.WrapMenus,
+            "first_letter_navigation" => Settings.FirstLetterNavigation,
             "scanner_enabled" => Settings.ScannerEnabled,
             "auto_announce_passing" => Settings.AutoAnnouncePassingObjects,
             "buffer_enabled" => Settings.BufferEnabled,
@@ -863,6 +961,9 @@ namespace MilkiDeliveryAccess.Core.Settings
                 case "announce_mod_descriptions": Settings.AnnounceModDescriptions = value; break;
                 case "announce_mod_hints": Settings.AnnounceModHints = value; break;
                 case "announce_game_descriptions": Settings.AnnounceGameDescriptions = value; break;
+                case "announce_quest_rewards": Settings.AnnounceQuestRewards = value; break;
+                case "announce_resource_changes": Settings.AnnounceResourceChanges = value; break;
+                case "announce_visual_cues": Settings.AnnounceVisualCues = value; break;
                 case "announce_travel_milestones": Settings.AnnounceTravelMilestones = value; break;
                 case "auto_click_animals": Settings.AutoEnableAutoClickAnimals = value; break;
                 case "concise_speech": Settings.ConciseSpeech = value; break;
@@ -870,6 +971,7 @@ namespace MilkiDeliveryAccess.Core.Settings
                 case "debug_logging": Settings.DebugLogging = value; break;
                 case "enable_debug_commands": Settings.EnableDebugCommands = value; break;
                 case "wrap_menus": Settings.WrapMenus = value; break;
+                case "first_letter_navigation": Settings.FirstLetterNavigation = value; break;
                 case "scanner_enabled": Settings.ScannerEnabled = value; break;
                 case "auto_announce_passing": Settings.AutoAnnouncePassingObjects = value; break;
                 case "buffer_enabled": Settings.BufferEnabled = value; break;
@@ -934,6 +1036,9 @@ namespace MilkiDeliveryAccess.Core.Settings
                         new SettingsMenuItem("announce_mod_descriptions", "settings.item.announce_mod_descriptions.label", "settings.item.announce_mod_descriptions.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("announce_mod_hints", "settings.item.announce_mod_hints.label", "settings.item.announce_mod_hints.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("announce_game_descriptions", "settings.item.announce_game_descriptions.label", "settings.item.announce_game_descriptions.desc", SettingsItemKind.Toggle),
+                        new SettingsMenuItem("announce_quest_rewards", "settings.item.announce_quest_rewards.label", "settings.item.announce_quest_rewards.desc", SettingsItemKind.Toggle),
+                        new SettingsMenuItem("announce_resource_changes", "settings.item.announce_resource_changes.label", "settings.item.announce_resource_changes.desc", SettingsItemKind.Toggle),
+                        new SettingsMenuItem("announce_visual_cues", "settings.item.announce_visual_cues.label", "settings.item.announce_visual_cues.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("announce_travel_milestones", "settings.item.announce_travel_milestones.label", "settings.item.announce_travel_milestones.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("travel_milestone_meters", "settings.item.travel_milestone_meters.label", "settings.item.travel_milestone_meters.desc", SettingsItemKind.Choice),
                         new SettingsMenuItem("auto_click_animals", "settings.item.auto_click_animals.label", "settings.item.auto_click_animals.desc", SettingsItemKind.Toggle),
@@ -948,6 +1053,7 @@ namespace MilkiDeliveryAccess.Core.Settings
                     new[]
                     {
                         new SettingsMenuItem("wrap_menus", "settings.item.wrap_menus.label", "settings.item.wrap_menus.desc", SettingsItemKind.Toggle),
+                        new SettingsMenuItem("first_letter_navigation", "settings.item.first_letter_navigation.label", "settings.item.first_letter_navigation.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("scanner_enabled", "settings.item.scanner_enabled.label", "settings.item.scanner_enabled.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("scanner_category", "settings.item.scanner_category.label", "settings.item.scanner_category.desc", SettingsItemKind.Choice),
                         new SettingsMenuItem("auto_announce_passing", "settings.item.auto_announce_passing.label", "settings.item.auto_announce_passing.desc", SettingsItemKind.Toggle),

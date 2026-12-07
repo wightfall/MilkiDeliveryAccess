@@ -64,8 +64,26 @@ namespace MilkiDeliveryAccess.Core.Updating
             return FindZipAssetByPrefix(prefix);
         }
 
-        public GitHubReleaseAsset? FindInstallerAsset() =>
-            FindZipAssetByPrefix("MilkiDeliveryAccess-Installer-");
+        public GitHubReleaseAsset? FindDemoAsset() =>
+            FindAssetForEdition(GameEdition.Demo);
+
+        public GitHubReleaseAsset? FindFullAsset() =>
+            FindAssetForEdition(GameEdition.Full);
+
+        /// <summary>
+        /// Finds the installer release asset, preferring single-file <c>.exe</c> packages
+        /// (<c>MilkiDeliveryAccess-Installer-v*-win-x64.exe</c>) when present and falling back to
+        /// legacy <c>.zip</c> installer archives (<c>MilkiDeliveryAccess-Installer-*.zip</c>).
+        /// </summary>
+        public GitHubReleaseAsset? FindInstallerAsset()
+        {
+            const string prefix = "MilkiDeliveryAccess-Installer-";
+
+            return FindAssetByPrefixAndSuffix(prefix, "-win-x64.exe")
+                ?? FindAssetByPrefixAndSuffix(prefix, ".exe")
+                ?? FindAssetByPrefixAndSuffix(prefix, "-win-x64.zip")
+                ?? FindAssetByPrefixAndSuffix(prefix, ".zip");
+        }
 
         public GitHubReleaseAsset? FindChecksumsAsset()
         {
@@ -79,13 +97,17 @@ namespace MilkiDeliveryAccess.Core.Updating
             return null;
         }
 
-        private GitHubReleaseAsset? FindZipAssetByPrefix(string prefix)
+        private GitHubReleaseAsset? FindZipAssetByPrefix(string prefix) =>
+            FindAssetByPrefixAndSuffix(prefix, ".zip");
+
+        private GitHubReleaseAsset? FindAssetByPrefixAndSuffix(string prefix, string suffix)
         {
             for (int i = 0; i < Assets.Count; i++)
             {
                 var asset = Assets[i];
-                if (asset.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
-                    asset.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                if (asset.Name.Length >= prefix.Length + suffix.Length &&
+                    asset.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                    asset.Name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
                 {
                     return asset;
                 }

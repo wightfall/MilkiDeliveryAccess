@@ -34,7 +34,7 @@ namespace MilkiDeliveryAccess.Installer
         private readonly ISpeechBackend _speech;
         private readonly string _releaseUrl;
 
-        private readonly RichTextBox _txtNotes;
+        private readonly QuietRichTextBox _txtNotes;
         private readonly Label _lblLinks;
         private readonly ListBox _lstLinks;
         private readonly Label _lblLinkFeedback;
@@ -68,7 +68,9 @@ namespace MilkiDeliveryAccess.Installer
                 Dock = DockStyle.Fill,
                 Padding = new Padding(12),
                 ColumnCount = 1,
-                RowCount = 5
+                RowCount = 5,
+                TabIndex = 0,
+                TabStop = false
             };
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F)); // Formatted notes
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // Detected links label
@@ -76,9 +78,10 @@ namespace MilkiDeliveryAccess.Installer
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // Link feedback line
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // Action buttons
 
-            _txtNotes = new RichTextBox
+            _txtNotes = new QuietRichTextBox
             {
                 ReadOnly = true,
+                AcceptsTab = false,
                 BorderStyle = BorderStyle.FixedSingle,
                 ScrollBars = RichTextBoxScrollBars.Vertical,
                 DetectUrls = false,
@@ -89,7 +92,7 @@ namespace MilkiDeliveryAccess.Installer
                 TabIndex = 0,
                 BackColor = SystemColors.Window,
                 ForeColor = SystemColors.ControlText,
-                AccessibleName = _ui.ReleaseNotesTitle,
+                AccessibleName = _ui.Bi("Release Notes Content", "เนื้อหารายละเอียดเวอร์ชัน"),
                 AccessibleDescription = _ui.Bi(
                     "Formatted release notes. Use arrow keys to read line by line.",
                     "รายละเอียดเวอร์ชันแบบจัดรูปแบบ ใช้ปุ่มลูกศรเพื่ออ่านทีละบรรทัด")
@@ -173,6 +176,8 @@ namespace MilkiDeliveryAccess.Installer
                 Text = string.Empty,
                 AutoSize = true,
                 Margin = new Padding(0, 4, 0, 0),
+                TabIndex = 3,
+                TabStop = false,
                 AccessibleRole = AccessibleRole.StaticText
             };
 
@@ -182,7 +187,9 @@ namespace MilkiDeliveryAccess.Installer
                 FlowDirection = FlowDirection.RightToLeft,
                 WrapContents = true,
                 AutoSize = true,
-                Margin = new Padding(0, 8, 0, 0)
+                Margin = new Padding(0, 8, 0, 0),
+                TabIndex = 4,
+                TabStop = false
             };
 
             _btnClose = new Button
@@ -192,7 +199,7 @@ namespace MilkiDeliveryAccess.Installer
                 DialogResult = DialogResult.OK,
                 AutoSize = true,
                 MinimumSize = new Size(100, 34),
-                TabIndex = 6
+                TabIndex = 3
             };
 
             _btnOpenUrl = new Button
@@ -202,7 +209,7 @@ namespace MilkiDeliveryAccess.Installer
                 MinimumSize = new Size(170, 34),
                 Margin = new Padding(0, 3, 8, 3),
                 Enabled = MarkdownRichTextRenderer.IsSafeExternalUrl(_releaseUrl),
-                TabIndex = 5
+                TabIndex = 2
             };
             _btnOpenUrl.Click += (_, _) => OpenUrlWithFeedback(_releaseUrl);
 
@@ -214,7 +221,7 @@ namespace MilkiDeliveryAccess.Installer
                 MinimumSize = new Size(140, 34),
                 Margin = new Padding(0, 3, 8, 3),
                 Enabled = doc.Links.Count > 0,
-                TabIndex = 4
+                TabIndex = 1
             };
             _btnCopyLink.Click += (_, _) => CopySelectedLink();
 
@@ -226,7 +233,7 @@ namespace MilkiDeliveryAccess.Installer
                 MinimumSize = new Size(145, 34),
                 Margin = new Padding(0, 3, 8, 3),
                 Enabled = doc.Links.Count > 0,
-                TabIndex = 3
+                TabIndex = 0
             };
             _btnOpenLink.Click += (_, _) => OpenSelectedLink();
 
@@ -255,11 +262,8 @@ namespace MilkiDeliveryAccess.Installer
             bool hasLinks = doc.Links.Count > 0;
             Shown += (_, _) =>
             {
-                ActiveControl = _txtNotes;
-                _txtNotes.SelectionStart = 0;
-                _txtNotes.SelectionLength = 0;
-                _txtNotes.Focus();
-                // Do not interrupt dedicated screen readers (NVDA/JAWS/Narrator) natively announcing the dialog & RichTextBox.
+                // ActiveControl and caret position (0, 0) are already configured before ShowDialog;
+                // avoid redundant Focus()/SelectionStart calls that fire extra UIA events while NVDA speaks the title.
                 if (!_speech.IsScreenReaderBackend)
                 {
                     string key = hasLinks

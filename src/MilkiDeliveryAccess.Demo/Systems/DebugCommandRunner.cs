@@ -224,15 +224,18 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 switch (cmd)
                 {
                     case "help":
-                        return "Commands: help, status, audit_cues, play_cue <name>, buffer_seed, buffer_dump, buffer_clear, " +
+                        return "Commands: help, status, patch_health, audit_cues, play_cue <name>, buffer_seed, buffer_dump, buffer_clear, " +
                                "open_letter <first|back|letter|ending>, open_savereset, " +
                                "open_menu <main|settings|credits|inventory|map|map_signpost|quests|pause|pause_settings|upgrades|shop|farmcow|delivery|night|interaction|dialogue>, " +
                                "close_menus, spawn_road_animal, spawn_road_event, spawn_road_dog, trigger_daystate <morning|day|sunset|night>, " +
                                "give_resources <money> <milk> <energy> [hay], teleport <ELocationId>, travel <ELocationId>, " +
-                               "set_setting <id> <value>, queue_key <key>, queue_pad <action>, simulate_focus <false|true>, wait <ms>";
+                               "set_setting <id> <value>, queue_key <key>, queue_pad <action>, queue_text <text>, simulate_focus <false|true>, wait <ms>";
 
                     case "status":
                         return BuildStatusLine(currentScreen);
+
+                    case "patch_health":
+                        return ExecutePatchHealth();
 
                     case "audit_cues":
                     {
@@ -299,6 +302,22 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         if (parts.Length < 2) return "error: usage queue_pad <action>";
                         yieldFrame = true;
                         return ExecuteQueuePad(parts[1]);
+
+                    case "queue_text":
+                    {
+                        int firstWs = line.IndexOfAny(new[] { ' ', '\t' });
+                        if (firstWs < 0 || firstWs + 1 >= line.Length)
+                        {
+                            return "error: usage queue_text <text>";
+                        }
+                        string payload = line.Substring(firstWs + 1).Trim();
+                        if (payload.Length == 0)
+                        {
+                            return "error: usage queue_text <text>";
+                        }
+                        yieldFrame = true;
+                        return ExecuteQueueText(payload);
+                    }
 
                     case "simulate_focus":
                         if (parts.Length < 2 || !bool.TryParse(parts[1], out bool focused))
@@ -630,6 +649,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 var mgr = GameReflection.GetSingleton<TEMP_LettersManager>();
                 var canvas = mgr != null ? GameReflection.GetField<GameObject>(GameReflection.Letters_Canvas, mgr) : null;
                 canvas?.SetActive(false);
+                _plugin.FocusManager?.ClearDemoLetterState();
             }
 
             if (Singleton<UIManager>.HasInstance)
@@ -812,6 +832,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 case "announce_mod_descriptions": ok = TryBool(out bool b7); if (ok) s.AnnounceModDescriptions = b7; break;
                 case "announce_mod_hints": ok = TryBool(out bool b8); if (ok) s.AnnounceModHints = b8; break;
                 case "announce_game_descriptions": ok = TryBool(out bool b9); if (ok) s.AnnounceGameDescriptions = b9; break;
+                case "announce_quest_rewards": ok = TryBool(out bool b28); if (ok) s.AnnounceQuestRewards = b28; break;
+                case "announce_resource_changes": ok = TryBool(out bool b29); if (ok) s.AnnounceResourceChanges = b29; break;
+                case "announce_visual_cues": ok = TryBool(out bool b30); if (ok) s.AnnounceVisualCues = b30; break;
                 case "announce_travel_milestones": ok = TryBool(out bool b10); if (ok) s.AnnounceTravelMilestones = b10; break;
                 case "travel_milestone_meters":
                     ok = int.TryParse(rawVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out int m);
@@ -823,6 +846,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 case "debug_logging": ok = TryBool(out bool b14); if (ok) s.DebugLogging = b14; break;
                 case "enable_debug_commands": ok = TryBool(out bool b15); if (ok) s.EnableDebugCommands = b15; break;
                 case "wrap_menus": ok = TryBool(out bool b16); if (ok) s.WrapMenus = b16; break;
+                case "first_letter_navigation": ok = TryBool(out bool b31); if (ok) s.FirstLetterNavigation = b31; break;
                 case "scanner_enabled": ok = TryBool(out bool b17); if (ok) s.ScannerEnabled = b17; break;
                 case "scanner_category":
                     ok = Enum.TryParse(rawVal, ignoreCase: true, out ScannerCategory sc);
@@ -876,6 +900,33 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return $"error: unknown pad action '{actionName}'";
             }
             return $"ok: queued pad '{actionName}'";
+        }
+
+        private string ExecuteQueueText(string text)
+        {
+            if (!_plugin.QueueSyntheticTextForDebug(text))
+            {
+                return $"error: no navigable characters in '{text}'";
+            }
+            return $"ok: queued text '{text}' ({text.Length} chars)";
+        }
+
+        private string ExecutePatchHealth()
+        {
+            var report = _plugin.PatchHealth;
+            if (report == null)
+            {
+                return "error: PatchHealthReport unavailable";
+            }
+
+            var sb = new StringBuilder();
+            sb.AppendLine(report.FormatSummary());
+            var hooks = report.AllHooks;
+            for (int i = 0; i < hooks.Count; i++)
+            {
+                sb.AppendLine(hooks[i].ToString());
+            }
+            return sb.ToString().TrimEnd();
         }
     }
 }

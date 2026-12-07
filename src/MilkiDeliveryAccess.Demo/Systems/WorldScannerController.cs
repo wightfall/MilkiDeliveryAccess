@@ -4,6 +4,7 @@ using MilkiDeliveryAccess.Core.Localization;
 using MilkiDeliveryAccess.Core.Navigation;
 using MilkiDeliveryAccess.Core.Settings;
 using MilkiDeliveryAccess.Core.Speech;
+using MilkiDeliveryAccess.Core.Text;
 using MilkiDeliveryAccess.Demo.Audio;
 using MilkiDeliveryAccess.Demo.Input;
 using UnityEngine;
@@ -23,6 +24,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private readonly AudioBeaconSystem _audio;
         private readonly ModSettingsData _settings;
         private readonly WorldScannerModel _model;
+        private readonly FirstLetterNavigator _firstLetter = new FirstLetterNavigator();
         private readonly Action _onCategoryPersisted;
         private readonly Action<GameObject?, bool>? _onRestoreFocus;
 
@@ -70,6 +72,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (IsOpen) return true;
 
+            _firstLetter.Reset();
             SyncSettings();
             var entries = worldNav.BuildScannerEntries();
             _model.UpdateEntries(entries, sortLeftToRight: true);
@@ -90,6 +93,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         {
             if (!IsOpen) return;
 
+            _firstLetter.Reset();
             IsOpen = false;
             Time.timeScale = _savedTimeScale;
 
@@ -108,6 +112,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         public void ForceCloseOnTeardown()
         {
+            _firstLetter.Reset();
             if (IsOpen)
             {
                 IsOpen = false;
@@ -134,6 +139,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.PageDown || input.TabNext)
             {
+                _firstLetter.Reset();
                 var res = _model.NextCategory(_loc);
                 PersistCategoryIfChanged(res);
                 EmitResult(res, worldNav);
@@ -142,6 +148,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.PageUp || input.TabPrev)
             {
+                _firstLetter.Reset();
                 var res = _model.PreviousCategory(_loc);
                 PersistCategoryIfChanged(res);
                 EmitResult(res, worldNav);
@@ -150,6 +157,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Down || input.Right || input.Tab)
             {
+                _firstLetter.Reset();
                 var res = _model.NextItem(_loc);
                 EmitResult(res, worldNav);
                 return true;
@@ -157,6 +165,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Up || input.Left || input.ShiftTab)
             {
+                _firstLetter.Reset();
                 var res = _model.PreviousItem(_loc);
                 EmitResult(res, worldNav);
                 return true;
@@ -164,6 +173,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Home)
             {
+                _firstLetter.Reset();
                 var res = _model.FirstItem(_loc);
                 EmitResult(res, worldNav, playBoundaryIfNotMoved: true);
                 return true;
@@ -171,13 +181,15 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.End)
             {
+                _firstLetter.Reset();
                 var res = _model.LastItem(_loc);
                 EmitResult(res, worldNav, playBoundaryIfNotMoved: true);
                 return true;
             }
 
-            if (input.KeyB)
+            if (input.CtrlKeyB || (!_settings.FirstLetterNavigation && input.KeyB))
             {
+                _firstLetter.Reset();
                 var cur = _model.CurrentEntry;
                 if (cur != null)
                 {
@@ -187,8 +199,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return true;
             }
 
-            if (input.Confirm || input.KeyE)
+            if (input.Confirm || (!_settings.FirstLetterNavigation && input.KeyE))
             {
+                _firstLetter.Reset();
                 var cur = _model.CurrentEntry;
                 if (cur != null)
                 {
@@ -198,6 +211,27 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 else
                 {
                     _speech.Enqueue(_model.FormatCurrentAnnouncement(_loc), SpeechPriority.Interrupt);
+                }
+                return true;
+            }
+
+            if (_settings.FirstLetterNavigation && input.HasTypedText)
+            {
+                ScannerMoveResult? lastResult = null;
+                string lastQuery = string.Empty;
+                var chars = input.TypedChars;
+                for (int i = 0; i < chars.Count; i++)
+                {
+                    if (_firstLetter.TryProcessCharacter(chars[i], out string query, out bool cycleFromNext))
+                    {
+                        lastQuery = query;
+                        lastResult = _model.FindFirstLetter(query, _loc, cycleFromNext);
+                    }
+                }
+
+                if (lastResult.HasValue)
+                {
+                    EmitFirstLetterResult(lastResult.Value, lastQuery, worldNav);
                 }
                 return true;
             }
@@ -232,6 +266,42 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
 
             if (res.Entry != null)
+            {
+                worldNav.SelectById(res.Entry.Id);
+            }
+
+            if (!string.IsNullOrEmpty(res.Announcement))
+            {
+                _speech.Enqueue(
+                    res.Announcement,
+                    _settings.InterruptOnNavigation ? SpeechPriority.Interrupt : SpeechPriority.Queued);
+            }
+        }
+
+        private void EmitFirstLetterResult(ScannerMoveResult res, string query, WorldNavigationController worldNav)
+        {
+            string expectedNoMatch = query.Length > 0
+                ? TextSanitizer.NormalizeForSpeech(_loc.T("mod.first_letter.no_match", query), _loc.CurrentLanguage)
+                : string.Empty;
+            bool isNoMatch = !res.Moved && !res.HitBoundary && !res.Wrapped
+                && expectedNoMatch.Length > 0
+                && string.Equals(res.Announcement, expectedNoMatch, StringComparison.Ordinal);
+
+            if (res.Wrapped)
+            {
+                _audio.PlayModCue(ModAudioCue.UiWrap);
+            }
+            else if (res.HitBoundary || isNoMatch)
+            {
+                _audio.PlayModCue(ModAudioCue.UiBoundary);
+            }
+
+            if (res.HitBoundary && !res.Moved && _model.FilteredEntries.Count > 0)
+            {
+                return;
+            }
+
+            if (!isNoMatch && !res.HitBoundary && res.Entry != null)
             {
                 worldNav.SelectById(res.Entry.Id);
             }

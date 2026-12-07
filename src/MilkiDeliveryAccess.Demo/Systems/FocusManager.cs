@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using MilkiDeliveryAccess.Core.Help;
 using MilkiDeliveryAccess.Core.Localization;
+using MilkiDeliveryAccess.Core.Navigation;
 using MilkiDeliveryAccess.Core.Settings;
 using MilkiDeliveryAccess.Core.Speech;
 using MilkiDeliveryAccess.Core.Text;
@@ -33,6 +34,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private readonly AudioBeaconSystem _audio;
         private readonly ModSettingsData _settings;
         private readonly Dictionary<int, string> _labelOverrides = new Dictionary<int, string>();
+        private readonly FirstLetterNavigator _firstLetter = new FirstLetterNavigator();
 
         private GameObject? _lastSelected;
         private GameObject? _lastValidSelectable;
@@ -56,6 +58,16 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         }
 
+        public void ClearDemoLetterState()
+        {
+            _lastAnnouncedLetterPanel = null;
+        }
+
+        public void ResetFirstLetter()
+        {
+            _firstLetter.Reset();
+        }
+
         public void OnSceneReset()
         {
             _lastSelected = null;
@@ -65,6 +77,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _saveResetPendingFocus = false;
             SuppressNextFocusAnnouncement = false;
             _labelOverrides.Clear();
+            _firstLetter.Reset();
         }
 
         public void OnScreenChanged(ScreenId screen)
@@ -76,6 +89,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _creditsIndex = 0;
             _settingsIndex = 0;
             _saveResetPendingFocus = false;
+            _firstLetter.Reset();
 
             if (screen != ScreenId.DemoLetters)
             {
@@ -692,12 +706,14 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Cancel)
             {
+                _firstLetter.Reset();
                 _audio.RunWithCueFallback(() => panel.OnButtonBackToMainClicked(), ModAudioCue.UiClose);
                 return;
             }
 
             if (input.Home)
             {
+                _firstLetter.Reset();
                 if (_settingsIndex == 0)
                 {
                     _audio.PlayModCue(ModAudioCue.UiBoundary);
@@ -710,6 +726,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.End)
             {
+                _firstLetter.Reset();
                 int last = rows.Count - 1;
                 if (_settingsIndex == last)
                 {
@@ -723,6 +740,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Down || input.Tab)
             {
+                _firstLetter.Reset();
                 int next = NavigationHelper.StepIndex(_settingsIndex, +1, rows.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
                 if (hitBoundary && next == _settingsIndex)
                 {
@@ -737,6 +755,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Up || input.ShiftTab)
             {
+                _firstLetter.Reset();
                 int prev = NavigationHelper.StepIndex(_settingsIndex, -1, rows.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
                 if (hitBoundary && prev == _settingsIndex)
                 {
@@ -747,6 +766,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 _settingsIndex = prev;
                 AnnounceSettingsRow(panel, rows);
                 return;
+            }
+
+            if (input.Left || input.Right || input.KeyPlus || input.KeyMinus || input.Confirm)
+            {
+                _firstLetter.Reset();
             }
 
             SettingsRowKind row = rows[_settingsIndex];
@@ -919,6 +943,37 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     break;
                 }
             }
+
+            if (!input.Confirm && !input.Left && !input.Right && !input.KeyPlus && !input.KeyMinus
+                && _settings.FirstLetterNavigation && input.HasTypedText)
+            {
+                var labels = new List<string>(rows.Count);
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    labels.Add(GetSettingsRowLabel(rows[i]));
+                }
+
+                if (FirstLetterHelper.TryHandle(_firstLetter, input, labels, _settingsIndex, _settings, _loc, _audio, _speech, out int matched))
+                {
+                    _settingsIndex = matched;
+                    AnnounceSettingsRow(panel, rows);
+                }
+            }
+        }
+
+        private string GetSettingsRowLabel(SettingsRowKind row)
+        {
+            return row switch
+            {
+                SettingsRowKind.Resolution => _loc.TranslateGameText("Game Resolution"),
+                SettingsRowKind.Fullscreen => _loc.TranslateGameText("Fullscreen"),
+                SettingsRowKind.MusicVolume => _loc.TranslateGameText("Music Volume"),
+                SettingsRowKind.SoundsVolume => _loc.TranslateGameText("Sounds Volume"),
+                SettingsRowKind.AutoClickAnimals => _loc.TranslateGameText("Auto click on animals"),
+                SettingsRowKind.BigCursor => _loc.TranslateGameText("Bigger cursor"),
+                SettingsRowKind.ResetSave => _loc.TranslateGameText("Reset Save"),
+                _ => _loc.TranslateGameText("Back")
+            };
         }
 
         private void AnnounceSettingsRow(MenuPanelSettings panel, List<SettingsRowKind> rows, SpeechPriority? priorityOverride = null)
@@ -1111,6 +1166,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Cancel)
             {
+                _firstLetter.Reset();
                 _audio.RunWithCueFallback(() => credits.OnButtonBackToMainClicked(), ModAudioCue.UiClose);
                 return;
             }
@@ -1120,6 +1176,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Home)
             {
+                _firstLetter.Reset();
                 if (_creditsIndex == 0)
                 {
                     _audio.PlayModCue(ModAudioCue.UiBoundary);
@@ -1130,6 +1187,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
             else if (input.End)
             {
+                _firstLetter.Reset();
                 int last = entries.Count - 1;
                 if (_creditsIndex == last)
                 {
@@ -1141,6 +1199,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
             else if (input.Down || input.Tab)
             {
+                _firstLetter.Reset();
                 int next = NavigationHelper.StepIndex(_creditsIndex, +1, entries.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
                 if (hitBoundary && next == _creditsIndex)
                 {
@@ -1153,6 +1212,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
             else if (input.Up || input.ShiftTab)
             {
+                _firstLetter.Reset();
                 int prev = NavigationHelper.StepIndex(_creditsIndex, -1, entries.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
                 if (hitBoundary && prev == _creditsIndex)
                 {
@@ -1165,6 +1225,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
             else if (input.Confirm)
             {
+                _firstLetter.Reset();
                 var entry = entries[_creditsIndex];
                 if (entry.ActionButton != null)
                 {
@@ -1178,6 +1239,20 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 else
                 {
                     AnnounceCreditEntry(entries, SpeechPriority.Interrupt);
+                }
+            }
+            else if (_settings.FirstLetterNavigation && input.HasTypedText)
+            {
+                var labels = new List<string>(entries.Count);
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    labels.Add(entries[i].Text);
+                }
+
+                if (FirstLetterHelper.TryHandle(_firstLetter, input, labels, _creditsIndex, _settings, _loc, _audio, _speech, out int matched))
+                {
+                    _creditsIndex = matched;
+                    AnnounceCreditEntry(entries);
                 }
             }
         }
@@ -1357,6 +1432,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Cancel)
             {
+                _firstLetter.Reset();
                 _audio.RunWithCueFallback(() => DismissActiveLetter(mgr), ModAudioCue.UiClose);
                 return;
             }
@@ -1370,6 +1446,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Confirm)
             {
+                _firstLetter.Reset();
                 var cur = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
                 var curBtn = cur != null ? cur.GetComponent<Button>() : null;
                 if (curBtn != null && buttons.Contains(curBtn))
@@ -1381,6 +1458,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     }
                     bool isDiscord = HasPersistentMethod(curBtn, "OnDiscordButtonClicked") ||
                                      curBtn.gameObject.name.IndexOf("Discord", StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (!isDiscord)
+                    {
+                        ClearDemoLetterState();
+                    }
                     _audio.RunWithCueFallback(
                         () => curBtn.onClick.Invoke(),
                         isDiscord ? ModAudioCue.UiActivate : ModAudioCue.UiClose);
@@ -1389,6 +1470,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 {
                     _audio.RunWithCueFallback(() => DismissActiveLetter(mgr), ModAudioCue.UiClose);
                 }
+                return;
+            }
+
+            if (buttons.Count > 0 && _settings.FirstLetterNavigation && input.HasTypedText)
+            {
+                HandleStandardSelectableScreen(input, ToSelectables(buttons), allowCancel: false, onCancel: null);
             }
         }
 
@@ -1405,8 +1492,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
             return null;
         }
 
-        private static void DismissActiveLetter(TEMP_LettersManager mgr)
+        private void DismissActiveLetter(TEMP_LettersManager mgr)
         {
+            ClearDemoLetterState();
             if (EventSystem.current != null)
             {
                 EventSystem.current.SetSelectedGameObject(null);
@@ -1498,6 +1586,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Cancel)
             {
+                _firstLetter.Reset();
                 _audio.RunWithCueFallback(() => UIManager.Interaction.OnCancelButtonClicked(), ModAudioCue.UiClose);
                 return;
             }
@@ -1516,24 +1605,28 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Home)
             {
+                _firstLetter.Reset();
                 JumpSelection(list, 0);
                 return;
             }
 
             if (input.End)
             {
+                _firstLetter.Reset();
                 JumpSelection(list, list.Count - 1);
                 return;
             }
 
             if (input.Up || input.Down || input.Left || input.Right || input.Tab || input.ShiftTab)
             {
+                _firstLetter.Reset();
                 CycleSelection(list, forward: input.Down || input.Right || input.Tab);
                 return;
             }
 
             if (input.Confirm)
             {
+                _firstLetter.Reset();
                 if (!hasValid)
                 {
                     GameObject fallback = PickDefaultSelectable(ScreenId.InteractionPopup, list);
@@ -1555,6 +1648,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 {
                     _speech.Enqueue(_loc.T("mod.ui.cannot_afford"), SpeechPriority.Interrupt);
                 }
+                return;
+            }
+
+            if (TryHandleSelectableFirstLetter(input, list, cur))
+            {
                 return;
             }
 
@@ -1639,6 +1737,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         {
             if (allowCancel && input.Cancel)
             {
+                _firstLetter.Reset();
                 onCancel?.Invoke();
                 return;
             }
@@ -1661,30 +1760,35 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Home)
             {
+                _firstLetter.Reset();
                 JumpSelection(selectables, 0);
                 return;
             }
 
             if (input.End)
             {
+                _firstLetter.Reset();
                 JumpSelection(selectables, selectables.Count - 1);
                 return;
             }
 
             if (input.Down || input.Right || input.Tab)
             {
+                _firstLetter.Reset();
                 CycleSelection(selectables, forward: true);
                 return;
             }
 
             if (input.Up || input.Left || input.ShiftTab)
             {
+                _firstLetter.Reset();
                 CycleSelection(selectables, forward: false);
                 return;
             }
 
             if (input.Confirm)
             {
+                _firstLetter.Reset();
                 // If selection was lost or stale, recover & announce the target instead of blindly activating Play!
                 if (!hadValidSelection || cur == null)
                 {
@@ -1717,6 +1821,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return;
             }
 
+            if (TryHandleSelectableFirstLetter(input, selectables, cur))
+            {
+                return;
+            }
+
             // Passively heal null/inactive/off-screen EventSystem selection on idle frames without spamming speech
             if (!hadValidSelection && EventSystem.current != null)
             {
@@ -1725,6 +1834,33 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     : selectables[0].gameObject;
                 SetSelectionSilent(fallback);
             }
+        }
+
+        private bool TryHandleSelectableFirstLetter(ModInput input, List<Selectable> selectables, GameObject? currentSelection)
+        {
+            if (!_settings.FirstLetterNavigation || !input.HasTypedText || selectables.Count == 0)
+            {
+                return false;
+            }
+
+            var labels = new List<string>(selectables.Count);
+            for (int i = 0; i < selectables.Count; i++)
+            {
+                GameObject go = selectables[i].gameObject;
+                string raw = ExtractControlLabel(go);
+                labels.Add(!string.IsNullOrEmpty(raw) ? _loc.TranslateGameText(raw) : go.name);
+            }
+
+            int curIdx = selectables.FindIndex(s => s != null && s.gameObject == currentSelection);
+            if (FirstLetterHelper.TryHandle(_firstLetter, input, labels, curIdx, _settings, _loc, _audio, _speech, out int matched))
+            {
+                var target = selectables[matched].gameObject;
+                SetSelectionSilent(target);
+                AnnounceGameObject(target, matched, selectables.Count);
+                return true;
+            }
+
+            return false;
         }
 
         private void JumpSelection(List<Selectable> selectables, int targetIdx)

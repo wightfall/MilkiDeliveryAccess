@@ -10,7 +10,8 @@ namespace MilkiDeliveryAccess.Core.Updating
 {
     /// <summary>
     /// Queries GitHub Releases API (or parses release JSON directly for offline testing)
-    /// and selects matching release zip assets for Demo, Full, or Installer updates.
+    /// and selects matching release assets (.zip mod packages for Demo/Full, and single-file .exe
+    /// preferred over legacy .zip for Installer updates).
     /// </summary>
     public sealed class GitHubUpdateChecker
     {
@@ -102,6 +103,15 @@ namespace MilkiDeliveryAccess.Core.Updating
             }
             return best;
         }
+
+        public static GitHubReleaseAsset? FindDemoAsset(GitHubReleaseInfo? release) =>
+            release?.FindDemoAsset();
+
+        public static GitHubReleaseAsset? FindFullAsset(GitHubReleaseInfo? release) =>
+            release?.FindFullAsset();
+
+        public static GitHubReleaseAsset? FindInstallerAsset(GitHubReleaseInfo? release) =>
+            release?.FindInstallerAsset();
 
         private static bool TryParseSingleRelease(Dictionary<string, object?> obj, out GitHubReleaseInfo? release)
         {

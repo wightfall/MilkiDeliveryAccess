@@ -35,7 +35,7 @@ namespace MilkiDeliveryAccess.Demo.Config
 
             if (count == 1)
             {
-                hitBoundary = !wrap;
+                hitBoundary = true;
                 return 0;
             }
 
@@ -67,14 +67,14 @@ namespace MilkiDeliveryAccess.Demo.Config
     }
 
     /// <summary>
-    /// Binds all 39 <see cref="ModSettingsData"/> properties to BepInEx <see cref="ConfigFile"/>
+    /// Binds all 43 <see cref="ModSettingsData"/> properties to BepInEx <see cref="ConfigFile"/>
     /// with single-write dirty-checked persistence and automatic legacy key migration.
     /// </summary>
     internal sealed class ModConfigStore
     {
         private readonly ConfigFile _config;
 
-        // Group 1 — General & Speech (17 entries)
+        // Group 1 — General & Speech (20 entries)
         private readonly ConfigEntry<string> _language;
         private readonly ConfigEntry<bool> _interruptOnNavigation;
         private readonly ConfigEntry<bool> _announceSoundCuePreview;
@@ -85,6 +85,9 @@ namespace MilkiDeliveryAccess.Demo.Config
         private readonly ConfigEntry<bool> _announceModDescriptions;
         private readonly ConfigEntry<bool> _announceModHints;
         private readonly ConfigEntry<bool> _announceGameDescriptions;
+        private readonly ConfigEntry<bool> _announceQuestRewards;
+        private readonly ConfigEntry<bool> _announceResourceChanges;
+        private readonly ConfigEntry<bool> _announceVisualCues;
         private readonly ConfigEntry<bool> _announceTravelMilestones;
         private readonly ConfigEntry<int> _travelMilestoneMeters;
         private readonly ConfigEntry<bool> _autoEnableAutoClickAnimals;
@@ -93,8 +96,9 @@ namespace MilkiDeliveryAccess.Demo.Config
         private readonly ConfigEntry<bool> _debugLogging;
         private readonly ConfigEntry<bool> _enableDebugCommands;
 
-        // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (5 entries)
+        // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (6 entries)
         private readonly ConfigEntry<bool> _wrapMenus;
+        private readonly ConfigEntry<bool> _firstLetterNavigation;
         private readonly ConfigEntry<bool> _scannerEnabled;
         private readonly ConfigEntry<string> _scannerCategory;
         private readonly ConfigEntry<bool> _autoAnnouncePassingObjects;
@@ -134,7 +138,7 @@ namespace MilkiDeliveryAccess.Demo.Config
             config.SaveOnConfigSet = false;
             try
             {
-                // Group 1 — General & Speech (16 entries)
+                // Group 1 — General & Speech (20 entries)
                 _language = config.Bind("General", "Language", defaults.Language, "Mod and screen reader language code (en, th, or external locale code).");
                 _interruptOnNavigation = config.Bind("Speech", "InterruptOnNavigation", defaults.InterruptOnNavigation, "Interrupt previous speech immediately when navigating menus or targets.");
                 _announceSoundCuePreview = config.Bind("Speech", "AnnounceSoundCuePreview", defaults.AnnounceSoundCuePreview, "Announce 'Playing sound cue' when previewing cues in Shift+F1 (turn off to hear only the sound).");
@@ -145,6 +149,9 @@ namespace MilkiDeliveryAccess.Demo.Config
                 _announceModDescriptions = config.Bind("Speech", "AnnounceModDescriptions", defaults.AnnounceModDescriptions, "Include mod setting and key/cue descriptions inside F6 Mod Settings and Shift+F1 Help Browser.");
                 _announceModHints = config.Bind("Speech", "AnnounceModHints", defaults.AnnounceModHints, "Include extra navigation and usage hints inside F6 Mod Settings and Shift+F1 Help Browser.");
                 _announceGameDescriptions = config.Bind("Speech", "AnnounceGameDescriptions", defaults.AnnounceGameDescriptions, "Include in-game item, upgrade, shop, quest, cow food, and interaction descriptions.");
+                _announceQuestRewards = config.Bind("Speech", "AnnounceQuestRewards", defaults.AnnounceQuestRewards, "Announce exact quest rewards when completing a quest.");
+                _announceResourceChanges = config.Bind("Speech", "AnnounceResourceChanges", defaults.AnnounceResourceChanges, "Announce floating coin, energy, item, and villager trust changes during gameplay.");
+                _announceVisualCues = config.Bind("Speech", "AnnounceVisualCues", defaults.AnnounceVisualCues, "Announce visual-only cues such as autosaves, approaching destination, affordability, and NPC/cow/mailbox status badges.");
                 _announceTravelMilestones = config.Bind("Gameplay", "AnnounceTravelMilestones", defaults.AnnounceTravelMilestones, "Announce remaining distance periodically while biking.");
                 _travelMilestoneMeters = config.Bind("Gameplay", "TravelMilestoneMeters", defaults.TravelMilestoneMeters, new ConfigDescription("Distance interval in meters for travel progress announcements (25, 50, or 100).", new AcceptableValueList<int>(25, 50, 100)));
                 _autoEnableAutoClickAnimals = config.Bind("Gameplay", "AutoEnableAutoClickAnimals", defaults.AutoEnableAutoClickAnimals, "Automatically enable the game's built-in Auto Click Animals accessibility toggle if off.");
@@ -153,8 +160,9 @@ namespace MilkiDeliveryAccess.Demo.Config
                 _debugLogging = config.Bind("Diagnostics", "DebugLogging", defaults.DebugLogging, "Write verbose runtime tracing into BepInEx/LogOutput.log for troubleshooting.");
                 _enableDebugCommands = config.Bind("Diagnostics", "EnableDebugCommands", defaults.EnableDebugCommands, "Enable opt-in debug test commands (F9 status, Shift+F9 cue audit, and debug_commands.txt runner).");
 
-                // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (5 entries)
+                // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (6 entries)
                 _wrapMenus = config.Bind("Navigation", "WrapMenus", defaults.WrapMenus, "Wrap from the end back to the start in menus, lists, tabs, Help Browser, Mod Settings, and World Scanner.");
+                _firstLetterNavigation = config.Bind("Navigation", "FirstLetterNavigation", defaults.FirstLetterNavigation, "Type letters or digits inside menus, lists, and overlays to jump directly to matching items (supports English and Thai).");
                 _scannerEnabled = config.Bind("Scanner", "ScannerEnabled", defaults.ScannerEnabled, "Enable the F7 World Scanner and quick target cycling.");
                 _scannerCategory = config.Bind("Scanner", "ScannerCategory", defaults.ScannerCategory.ToString(), "Default category filter for the World Scanner (All, NpcAndDelivery, Resources, ShopAndStations, TravelAndExits).");
                 _autoAnnouncePassingObjects = config.Bind("Scanner", "AutoAnnouncePassingObjects", defaults.AutoAnnouncePassingObjects, "Automatically announce passing objects while riding manually.");
@@ -213,6 +221,9 @@ namespace MilkiDeliveryAccess.Demo.Config
             data.AnnounceModDescriptions = _announceModDescriptions.Value;
             data.AnnounceModHints = _announceModHints.Value;
             data.AnnounceGameDescriptions = _announceGameDescriptions.Value;
+            data.AnnounceQuestRewards = _announceQuestRewards.Value;
+            data.AnnounceResourceChanges = _announceResourceChanges.Value;
+            data.AnnounceVisualCues = _announceVisualCues.Value;
             data.AnnounceTravelMilestones = _announceTravelMilestones.Value;
             data.TravelMilestoneMeters = _travelMilestoneMeters.Value;
             data.AutoEnableAutoClickAnimals = _autoEnableAutoClickAnimals.Value;
@@ -222,6 +233,7 @@ namespace MilkiDeliveryAccess.Demo.Config
             data.EnableDebugCommands = _enableDebugCommands.Value;
 
             data.WrapMenus = _wrapMenus.Value;
+            data.FirstLetterNavigation = _firstLetterNavigation.Value;
             data.ScannerEnabled = _scannerEnabled.Value;
             if (Enum.TryParse(_scannerCategory.Value, ignoreCase: true, out ScannerCategory parsedCat))
             {
@@ -276,6 +288,9 @@ namespace MilkiDeliveryAccess.Demo.Config
                 SetIfChanged(_announceModDescriptions, data.AnnounceModDescriptions, ref dirty);
                 SetIfChanged(_announceModHints, data.AnnounceModHints, ref dirty);
                 SetIfChanged(_announceGameDescriptions, data.AnnounceGameDescriptions, ref dirty);
+                SetIfChanged(_announceQuestRewards, data.AnnounceQuestRewards, ref dirty);
+                SetIfChanged(_announceResourceChanges, data.AnnounceResourceChanges, ref dirty);
+                SetIfChanged(_announceVisualCues, data.AnnounceVisualCues, ref dirty);
                 SetIfChanged(_announceTravelMilestones, data.AnnounceTravelMilestones, ref dirty);
                 SetIfChanged(_travelMilestoneMeters, data.TravelMilestoneMeters, ref dirty);
                 SetIfChanged(_autoEnableAutoClickAnimals, data.AutoEnableAutoClickAnimals, ref dirty);
@@ -285,6 +300,7 @@ namespace MilkiDeliveryAccess.Demo.Config
                 SetIfChanged(_enableDebugCommands, data.EnableDebugCommands, ref dirty);
 
                 SetIfChanged(_wrapMenus, data.WrapMenus, ref dirty);
+                SetIfChanged(_firstLetterNavigation, data.FirstLetterNavigation, ref dirty);
                 SetIfChanged(_scannerEnabled, data.ScannerEnabled, ref dirty);
                 SetStringIfChanged(_scannerCategory, data.ScannerCategory.ToString(), ref dirty);
                 SetIfChanged(_autoAnnouncePassingObjects, data.AutoAnnouncePassingObjects, ref dirty);

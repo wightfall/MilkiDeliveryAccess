@@ -351,6 +351,8 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Contains(model.Groups[1].Entries, e => e.Id == "key.buffer_messages");
             Assert.Contains(model.Groups[1].Entries, e => e.Id == "key.buffer_categories");
             Assert.Contains(model.Groups[1].Entries, e => e.Id == "key.buffer_first_last");
+            Assert.Equal(8, model.Groups[3].Entries.Count);
+            Assert.Contains(model.Groups[3].Entries, e => e.Id == "key.first_letter");
             // World cycle label no longer claims Comma / Period (reserved for Gameplay Message Buffer)
             string worldCycleLabel = loc.T("key.world_cycle.label");
             Assert.DoesNotContain("Comma", worldCycleLabel, StringComparison.OrdinalIgnoreCase);
@@ -501,30 +503,30 @@ namespace MilkiDeliveryAccess.Tests
                     if (model.IsOnGroupHeading)
                     {
                         string groupPosMarker = lang == "en" ? "group " : "หมวดหมู่ ";
-                        if (showPos) Assert.Contains(groupPosMarker, ann);
-                        else Assert.DoesNotContain(groupPosMarker, ann);
+                        if (showPos) Assert.Contains(groupPosMarker, ann, StringComparison.Ordinal);
+                        else Assert.DoesNotContain(groupPosMarker, ann, StringComparison.Ordinal);
 
                         string headingAct = model.Activate(loc);
                         AssertCleanSpeech(headingAct, lang, $"headingAct mask={mask}");
-                        if (showHint) Assert.Contains(loc.T("help.browser.group_heading_hint"), headingAct);
-                        else Assert.DoesNotContain(loc.T("help.browser.group_heading_hint"), headingAct);
+                        if (showHint) Assert.Contains(loc.T("help.browser.group_heading_hint"), headingAct, StringComparison.Ordinal);
+                        else Assert.DoesNotContain(loc.T("help.browser.group_heading_hint"), headingAct, StringComparison.Ordinal);
                     }
                     else
                     {
                         var entry = model.CurrentEntry!;
                         string descText = loc.T(entry.DescriptionKey);
-                        if (showDesc) Assert.Contains(descText, ann);
-                        else Assert.DoesNotContain(descText, ann);
+                        if (showDesc) Assert.Contains(descText, ann, StringComparison.Ordinal);
+                        else Assert.DoesNotContain(descText, ann, StringComparison.Ordinal);
 
-                        string itemPosMarker = lang == "en" ? "Item " : "รายการที่ ";
-                        if (showPos) Assert.Contains(itemPosMarker, ann);
-                        else Assert.DoesNotContain(itemPosMarker, ann);
+                        string itemPosText = loc.T("help.browser.item_position", model.CurrentEntryIndex + 1, model.CurrentGroup.Entries.Count);
+                        if (showPos) Assert.Contains(itemPosText, ann, StringComparison.Ordinal);
+                        else Assert.DoesNotContain(itemPosText, ann, StringComparison.Ordinal);
 
                         if (entry.IsSoundCue)
                         {
                             string cueHint = loc.T("help.browser.cue_hint");
-                            if (showHint) Assert.Contains(cueHint, ann);
-                            else Assert.DoesNotContain(cueHint, ann);
+                            if (showHint) Assert.Contains(cueHint, ann, StringComparison.Ordinal);
+                            else Assert.DoesNotContain(cueHint, ann, StringComparison.Ordinal);
                         }
                     }
 

@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-    Builds and packages MilkiDeliveryAccess release ZIP archives and SHA256SUMS.txt into dist\.
+    Builds and packages MilkiDeliveryAccess release artifacts (Demo mod ZIP + single-file Installer EXE) and SHA256SUMS.txt into dist\.
 .DESCRIPTION
     Pure Windows PowerShell 5.1 script.
     Produces:
       - dist\MilkiDeliveryAccess-Demo-v<ver>-win-x64.zip (unless -SkipDemoMod is set)
-      - dist\MilkiDeliveryAccess-Installer-v<ver>-win-x64.zip (unless -SkipInstaller is set)
+      - dist\MilkiDeliveryAccess-Installer-v<ver>-win-x64.exe (single-file standalone EXE with embedded prism.dll & locales, unless -SkipInstaller is set)
       - dist\SHA256SUMS.txt
 .PARAMETER Version
     Override release version (defaults to <Version> in Directory.Build.props).
@@ -18,9 +18,9 @@
 .PARAMETER SkipDemoMod
     Skip building and packaging the Demo mod zip (useful in CI when game DLLs are unavailable).
 .PARAMETER SkipInstaller
-    Skip building and packaging the Windows Installer zip.
+    Skip building and packaging the single-file Windows Installer executable.
 .PARAMETER SelfContainedInstaller
-    Publish the Windows Installer as self-contained win-x64 (default: framework-dependent win-x64).
+    Publish the Windows Installer as a zero-prerequisite self-contained single-file win-x64 EXE (default: framework-dependent win-x64 single-file EXE for offline local builds).
 #>
 [CmdletBinding()]
 param(
@@ -189,38 +189,58 @@ if (-not $SkipDemoMod) {
     Write-Host "[package_release] Created: $DemoZipPath" -ForegroundColor Green
 }
 
-# 2. Package Windows Installer ZIP
+# 2. Package Windows Installer Single-File Standalone EXE (prism.dll & mod_{en,th}.txt embedded inside)
 if (-not $SkipInstaller) {
-    Write-Host "[package_release] Publishing MilkiDeliveryAccess.Installer ($Configuration)..." -ForegroundColor Cyan
+    $modeLabel = if ($SelfContainedInstaller) { "self-contained" } else { "framework-dependent" }
+    Write-Host "[package_release] Publishing single-file MilkiDeliveryAccess.Installer ($Configuration, $modeLabel)..." -ForegroundColor Cyan
     $InstallerProj = Join-Path $RepoRoot "src\MilkiDeliveryAccess.Installer\MilkiDeliveryAccess.Installer.csproj"
     $InstallerStage = Join-Path $StageRoot "installer"
     New-Item -ItemType Directory -Force -Path $InstallerStage | Out-Null
 
+    if (-not ($PrismDll -and (Test-Path -LiteralPath $PrismDll))) {
+        Write-Warning "prism.dll not found in vendor\; single-file installer will be built without embedded prism.dll."
+    }
+
     $scFlag = if ($SelfContainedInstaller) { "true" } else { "false" }
-    & dotnet publish $InstallerProj -c $Configuration -r win-x64 "--self-contained=$scFlag" -o $InstallerStage "-p:Version=$CleanVersion" "-p:BuildMod=false"
+    $publishArgs = @(
+        "publish", $InstallerProj,
+        "-c", $Configuration,
+        "-r", "win-x64",
+        "--self-contained=$scFlag",
+        "-o", $InstallerStage,
+        "-p:Version=$CleanVersion",
+        "-p:BuildMod=false",
+        "-p:PublishSingleFile=true",
+        "-p:DebugType=embedded",
+        "-p:DebugSymbols=false",
+        "-p:IncludeNativeLibrariesForSelfExtract=true"
+    )
+    if ($SelfContainedInstaller) {
+        $publishArgs += "-p:EnableCompressionInSingleFile=true"
+    }
+    if ($PrismDll -and (Test-Path -LiteralPath $PrismDll)) {
+        $publishArgs += "-p:PrismDllPath=$PrismDll"
+    }
+
+    & dotnet @publishArgs
     if ($LASTEXITCODE -ne 0) {
         throw "Installer publish failed with exit code $LASTEXITCODE"
     }
 
-    if ($PrismDll -and (Test-Path -LiteralPath $PrismDll)) {
-        Copy-Item -LiteralPath $PrismDll -Destination (Join-Path $InstallerStage "prism.dll") -Force
-    } else {
-        Write-Warning "prism.dll not found in vendor\; installer will run without bundled prism.dll."
+    $PublishedExe = Join-Path $InstallerStage "MilkiDeliveryAccess.Installer.exe"
+    if (-not (Test-Path -LiteralPath $PublishedExe)) {
+        throw "Expected single-file installer executable not found at: $PublishedExe"
     }
 
-    Copy-Locales -DestLocalesDir (Join-Path $InstallerStage "locales")
-    foreach ($doc in @("README.md", "THIRD-PARTY-NOTICES.md", "LICENSE")) {
-        $srcDoc = Join-Path $RepoRoot $doc
-        if (Test-Path -LiteralPath $srcDoc) {
-            Copy-Item -LiteralPath $srcDoc -Destination (Join-Path $InstallerStage $doc) -Force
-        }
+    $InstallerExeName = "MilkiDeliveryAccess-Installer-v$CleanVersion-win-x64.exe"
+    $InstallerExePath = Join-Path $OutputDir $InstallerExeName
+    if (Test-Path -LiteralPath $InstallerExePath) {
+        Remove-Item -LiteralPath $InstallerExePath -Force
     }
-
-    $InstallerZipName = "MilkiDeliveryAccess-Installer-v$CleanVersion-win-x64.zip"
-    $InstallerZipPath = Join-Path $OutputDir $InstallerZipName
-    New-CleanZip -SourceDir $InstallerStage -ZipPath $InstallerZipPath
-    $Artifacts.Add($InstallerZipPath)
-    Write-Host "[package_release] Created: $InstallerZipPath" -ForegroundColor Green
+    Copy-Item -LiteralPath $PublishedExe -Destination $InstallerExePath -Force
+    $Artifacts.Add($InstallerExePath)
+    $sizeMb = [Math]::Round(((Get-Item -LiteralPath $InstallerExePath).Length / 1MB), 2)
+    Write-Host "[package_release] Created: $InstallerExePath ($sizeMb MB)" -ForegroundColor Green
 }
 
 # 3. Clean up staging and write SHA256SUMS.txt

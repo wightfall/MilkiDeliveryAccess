@@ -11,8 +11,9 @@ namespace MilkiDeliveryAccess.Demo.Input
     /// Application.isFocused-safe (Steam Overlay / Alt-Tab safe) and avoids Shift+Tab conflicts with Steam Overlay
     /// unless explicitly enabled in Mod Settings.
     /// </summary>
-    internal sealed class ModInput
+    internal sealed class ModInput : IDisposable
     {
+        private const int MaxPendingTextChars = 64;
         private const float StickDeadzone = 0.55f;
         private const float RepeatInitialDelay = 0.35f;
         private const float RepeatInterval = 0.14f;
@@ -36,6 +37,11 @@ namespace MilkiDeliveryAccess.Demo.Input
         private int _lastRStickY;
 
         private readonly Queue<Action<ModInput>> _syntheticQueue = new Queue<Action<ModInput>>();
+        private readonly object _textLock = new object();
+        private readonly List<char> _pendingTextChars = new List<char>(16);
+        private readonly List<char> _typedChars = new List<char>(16);
+        private Keyboard? _subscribedKeyboard;
+        private bool _disposed;
 
         private bool _verifyModifiersAfterFocusRegain;
         private int _skipFramesAfterFocusRegain;
@@ -113,12 +119,123 @@ namespace MilkiDeliveryAccess.Demo.Input
         public bool KeyPlus { get; private set; }
         public bool KeyMinus { get; private set; }
 
+        // Ctrl+letter menu actions (always available even when FirstLetterNavigation is enabled)
+        public bool CtrlKeyB { get; private set; }
+        public bool CtrlKeyC { get; private set; }
+        public bool CtrlKeyH { get; private set; }
+        public bool CtrlKeyP { get; private set; }
+        public bool CtrlKeyX { get; private set; }
+
+        // Unicode / Thai / ASCII characters typed this frame via Keyboard.current.onTextInput (or synthetic debug queue)
+        public IReadOnlyList<char> TypedChars => _typedChars;
+        public bool HasTypedText => _typedChars.Count > 0;
+
+        public bool ContainsAsciiChar(char target)
+        {
+            char lower = char.ToLowerInvariant(target);
+            for (int i = 0; i < _typedChars.Count; i++)
+            {
+                char ch = _typedChars[i];
+                if (ch <= 0x7F && char.ToLowerInvariant(ch) == lower)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            UnsubscribeKeyboard();
+            ClearPendingText();
+            _typedChars.Clear();
+        }
+
+        private void EnsureKeyboardTextSubscription(Keyboard? kb)
+        {
+            if (_disposed || ReferenceEquals(kb, _subscribedKeyboard))
+            {
+                return;
+            }
+
+            UnsubscribeKeyboard();
+            if (kb != null)
+            {
+                try
+                {
+                    kb.onTextInput += HandleTextInput;
+                    _subscribedKeyboard = kb;
+                }
+                catch
+                {
+                    _subscribedKeyboard = null;
+                }
+            }
+        }
+
+        private void UnsubscribeKeyboard()
+        {
+            var prev = _subscribedKeyboard;
+            _subscribedKeyboard = null;
+            if (prev != null)
+            {
+                try
+                {
+                    prev.onTextInput -= HandleTextInput;
+                }
+                catch
+                {
+                    // Ignore teardown errors
+                }
+            }
+        }
+
+        private void HandleTextInput(char ch)
+        {
+            if (_disposed || !Application.isFocused || char.IsControl(ch))
+            {
+                return;
+            }
+
+            lock (_textLock)
+            {
+                if (_pendingTextChars.Count < MaxPendingTextChars)
+                {
+                    _pendingTextChars.Add(ch);
+                }
+            }
+        }
+
+        private void ClearPendingText()
+        {
+            lock (_textLock)
+            {
+                _pendingTextChars.Clear();
+            }
+        }
+
+        private void DrainPendingTextIntoTypedChars()
+        {
+            _typedChars.Clear();
+            lock (_textLock)
+            {
+                if (_pendingTextChars.Count > 0)
+                {
+                    _typedChars.AddRange(_pendingTextChars);
+                    _pendingTextChars.Clear();
+                }
+            }
+        }
+
         // Continuous manual riding axis (A/D or Gamepad Left Stick X)
         public float BikeRideAxis { get; private set; }
 
         public void Clear()
         {
             ClearButtonsOnly();
+            ClearPendingText();
             _shiftUnverifiedHeldSeconds = 0f;
             _ctrlUnverifiedHeldSeconds = 0f;
             _altUnverifiedHeldSeconds = 0f;
@@ -137,7 +254,9 @@ namespace MilkiDeliveryAccess.Demo.Input
             BufferPrevMsg = BufferNextMsg = BufferFirstMsg = BufferLastMsg = false;
             BufferPrevCat = BufferNextCat = BufferFirstCat = BufferLastCat = false;
             KeyB = KeyH = KeyT = KeyG = KeyI = KeyM = KeyQ = KeyN = KeyP = KeyC = KeyR = KeyE = KeyX = false;
+            CtrlKeyB = CtrlKeyC = CtrlKeyH = CtrlKeyP = CtrlKeyX = false;
             KeyDelete = Key1 = Key2 = Key3 = KeyPlus = KeyMinus = false;
+            _typedChars.Clear();
             BikeRideAxis = 0f;
             _lastStickX = 0;
             _lastStickY = 0;
@@ -200,6 +319,11 @@ namespace MilkiDeliveryAccess.Demo.Input
                 "r" => m => m.KeyR = true,
                 "e" => m => m.KeyE = true,
                 "x" => m => m.KeyX = true,
+                "ctrl+b" or "ctrlb" => m => m.CtrlKeyB = true,
+                "ctrl+c" or "ctrlc" => m => m.CtrlKeyC = true,
+                "ctrl+h" or "ctrlh" => m => m.CtrlKeyH = true,
+                "ctrl+p" or "ctrlp" => m => m.CtrlKeyP = true,
+                "ctrl+x" or "ctrlx" => m => m.CtrlKeyX = true,
                 "delete" or "del" => m => m.KeyDelete = true,
                 "1" => m => m.Key1 = true,
                 "2" => m => m.Key2 = true,
@@ -241,6 +365,24 @@ namespace MilkiDeliveryAccess.Demo.Input
             };
             if (act == null) return false;
             _syntheticQueue.Enqueue(act);
+            return true;
+        }
+
+        public bool QueueSyntheticText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            var filtered = new List<char>(text.Length);
+            for (int i = 0; i < text.Length; i++)
+            {
+                char ch = text[i];
+                if (!char.IsControl(ch))
+                {
+                    filtered.Add(ch);
+                }
+            }
+
+            if (filtered.Count == 0) return false;
+            _syntheticQueue.Enqueue(m => m._typedChars.AddRange(filtered));
             return true;
         }
 
@@ -305,14 +447,17 @@ namespace MilkiDeliveryAccess.Demo.Input
                 return;
             }
 
+            var kb = Keyboard.current;
+            EnsureKeyboardTextSubscription(kb);
+
             if (_skipFramesAfterFocusRegain > 0)
             {
                 _skipFramesAfterFocusRegain--;
                 ClearButtonsOnly();
+                ClearPendingText();
                 return;
             }
 
-            var kb = Keyboard.current;
             var gp = Gamepad.current;
             float dt = Mathf.Min(Mathf.Max(0f, Time.unscaledDeltaTime), MaxDeltaStepSeconds);
 
@@ -336,6 +481,7 @@ namespace MilkiDeliveryAccess.Demo.Input
             if (alt)
             {
                 ClearButtonsOnly();
+                ClearPendingText();
                 return;
             }
 
@@ -461,12 +607,21 @@ namespace MilkiDeliveryAccess.Demo.Input
                 Key3 = WasPressed(kb, Key.Digit3, KeyCode.Alpha3) || WasPressed(kb, Key.Numpad3, KeyCode.Keypad3);
                 KeyPlus = WasPressed(kb, Key.Equals, KeyCode.Equals) || WasPressed(kb, Key.NumpadPlus, KeyCode.KeypadPlus);
                 KeyMinus = WasPressed(kb, Key.Minus, KeyCode.Minus) || WasPressed(kb, Key.NumpadMinus, KeyCode.KeypadMinus);
+                CtrlKeyB = CtrlKeyC = CtrlKeyH = CtrlKeyP = CtrlKeyX = false;
+                DrainPendingTextIntoTypedChars();
             }
             else
             {
                 Comma = Period = false;
                 KeyB = KeyH = KeyT = KeyG = KeyI = KeyM = KeyQ = KeyN = KeyP = KeyC = KeyR = KeyE = KeyX = false;
                 KeyDelete = Key1 = Key2 = Key3 = KeyPlus = KeyMinus = false;
+                CtrlKeyB = WasPressed(kb, Key.B, KeyCode.B);
+                CtrlKeyC = WasPressed(kb, Key.C, KeyCode.C);
+                CtrlKeyH = WasPressed(kb, Key.H, KeyCode.H);
+                CtrlKeyP = WasPressed(kb, Key.P, KeyCode.P);
+                CtrlKeyX = WasPressed(kb, Key.X, KeyCode.X);
+                _typedChars.Clear();
+                ClearPendingText();
             }
 
             // Gameplay-only Message Buffer navigation (Keyboard ,/. & [/] + Shift; Gamepad Right Stick + LT)

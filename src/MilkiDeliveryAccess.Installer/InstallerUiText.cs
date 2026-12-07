@@ -60,7 +60,6 @@ namespace MilkiDeliveryAccess.Installer
         public string BtnCheckUpdates => Bi("&Check for Updates", "ตรวจสอบอัปเดต (&C)");
         public string BtnInstall => Bi("&Install / Update Mod", "ติดตั้ง / อัปเดตม็อด (&I)");
         public string BtnInstallZip => Bi("Install from Local &Zip...", "ติดตั้งจากไฟล์ซิปในเครื่อง (&Z)...");
-        public string BtnReleaseNotes => Bi("Release &Notes", "รายละเอียดเวอร์ชัน (&N)");
         public string BtnUninstall => Bi("&Uninstall Mod", "ถอนการติดตั้งม็อด (&U)");
         public string BtnLaunch => Bi("Launch &Game", "เปิดเกม (&G)");
         public string BtnHelp => Bi("&Help (F1)", "ช่วยเหลือ (&H / F1)");
@@ -119,7 +118,7 @@ namespace MilkiDeliveryAccess.Installer
             "  Alt+C             Check GitHub for the latest mod release.\r\n" +
             "  Alt+I             Download and install/update the mod from GitHub.\r\n" +
             "  Alt+Z             Install or repair from a local release .zip file.\r\n" +
-            "  Alt+N             View full formatted release notes & detected links.\r\n" +
+            "  Alt+V             View full formatted release notes & detected links.\r\n" +
             "  Alt+U             Uninstall the mod safely (preserves game saves).\r\n" +
             "  Alt+G             Launch Milki Delivery.\r\n\r\n" +
             "Startup Focus & What's New:\r\n" +
@@ -149,7 +148,7 @@ namespace MilkiDeliveryAccess.Installer
             "  Alt+C             ตรวจสอบอัปเดตล่าสุดจาก GitHub\r\n" +
             "  Alt+I             ดาวน์โหลดและติดตั้งหรืออัปเดตม็อดจาก GitHub\r\n" +
             "  Alt+Z             ติดตั้งหรือซ่อมแซมจากไฟล์ .zip ในเครื่อง\r\n" +
-            "  Alt+N             อ่านรายละเอียดเวอร์ชันแบบจัดรูปแบบและลิงก์ที่ตรวจพบ\r\n" +
+            "  Alt+V             อ่านรายละเอียดเวอร์ชันแบบจัดรูปแบบและลิงก์ที่ตรวจพบ\r\n" +
             "  Alt+U             ถอนการติดตั้งม็อดอย่างปลอดภัย (ไม่ลบไฟล์เซฟเกม)\r\n" +
             "  Alt+G             เปิดเกม Milki Delivery\r\n\r\n" +
             "โฟกัสเริ่มต้นและแผงมีอะไรใหม่:\r\n" +

@@ -1,8 +1,10 @@
 using System;
 using MilkiDeliveryAccess.Core.Help;
 using MilkiDeliveryAccess.Core.Localization;
+using MilkiDeliveryAccess.Core.Navigation;
 using MilkiDeliveryAccess.Core.Settings;
 using MilkiDeliveryAccess.Core.Speech;
+using MilkiDeliveryAccess.Core.Text;
 using MilkiDeliveryAccess.Demo.Audio;
 using MilkiDeliveryAccess.Demo.Input;
 using UnityEngine;
@@ -22,6 +24,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private readonly LocalizationManager _loc;
         private readonly AudioBeaconSystem _audio;
         private readonly ModSettingsMenuModel _model;
+        private readonly FirstLetterNavigator _firstLetter = new FirstLetterNavigator();
         private readonly Action<ModSettingsData, string?, string?> _onSettingsChanged;
         private readonly Action<GameObject?, bool>? _onRestoreFocus;
 
@@ -54,6 +57,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         {
             if (_model.IsOpen) return;
 
+            _firstLetter.Reset();
             _savedTimeScale = Time.timeScale;
             _savedSelectedObject = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
             Time.timeScale = 0f;
@@ -68,6 +72,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         {
             if (!_model.IsOpen) return;
 
+            _firstLetter.Reset();
             _audio.StopPreview();
             string msg = _model.Close(_loc);
             Time.timeScale = _savedTimeScale;
@@ -87,6 +92,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         public void ForceCloseOnTeardown()
         {
+            _firstLetter.Reset();
             if (_model.IsOpen)
             {
                 _audio.StopPreview();
@@ -112,6 +118,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             SettingsActionResult result;
             if (input.PageDown || input.TabNext)
             {
+                _firstLetter.Reset();
                 result = _model.NextGroup(_loc);
                 EmitResult(result);
                 return true;
@@ -119,6 +126,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.PageUp || input.TabPrev)
             {
+                _firstLetter.Reset();
                 result = _model.PreviousGroup(_loc);
                 EmitResult(result);
                 return true;
@@ -126,6 +134,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Home)
             {
+                _firstLetter.Reset();
                 result = _model.First(_loc);
                 EmitResult(result, playBoundaryIfNotMoved: true);
                 return true;
@@ -133,6 +142,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.End)
             {
+                _firstLetter.Reset();
                 result = _model.Last(_loc);
                 EmitResult(result, playBoundaryIfNotMoved: true);
                 return true;
@@ -140,6 +150,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Down || input.Tab)
             {
+                _firstLetter.Reset();
                 result = _model.MoveNext(_loc);
                 EmitResult(result);
                 return true;
@@ -147,6 +158,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Up || input.ShiftTab)
             {
+                _firstLetter.Reset();
                 result = _model.MovePrevious(_loc);
                 EmitResult(result);
                 return true;
@@ -154,6 +166,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Left || input.KeyMinus)
             {
+                _firstLetter.Reset();
                 result = _model.AdjustLeft(_loc);
                 EmitResult(result, forceInterrupt: true);
                 return true;
@@ -161,6 +174,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Right || input.KeyPlus)
             {
+                _firstLetter.Reset();
                 result = _model.AdjustRight(_loc);
                 EmitResult(result, forceInterrupt: true);
                 return true;
@@ -168,8 +182,30 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Confirm)
             {
+                _firstLetter.Reset();
                 result = _model.Activate(_loc);
                 EmitResult(result, forceInterrupt: true);
+                return true;
+            }
+
+            if (_model.Settings.FirstLetterNavigation && input.HasTypedText)
+            {
+                SettingsActionResult? lastResult = null;
+                string lastQuery = string.Empty;
+                var chars = input.TypedChars;
+                for (int i = 0; i < chars.Count; i++)
+                {
+                    if (_firstLetter.TryProcessCharacter(chars[i], out string query, out bool cycleFromNext))
+                    {
+                        lastQuery = query;
+                        lastResult = _model.FindFirstLetter(query, _loc, cycleFromNext);
+                    }
+                }
+
+                if (lastResult.HasValue)
+                {
+                    EmitFirstLetterResult(lastResult.Value, lastQuery);
+                }
                 return true;
             }
 
@@ -216,6 +252,37 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 bool interrupt = forceInterrupt || _model.Settings.InterruptOnNavigation;
                 _speech.Enqueue(result.Announcement, interrupt ? SpeechPriority.Interrupt : SpeechPriority.Queued);
+            }
+        }
+
+        private void EmitFirstLetterResult(SettingsActionResult result, string query)
+        {
+            string expectedNoMatch = query.Length > 0
+                ? TextSanitizer.NormalizeForSpeech(_loc.T("mod.first_letter.no_match", query), _loc.CurrentLanguage)
+                : string.Empty;
+            bool isNoMatch = !result.Moved && !result.HitBoundary && !result.Wrapped
+                && expectedNoMatch.Length > 0
+                && string.Equals(result.Announcement, expectedNoMatch, StringComparison.Ordinal);
+
+            if (result.Wrapped)
+            {
+                _audio.PlayModCue(ModAudioCue.UiWrap);
+            }
+            else if (result.HitBoundary || isNoMatch)
+            {
+                _audio.PlayModCue(ModAudioCue.UiBoundary);
+            }
+
+            if (result.HitBoundary && !result.Moved)
+            {
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(result.Announcement))
+            {
+                _speech.Enqueue(
+                    result.Announcement,
+                    _model.Settings.InterruptOnNavigation ? SpeechPriority.Interrupt : SpeechPriority.Queued);
             }
         }
 
