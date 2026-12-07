@@ -1,0 +1,471 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using MilkiDeliveryAccess.Core.Speech;
+using Xunit;
+using Xunit.Abstractions;
+using Xunit.Sdk;
+
+namespace MilkiDeliveryAccess.Tests
+{
+    [AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
+    public sealed class TestPriorityAttribute : Attribute
+    {
+        public int Priority { get; }
+        public TestPriorityAttribute(int priority) => Priority = priority;
+    }
+
+    public sealed class PriorityOrderer : ITestCaseOrderer
+    {
+        public IEnumerable<TTestCase> OrderTestCases<TTestCase>(IEnumerable<TTestCase> testCases)
+            where TTestCase : ITestCase
+        {
+            string assemblyName = typeof(TestPriorityAttribute).AssemblyQualifiedName!;
+            return testCases.OrderBy(tc =>
+            {
+                var attr = tc.TestMethod.Method.GetCustomAttributes(assemblyName).FirstOrDefault();
+                return attr?.GetNamedArgument<int>(nameof(TestPriorityAttribute.Priority)) ?? 0;
+            }).ThenBy(tc => tc.TestMethod.Method.Name, StringComparer.Ordinal);
+        }
+    }
+
+    [CollectionDefinition("PrismNative", DisableParallelization = true)]
+    public sealed class PrismNativeCollectionDefinition
+    {
+    }
+
+    public sealed class PrismAbiTests
+    {
+        [Fact]
+        public void PrismConfig_Layout_MatchesWin64AbiSpec()
+        {
+            if (IntPtr.Size != 8)
+            {
+                // Struct layout is explicitly specified for Windows x64 (64-bit pointers).
+                return;
+            }
+
+            Assert.Equal(56, Marshal.SizeOf<PrismConfig>());
+            Assert.Equal(0, Marshal.OffsetOf<PrismConfig>(nameof(PrismConfig.Version)).ToInt32());
+            Assert.Equal(8, Marshal.OffsetOf<PrismConfig>(nameof(PrismConfig.Registry)).ToInt32());
+            Assert.Equal(16, Marshal.OffsetOf<PrismConfig>(nameof(PrismConfig.AvailabilityCallback)).ToInt32());
+            Assert.Equal(24, Marshal.OffsetOf<PrismConfig>(nameof(PrismConfig.AvailabilityUserdata)).ToInt32());
+            Assert.Equal(32, Marshal.OffsetOf<PrismConfig>(nameof(PrismConfig.AvailabilityPollIntervalMs)).ToInt32());
+            Assert.Equal(36, Marshal.OffsetOf<PrismConfig>(nameof(PrismConfig.AvailabilityDebounceSamples)).ToInt32());
+            Assert.Equal(40, Marshal.OffsetOf<PrismConfig>(nameof(PrismConfig.AvailabilityBackoffMaxMs)).ToInt32());
+            Assert.Equal(44, Marshal.OffsetOf<PrismConfig>(nameof(PrismConfig.AvailabilityAutoPowerManage)).ToInt32());
+            Assert.Equal(48, Marshal.OffsetOf<PrismConfig>(nameof(PrismConfig.AvailabilityBaselineCallback)).ToInt32());
+            Assert.Equal((byte)4, PrismNative.ConfigVersion);
+            Assert.Equal("prism", PrismNative.DllName);
+        }
+
+        [Fact]
+        public void PrismError_EnumValues_MatchPrism0184Header()
+        {
+            Assert.Equal(0, (int)PrismError.Ok);
+            Assert.Equal(1, (int)PrismError.NotInitialized);
+            Assert.Equal(2, (int)PrismError.InvalidParam);
+            Assert.Equal(3, (int)PrismError.NotImplemented);
+            Assert.Equal(4, (int)PrismError.NoVoices);
+            Assert.Equal(5, (int)PrismError.VoiceNotFound);
+            Assert.Equal(6, (int)PrismError.SpeakFailure);
+            Assert.Equal(7, (int)PrismError.MemoryFailure);
+            Assert.Equal(8, (int)PrismError.RangeOutOfBounds);
+            Assert.Equal(9, (int)PrismError.Internal);
+            Assert.Equal(10, (int)PrismError.NotSpeaking);
+            Assert.Equal(11, (int)PrismError.NotPaused);
+            Assert.Equal(12, (int)PrismError.AlreadyPaused);
+            Assert.Equal(13, (int)PrismError.InvalidUtf8);
+            Assert.Equal(14, (int)PrismError.InvalidOperation);
+            Assert.Equal(15, (int)PrismError.AlreadyInitialized);
+            Assert.Equal(16, (int)PrismError.BackendNotAvailable);
+            Assert.Equal(17, (int)PrismError.Unknown);
+            Assert.Equal(18, (int)PrismError.InvalidAudioFormat);
+            Assert.Equal(19, (int)PrismError.InternalBackendLimitExceeded);
+            Assert.Equal(20, (int)PrismError.BackendEnteredUndefinedState);
+            Assert.Equal(21, (int)PrismError.LibraryLoadFailed);
+            Assert.Equal(22, (int)PrismError.LibraryInvalid);
+            Assert.Equal(23, (int)PrismError.IncompatibleAbi);
+            Assert.Equal(24, (int)PrismError.Count);
+            Assert.Equal(25, Enum.GetValues(typeof(PrismError)).Length);
+        }
+
+        [Fact]
+        public void PrismLogLevel_EnumValues_MatchPrism0184Header()
+        {
+            Assert.Equal(0, (int)PrismLogLevel.Trace);
+            Assert.Equal(1, (int)PrismLogLevel.Debug);
+            Assert.Equal(2, (int)PrismLogLevel.Info);
+            Assert.Equal(3, (int)PrismLogLevel.Warn);
+            Assert.Equal(4, (int)PrismLogLevel.Error);
+            Assert.Equal(5, (int)PrismLogLevel.None);
+            Assert.Equal(6, Enum.GetValues(typeof(PrismLogLevel)).Length);
+        }
+
+        [Fact]
+        public void PrismBackendFeature_Bitmasks_MatchPrism0184Header()
+        {
+            Assert.Equal(0UL, (ulong)PrismBackendFeature.None);
+            Assert.Equal(1UL << 0, (ulong)PrismBackendFeature.IsSupportedAtRuntime);
+            // Bit 1 is reserved in Prism v0.18.4
+            Assert.Equal(1UL << 2, (ulong)PrismBackendFeature.SupportsSpeak);
+            Assert.Equal(1UL << 3, (ulong)PrismBackendFeature.SupportsSpeakToMemory);
+            Assert.Equal(1UL << 4, (ulong)PrismBackendFeature.SupportsBraille);
+            Assert.Equal(1UL << 5, (ulong)PrismBackendFeature.SupportsOutput);
+            Assert.Equal(1UL << 6, (ulong)PrismBackendFeature.SupportsIsSpeaking);
+            Assert.Equal(1UL << 7, (ulong)PrismBackendFeature.SupportsStop);
+            Assert.Equal(1UL << 8, (ulong)PrismBackendFeature.SupportsPause);
+            Assert.Equal(1UL << 9, (ulong)PrismBackendFeature.SupportsResume);
+            Assert.Equal(1UL << 10, (ulong)PrismBackendFeature.SupportsSetVolume);
+            Assert.Equal(1UL << 11, (ulong)PrismBackendFeature.SupportsGetVolume);
+            Assert.Equal(1UL << 12, (ulong)PrismBackendFeature.SupportsSetRate);
+            Assert.Equal(1UL << 13, (ulong)PrismBackendFeature.SupportsGetRate);
+            Assert.Equal(1UL << 14, (ulong)PrismBackendFeature.SupportsSetPitch);
+            Assert.Equal(1UL << 15, (ulong)PrismBackendFeature.SupportsGetPitch);
+            Assert.Equal(1UL << 16, (ulong)PrismBackendFeature.SupportsRefreshVoices);
+            Assert.Equal(1UL << 17, (ulong)PrismBackendFeature.SupportsCountVoices);
+            Assert.Equal(1UL << 18, (ulong)PrismBackendFeature.SupportsGetVoiceName);
+            Assert.Equal(1UL << 19, (ulong)PrismBackendFeature.SupportsGetVoiceLanguage);
+            Assert.Equal(1UL << 20, (ulong)PrismBackendFeature.SupportsGetVoice);
+            Assert.Equal(1UL << 21, (ulong)PrismBackendFeature.SupportsSetVoice);
+            Assert.Equal(1UL << 22, (ulong)PrismBackendFeature.SupportsGetChannels);
+            Assert.Equal(1UL << 23, (ulong)PrismBackendFeature.SupportsGetSampleRate);
+            Assert.Equal(1UL << 24, (ulong)PrismBackendFeature.SupportsGetBitDepth);
+            Assert.Equal(1UL << 25, (ulong)PrismBackendFeature.PerformsSilenceTrimmingOnSpeak);
+            Assert.Equal(1UL << 26, (ulong)PrismBackendFeature.PerformsSilenceTrimmingOnSpeakToMemory);
+            Assert.Equal(1UL << 27, (ulong)PrismBackendFeature.SupportsSpeakSsml);
+            Assert.Equal(1UL << 28, (ulong)PrismBackendFeature.SupportsSpeakToMemorySsml);
+            Assert.Equal(1UL << 56, (ulong)PrismBackendFeature.IsScreenReader);
+            Assert.Equal(1UL << 57, (ulong)PrismBackendFeature.IsSpeechEngine);
+            Assert.Equal(1UL << 58, (ulong)PrismBackendFeature.RequiresExplicitSelection);
+            Assert.Equal(1UL << 63, (ulong)PrismBackendFeature.MaxBit);
+        }
+
+        [Fact]
+        public void PrismBackendIds_MatchPrism0184Header()
+        {
+            Assert.Equal(0UL, PrismNative.BackendInvalid);
+            Assert.Equal(0x1D6DF72422CEEE66UL, PrismNative.BackendSapi);
+            Assert.Equal(0x28E3429577805C24UL, PrismNative.BackendAvSpeech);
+            Assert.Equal(0xCB4897961A754BCBUL, PrismNative.BackendVoiceOver);
+            Assert.Equal(0xE3D6F895D949EBFEUL, PrismNative.BackendSpeechDispatcher);
+            Assert.Equal(0x89CC19C5C4AC1A56UL, PrismNative.BackendNvda);
+            Assert.Equal(0xAC3D60E9BD84B53EUL, PrismNative.BackendJaws);
+            Assert.Equal(0x6797D32F0D994CB4UL, PrismNative.BackendOneCore);
+            Assert.Equal(0x10AA1FC05A17F96CUL, PrismNative.BackendOrca);
+            Assert.Equal(0xD199C175AEEC494BUL, PrismNative.BackendAndroidScreenReader);
+            Assert.Equal(0xBC175831BFE4E5CCUL, PrismNative.BackendAndroidTts);
+            Assert.Equal(0x3572538D44D44A8FUL, PrismNative.BackendWebSpeech);
+            Assert.Equal(0x6238F019DB678F8EUL, PrismNative.BackendUia);
+            Assert.Equal(0x3D93C56C9E7F2A2EUL, PrismNative.BackendZdsr);
+            Assert.Equal(0xAE439D62DC7B1479UL, PrismNative.BackendZoomText);
+            Assert.Equal(0x285ABA1C16F3300FUL, PrismNative.BackendBoyPcReader);
+            Assert.Equal(0x344B951962E3B835UL, PrismNative.BackendPcTalker);
+            Assert.Equal(0xED4760890B55C2F2UL, PrismNative.BackendSenseReader);
+            Assert.Equal(0x8380F2A37B2C3EB6UL, PrismNative.BackendSystemAccess);
+            Assert.Equal(0x9120D89908785C13UL, PrismNative.BackendWindowEyes);
+            Assert.Equal(0x478B44F14AD3D89CUL, PrismNative.BackendSpiel);
+            Assert.Equal(0xD39D872349416B11UL, PrismNative.BackendGdkSpeech);
+            Assert.Equal(0x7056908DE8F9F991UL, PrismNative.BackendClipboard);
+            Assert.Equal(0xC2C0EAB0BF97A5F0UL, PrismNative.BackendNoSpeech);
+        }
+
+        [Theory]
+        [InlineData(null, "")]
+        [InlineData("", "")]
+        [InlineData("Hello Milki Delivery!", "Hello Milki Delivery!")]
+        [InlineData("สวัสดี มิลกี้ เดลิเวอรี — วันที่ 1", "สวัสดี มิลกี้ เดลิเวอรี — วันที่ 1")]
+        public void Utf8MarshalingHelpers_RoundtripEnglishAndThai(string? input, string expected)
+        {
+            byte[] bytes = PrismNative.ToUtf8NullTerminated(input);
+            Assert.NotEmpty(bytes);
+            Assert.Equal((byte)0, bytes[bytes.Length - 1]);
+
+            IntPtr ptr = Marshal.AllocHGlobal(bytes.Length);
+            try
+            {
+                Marshal.Copy(bytes, 0, ptr, bytes.Length);
+                string decoded = PrismNative.PtrToUtf8String(ptr);
+                Assert.Equal(expected, decoded);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(ptr);
+            }
+        }
+
+        [Fact]
+        public void PtrToUtf8String_ZeroPointer_ReturnsEmpty()
+        {
+            Assert.Equal(string.Empty, PrismNative.PtrToUtf8String(IntPtr.Zero));
+        }
+    }
+
+    public sealed class FakeSpeechBackendTests
+    {
+        private sealed class FakeSpeechBackend : ISpeechBackend
+        {
+            private readonly List<string> _history = new List<string>();
+            private bool _disposed;
+
+            public string ActiveBackendName { get; private set; } = "FakeScreenReader";
+            public bool IsAvailable { get; private set; }
+            public bool IsScreenReaderBackend => true;
+            public string? LastSpokenText => _history.Count > 0 ? _history[_history.Count - 1] : null;
+            public List<string> BrailleLog { get; } = new List<string>();
+            public int StopCount { get; private set; }
+            public int RefreshCount { get; private set; }
+
+            public bool Initialize(string? dllSearchDir = null)
+            {
+                if (_disposed) return false;
+                IsAvailable = true;
+                return true;
+            }
+
+            public bool RefreshBackend()
+            {
+                if (_disposed) return false;
+                RefreshCount++;
+                IsAvailable = true;
+                return true;
+            }
+
+            public bool Speak(string text, bool interrupt = true) => Output(text, interrupt);
+
+            public bool Braille(string text)
+            {
+                if (_disposed || !IsAvailable || string.IsNullOrWhiteSpace(text)) return false;
+                BrailleLog.Add(text);
+                return true;
+            }
+
+            public bool Output(string text, bool interrupt = true)
+            {
+                if (_disposed || !IsAvailable || string.IsNullOrWhiteSpace(text)) return false;
+                _history.Add(text);
+                return true;
+            }
+
+            public bool Stop()
+            {
+                if (_disposed || !IsAvailable) return false;
+                StopCount++;
+                return true;
+            }
+
+            public bool RepeatLast()
+            {
+                string? last = LastSpokenText;
+                return last != null && Output(last, interrupt: true);
+            }
+
+            public IReadOnlyList<string> GetHistory() => _history.AsReadOnly();
+
+            public void Dispose()
+            {
+                _disposed = true;
+                IsAvailable = false;
+                ActiveBackendName = "None";
+            }
+        }
+
+        [Fact]
+        public void FakeISpeechBackend_SupportsFullLifecycleAndHistory()
+        {
+            using ISpeechBackend speech = new FakeSpeechBackend();
+            Assert.False(speech.IsAvailable);
+            Assert.True(speech.Initialize());
+            Assert.True(speech.IsAvailable);
+            Assert.True(speech.IsScreenReaderBackend);
+            Assert.Equal("FakeScreenReader", speech.ActiveBackendName);
+
+            Assert.True(speech.Output("Main Menu"));
+            Assert.True(speech.Speak("สวัสดีชาวบ้าน"));
+            Assert.True(speech.Braille("Day 1"));
+            Assert.Equal("สวัสดีชาวบ้าน", speech.LastSpokenText);
+            Assert.True(speech.RepeatLast());
+            Assert.True(speech.Stop());
+            Assert.True(speech.RefreshBackend());
+            Assert.Equal(3, speech.GetHistory().Count);
+
+            speech.Dispose();
+            Assert.False(speech.IsAvailable);
+            Assert.False(speech.Output("After dispose"));
+        }
+    }
+
+    [Collection("PrismNative")]
+    [TestCaseOrderer("MilkiDeliveryAccess.Tests.PriorityOrderer", "MilkiDeliveryAccess.Tests")]
+    public sealed class PrismSpeechServiceTests
+    {
+        [Fact]
+        [TestPriority(1)]
+        public void Initialize_WithMissingDllDirectory_FallsBackGracefullyToSilentMode()
+        {
+            var logs = new List<string>();
+            string missingDir = Path.Combine(Path.GetTempPath(), "mdaccess-no-prism-" + Guid.NewGuid().ToString("N"));
+
+            using var service = new PrismSpeechService(historyCapacity: 30, log: logs.Add);
+            bool initialized = service.Initialize(missingDir);
+
+            // Only guaranteed false before any live prism.dll has been preloaded into this process.
+            Assert.False(initialized);
+            Assert.False(service.IsAvailable);
+            Assert.False(service.IsScreenReaderBackend);
+            Assert.Equal("None", service.ActiveBackendName);
+            Assert.NotEmpty(logs);
+
+            // Speech calls must never throw and must still sanitize + record history.
+            Assert.False(service.Output("<b>Welcome</b> to <color=#0000>Nodoka Fields</color>!"));
+            Assert.Equal("Welcome to Nodoka Fields!", service.LastSpokenText);
+            Assert.False(service.Speak("สวัสดี"));
+            Assert.Equal("สวัสดี", service.LastSpokenText);
+            Assert.False(service.Braille("Braille test"));
+            Assert.False(service.Stop());
+            Assert.False(service.RepeatLast());
+
+            var history = service.GetHistory();
+            Assert.Equal(2, history.Count);
+            Assert.Equal("Welcome to Nodoka Fields!", history[0]);
+            Assert.Equal("สวัสดี", history[1]);
+        }
+
+        [Fact]
+        [TestPriority(2)]
+        public void UninitializedService_HistoryRingBuffer_DeduplicatesAndCapsAt30()
+        {
+            using var service = new PrismSpeechService();
+
+            // Blank / tag-only utterances should be ignored.
+            Assert.False(service.Output(""));
+            Assert.False(service.Output("   "));
+            Assert.False(service.Output("<b></b>"));
+            Assert.Null(service.LastSpokenText);
+            Assert.Empty(service.GetHistory());
+            Assert.False(service.RepeatLast());
+
+            // Consecutive duplicates should not bloat history.
+            service.Output("Repeated line");
+            service.Output("Repeated line");
+            Assert.Single(service.GetHistory());
+
+            // Push 35 distinct utterances; cap must stay at DefaultHistoryCapacity (30).
+            for (int i = 1; i <= 35; i++)
+            {
+                service.Output($"Utterance {i}");
+            }
+
+            var history = service.GetHistory();
+            Assert.Equal(PrismSpeechService.DefaultHistoryCapacity, history.Count);
+            Assert.Equal("Utterance 6", history[0]);
+            Assert.Equal("Utterance 35", history[history.Count - 1]);
+            Assert.Equal("Utterance 35", service.LastSpokenText);
+
+            // Dispose prevents further initialization and is idempotent.
+            service.Dispose();
+            service.Dispose();
+            Assert.False(service.IsAvailable);
+            Assert.False(service.Initialize());
+            Assert.False(service.RefreshBackend());
+            Assert.False(service.Stop());
+        }
+
+        [Fact]
+        [TestPriority(3)]
+        public void LiveNativePrismDll_ProbesVersionSpeechHistoryAndCleanDispose()
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || IntPtr.Size != 8)
+            {
+                return;
+            }
+
+            string? prismDllPath = FindVendorPrismDll();
+            if (prismDllPath == null)
+            {
+                // Gracefully skip on CI environments where vendor\prism\dynamic\release\bin\prism.dll is absent.
+                return;
+            }
+
+            string prismDir = Path.GetDirectoryName(prismDllPath)!;
+            Assert.True(PrismNative.TryPreloadLibrary(prismDir, out _));
+
+            // Verify version API against Prism v0.18.4 spec.
+            Assert.Equal(0x00001204u, PrismNative.prism_version());
+            string versionString = PrismNative.PtrToUtf8String(PrismNative.prism_version_string());
+            Assert.Equal("0.18.4", versionString);
+
+            // Verify PrismConfig ABI init returns ConfigVersion == 4.
+            PrismConfig cfg = PrismNative.prism_config_init();
+            Assert.Equal(PrismNative.ConfigVersion, cfg.Version);
+
+            // Verify error string helper returns non-empty static UTF-8 string.
+            string okText = PrismNative.PtrToUtf8String(PrismNative.prism_error_string(PrismError.Ok));
+            Assert.False(string.IsNullOrWhiteSpace(okText));
+
+            var logs = new List<string>();
+            using var service = new PrismSpeechService(historyCapacity: PrismSpeechService.DefaultHistoryCapacity, log: logs.Add);
+            bool initialized = service.Initialize(prismDir);
+
+            // Even on headless Windows runners without audio devices, Initialize must never crash;
+            // on desktop Windows it acquires a screen reader, OneCore, or SAPI backend.
+            if (initialized)
+            {
+                Assert.True(service.IsAvailable);
+                Assert.NotEqual("None", service.ActiveBackendName);
+            }
+
+            // Exercise English and Thai UTF-8 marshaling without crash or corruption.
+            service.Output("Milki Delivery Access live probe.", interrupt: true);
+            service.Stop();
+            service.Output("ทดสอบภาษาไทย มิลกี้ เดลิเวอรี วันที่ 1", interrupt: true);
+            service.Stop();
+            Assert.Equal("ทดสอบภาษาไทย มิลกี้ เดลิเวอรี วันที่ 1", service.LastSpokenText);
+
+            // Verify RepeatLast works without crashing and preserves last utterance.
+            service.RepeatLast();
+            service.Stop();
+            Assert.Equal("ทดสอบภาษาไทย มิลกี้ เดลิเวอรี วันที่ 1", service.LastSpokenText);
+
+            // Exercise ring buffer cap of 30 entries cleanly.
+            for (int i = 1; i <= 32; i++)
+            {
+                service.Output($"Probe item {i}", interrupt: true);
+            }
+            service.Stop();
+
+            var history = service.GetHistory();
+            Assert.Equal(30, history.Count);
+            Assert.Equal("Probe item 3", history[0]);
+            Assert.Equal("Probe item 32", history[29]);
+
+            // Verify RefreshBackend and clean Dispose.
+            service.RefreshBackend();
+            service.Stop();
+            service.Dispose();
+            Assert.False(service.IsAvailable);
+            Assert.Equal("None", service.ActiveBackendName);
+            Assert.False(service.Stop());
+        }
+
+        private static string? FindVendorPrismDll()
+        {
+            string? dir = AppContext.BaseDirectory;
+            for (int depth = 0; depth < 8 && !string.IsNullOrEmpty(dir); depth++)
+            {
+                string candidate = Path.Combine(dir!, "vendor", "prism", "dynamic", "release", "bin", "prism.dll");
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
+                dir = Directory.GetParent(dir!)?.FullName;
+            }
+
+            const string explicitPath = @"c:\Users\User\MDAccess-work\vendor\prism\dynamic\release\bin\prism.dll";
+            return File.Exists(explicitPath) ? explicitPath : null;
+        }
+    }
+}

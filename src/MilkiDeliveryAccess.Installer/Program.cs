@@ -1,5 +1,8 @@
 using System;
+using System.IO;
 using System.Windows.Forms;
+using MilkiDeliveryAccess.Core.Localization;
+using MilkiDeliveryAccess.Core.Speech;
 
 namespace MilkiDeliveryAccess.Installer
 {
@@ -9,7 +12,15 @@ namespace MilkiDeliveryAccess.Installer
         private static void Main()
         {
             ApplicationConfiguration.Initialize();
-            Application.Run(new MainForm());
+
+            var localization = new LocalizationManager(loadEmbeddedResources: true);
+            string localesDir = Path.Combine(AppContext.BaseDirectory, "locales");
+            localization.LoadExternalLocales(localesDir);
+
+            using var speech = new PrismSpeechService();
+            speech.Initialize(AppContext.BaseDirectory);
+
+            Application.Run(new MainForm(localization, speech));
         }
     }
 }

@@ -1,4 +1,5 @@
 using MilkiDeliveryAccess.Core;
+using MilkiDeliveryAccess.Core.Updating;
 using Xunit;
 
 namespace MilkiDeliveryAccess.Tests
@@ -9,7 +10,12 @@ namespace MilkiDeliveryAccess.Tests
         public void Metadata_HasExpectedIdentifiers()
         {
             Assert.False(string.IsNullOrWhiteSpace(ModInfo.DemoPluginGuid));
-            Assert.False(string.IsNullOrWhiteSpace(ModInfo.Version));
+            Assert.False(string.IsNullOrWhiteSpace(ModInfo.DemoPluginName));
+            Assert.False(string.IsNullOrWhiteSpace(ModInfo.FullPluginGuid));
+            Assert.False(string.IsNullOrWhiteSpace(ModInfo.FullPluginName));
+            Assert.True(SemVer.TryParse(ModInfo.Version, out _));
+            Assert.Equal("wightfall", ModInfo.GitHubOwner);
+            Assert.Equal("MilkiDeliveryAccess", ModInfo.GitHubRepo);
             Assert.Equal("4694360", ModInfo.DemoSteamAppId);
             Assert.Equal("4259360", ModInfo.FullSteamAppId);
         }

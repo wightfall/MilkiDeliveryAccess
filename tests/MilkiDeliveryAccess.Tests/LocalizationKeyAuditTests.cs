@@ -1,0 +1,181 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using MilkiDeliveryAccess.Core.Localization;
+using MilkiDeliveryAccess.Core.Serialization;
+using Xunit;
+
+namespace MilkiDeliveryAccess.Tests
+{
+    public sealed class LocalizationKeyAuditTests
+    {
+        // Matches static string literals passed as the complete first argument to .T("..."), T("..."), .L("..."), or L("...").
+        // Requires a closing ',' or ')' after the literal so dynamic concatenations like T("mod.daystate." + state) are excluded.
+        private static readonly Regex StaticKeyCallRegex = new Regex(
+            @"(?:\.|(?<![\w.]))(?:T|L)\(\s*""([^""\r\n]+)""\s*(?:,|\))",
+            RegexOptions.Compiled);
+
+        private static Dictionary<string, string> LoadEmbeddedCatalog(string resourceName)
+        {
+            Assembly asm = typeof(LocalizationManager).Assembly;
+            using Stream? stream = asm.GetManifestResourceStream(resourceName);
+            Assert.NotNull(stream);
+            using var reader = new StreamReader(stream!, Encoding.UTF8);
+            return SimpleJson.ParseStringDictionary(reader.ReadToEnd());
+        }
+
+        private static string? FindRepoRoot()
+        {
+            string? dir = AppContext.BaseDirectory;
+            for (int depth = 0; depth < 8 && !string.IsNullOrEmpty(dir); depth++)
+            {
+                if (File.Exists(Path.Combine(dir!, "MilkiDeliveryAccess.sln")) &&
+                    Directory.Exists(Path.Combine(dir!, "src")))
+                {
+                    return dir!;
+                }
+                dir = Directory.GetParent(dir!)?.FullName;
+            }
+
+            const string explicitRoot = @"c:\Users\User\MDAccess-work\MilkiDeliveryAccess";
+            return Directory.Exists(Path.Combine(explicitRoot, "src")) ? explicitRoot : null;
+        }
+
+        [Fact]
+        public void AllStaticLocalizationKeysReferencedInSource_ExistInEmbeddedAndExternalLocales()
+        {
+            string? repoRoot = FindRepoRoot();
+            Assert.NotNull(repoRoot);
+
+            var embEn = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_en.json");
+            var embTh = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_th.json");
+
+            string[] projectDirs =
+            {
+                Path.Combine(repoRoot!, "src", "MilkiDeliveryAccess.Core"),
+                Path.Combine(repoRoot!, "src", "MilkiDeliveryAccess.Demo"),
+                Path.Combine(repoRoot!, "src", "MilkiDeliveryAccess.Installer")
+            };
+
+            var referencedKeys = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            int filesScanned = 0;
+
+            foreach (string projectDir in projectDirs)
+            {
+                Assert.True(Directory.Exists(projectDir), $"Expected source directory to exist: {projectDir}");
+                foreach (string file in Directory.EnumerateFiles(projectDir, "*.cs", SearchOption.AllDirectories))
+                {
+                    string normalized = file.Replace('/', '\\');
+                    if (normalized.IndexOf(@"\bin\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        normalized.IndexOf(@"\obj\", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        continue;
+                    }
+
+                    filesScanned++;
+                    string[] lines = File.ReadAllLines(file, Encoding.UTF8);
+                    for (int lineIdx = 0; lineIdx < lines.Length; lineIdx++)
+                    {
+                        string line = StripLineComment(lines[lineIdx]);
+                        foreach (Match match in StaticKeyCallRegex.Matches(line))
+                        {
+                            string key = match.Groups[1].Value;
+                            if (!referencedKeys.TryGetValue(key, out var sites))
+                            {
+                                sites = new List<string>();
+                                referencedKeys[key] = sites;
+                            }
+                            sites.Add($"{Path.GetFileName(file)}:{lineIdx + 1}");
+                        }
+                    }
+                }
+            }
+
+            Assert.True(filesScanned >= 15, $"Expected to scan at least 15 source files, scanned {filesScanned}.");
+            Assert.True(referencedKeys.Count >= 50, $"Expected to audit at least 50 distinct localization keys, found {referencedKeys.Count}.");
+
+            var missingInEn = new List<string>();
+            var missingInTh = new List<string>();
+
+            foreach (var kvp in referencedKeys.OrderBy(k => k.Key, StringComparer.Ordinal))
+            {
+                string key = kvp.Key;
+                string locations = string.Join(", ", kvp.Value.Take(3));
+
+                if (!embEn.TryGetValue(key, out string? enVal) || string.IsNullOrWhiteSpace(enVal))
+                {
+                    missingInEn.Add($"'{key}' (at {locations})");
+                }
+                if (!embTh.TryGetValue(key, out string? thVal) || string.IsNullOrWhiteSpace(thVal))
+                {
+                    missingInTh.Add($"'{key}' (at {locations})");
+                }
+            }
+
+            Assert.True(missingInEn.Count == 0, "Missing or empty keys in embedded mod_en.json:\n" + string.Join("\n", missingInEn));
+            Assert.True(missingInTh.Count == 0, "Missing or empty keys in embedded mod_th.json:\n" + string.Join("\n", missingInTh));
+
+            // Verify external locales/mod_en.json and locales/mod_th.json stay 100% synced with embedded resources.
+            string extEnPath = Path.Combine(repoRoot!, "locales", "mod_en.json");
+            string extThPath = Path.Combine(repoRoot!, "locales", "mod_th.json");
+            Assert.True(File.Exists(extEnPath), $"Expected external locale file: {extEnPath}");
+            Assert.True(File.Exists(extThPath), $"Expected external locale file: {extThPath}");
+
+            var extEn = SimpleJson.ParseStringDictionary(File.ReadAllText(extEnPath, Encoding.UTF8));
+            var extTh = SimpleJson.ParseStringDictionary(File.ReadAllText(extThPath, Encoding.UTF8));
+
+            Assert.Equal(embEn.Count, extEn.Count);
+            Assert.Equal(embTh.Count, extTh.Count);
+            foreach (var kvp in embEn)
+            {
+                Assert.True(extEn.TryGetValue(kvp.Key, out string? v) && v == kvp.Value, $"locales/mod_en.json mismatch on '{kvp.Key}'");
+            }
+            foreach (var kvp in embTh)
+            {
+                Assert.True(extTh.TryGetValue(kvp.Key, out string? v) && v == kvp.Value, $"locales/mod_th.json mismatch on '{kvp.Key}'");
+            }
+        }
+
+        [Theory]
+        [InlineData("mod.daystate.morning", "Morning", "ตอนเช้า")]
+        [InlineData("mod.daystate.day", "Day", "กลางวัน")]
+        [InlineData("mod.daystate.sunset", "Sunset", "ตอนเย็น")]
+        [InlineData("mod.daystate.night", "Night", "กลางคืน")]
+        public void DayStateKeys_TranslateCorrectlyInEnglishAndThai(string key, string expectedEn, string expectedTh)
+        {
+            var loc = new LocalizationManager();
+            Assert.True(loc.SetLanguage("en"));
+            Assert.Equal(expectedEn, loc.T(key));
+
+            Assert.True(loc.SetLanguage("th"));
+            Assert.Equal(expectedTh, loc.T(key));
+        }
+
+        private static string StripLineComment(string line)
+        {
+            bool inString = false;
+            for (int i = 0; i < line.Length - 1; i++)
+            {
+                char c = line[i];
+                if (c == '\\' && inString)
+                {
+                    i++;
+                    continue;
+                }
+                if (c == '"')
+                {
+                    inString = !inString;
+                }
+                else if (!inString && c == '/' && line[i + 1] == '/')
+                {
+                    return line.Substring(0, i);
+                }
+            }
+            return line;
+        }
+    }
+}

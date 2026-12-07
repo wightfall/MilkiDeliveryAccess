@@ -1,0 +1,536 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using MilkiDeliveryAccess.Core.Serialization;
+using MilkiDeliveryAccess.Core.Text;
+
+namespace MilkiDeliveryAccess.Core.Localization
+{
+    /// <summary>
+    /// Bilingual (EN + TH built-in) and extensible localization manager for both mod UI text
+    /// and runtime game text translation (with exact, normalized, multi-line, and dynamic pattern matching).
+    /// </summary>
+    public sealed class LocalizationManager
+    {
+        public const string DefaultLanguage = "en";
+
+        private static readonly Regex DayPattern = new Regex(@"^DAY\s+(\d+)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex DistancePattern = new Regex(@"^(\d+(?:\.\d+)?)\s*m$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex QuantityPrefixPattern = new Regex(@"^x\s*(\d+)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex RatioPattern = new Regex(@"^(\d+)\s*/\s*(\d+)$", RegexOptions.Compiled);
+        private static readonly Regex TimeAmPmPattern = new Regex(@"^(\d{1,2}):(\d{2})\s*(AM|PM)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex LastSaveMinutesPattern = new Regex(@"^Last save:\s*(\d+)\s*minute(?:s)?\s*ago\.?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex LastSaveSecondsPattern = new Regex(@"^Last save:\s*(\d+)\s*second(?:s)?\s*ago\.?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex LastSaveHoursPattern = new Regex(@"^Last save:\s*(\d+)\s*hour(?:s)?\s*ago\.?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex LastSaveJustNowPattern = new Regex(@"^Last save:\s*(?:just now|< ?1 minute ago|less than a minute ago)\.?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex LastSaveNeverPattern = new Regex(@"^Last save:\s*(?:never|none|-)\.?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private readonly Dictionary<string, LanguageInfo> _languages = new Dictionary<string, LanguageInfo>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<string> _languageOrder = new List<string>();
+        private readonly Dictionary<string, Dictionary<string, string>> _modCatalogs = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Dictionary<string, string>> _gameCatalogsExact = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Dictionary<string, string>> _gameCatalogsNormalized = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+
+        private string _currentLanguage = DefaultLanguage;
+
+        public event Action<string>? LanguageChanged;
+
+        public string CurrentLanguage => _currentLanguage;
+
+        public LanguageInfo CurrentLanguageInfo =>
+            _languages.TryGetValue(_currentLanguage, out var info)
+                ? info
+                : new LanguageInfo(_currentLanguage, _currentLanguage, _currentLanguage);
+
+        public IReadOnlyList<LanguageInfo> AvailableLanguages
+        {
+            get
+            {
+                var list = new List<LanguageInfo>(_languageOrder.Count);
+                for (int i = 0; i < _languageOrder.Count; i++)
+                {
+                    if (_languages.TryGetValue(_languageOrder[i], out var info))
+                    {
+                        list.Add(info);
+                    }
+                }
+                return list;
+            }
+        }
+
+        public LocalizationManager(bool loadEmbeddedResources = true)
+        {
+            RegisterLanguage(new LanguageInfo("en", "English", "English", isBuiltIn: true));
+            RegisterLanguage(new LanguageInfo("th", "Thai", "ไทย", isBuiltIn: true));
+
+            if (loadEmbeddedResources)
+            {
+                LoadEmbeddedModCatalog("en", "MilkiDeliveryAccess.Core.Resources.mod_en.json");
+                LoadEmbeddedModCatalog("th", "MilkiDeliveryAccess.Core.Resources.mod_th.json");
+            }
+        }
+
+        public void RegisterLanguage(LanguageInfo info)
+        {
+            if (info == null) throw new ArgumentNullException(nameof(info));
+            if (!_languages.ContainsKey(info.Code))
+            {
+                _languageOrder.Add(info.Code);
+            }
+            _languages[info.Code] = info;
+        }
+
+        public void LoadModCatalog(string langCode, IDictionary<string, string> catalog)
+        {
+            if (string.IsNullOrWhiteSpace(langCode)) throw new ArgumentException("Language code cannot be empty.", nameof(langCode));
+            if (catalog == null) throw new ArgumentNullException(nameof(catalog));
+
+            string normalized = NormalizeLangCode(langCode);
+            EnsureLanguageRegistered(normalized, catalog);
+
+            if (!_modCatalogs.TryGetValue(normalized, out var target))
+            {
+                target = new Dictionary<string, string>(StringComparer.Ordinal);
+                _modCatalogs[normalized] = target;
+            }
+
+            foreach (var kvp in catalog)
+            {
+                if (!string.IsNullOrEmpty(kvp.Key))
+                {
+                    target[kvp.Key] = kvp.Value ?? string.Empty;
+                }
+            }
+        }
+
+        public void LoadGameCatalog(string langCode, IDictionary<string, string> catalog)
+        {
+            if (string.IsNullOrWhiteSpace(langCode)) throw new ArgumentException("Language code cannot be empty.", nameof(langCode));
+            if (catalog == null) throw new ArgumentNullException(nameof(catalog));
+
+            string normalized = NormalizeLangCode(langCode);
+            EnsureLanguageRegistered(normalized, null);
+
+            if (!_gameCatalogsExact.TryGetValue(normalized, out var exact))
+            {
+                exact = new Dictionary<string, string>(StringComparer.Ordinal);
+                _gameCatalogsExact[normalized] = exact;
+            }
+
+            if (!_gameCatalogsNormalized.TryGetValue(normalized, out var norm))
+            {
+                norm = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                _gameCatalogsNormalized[normalized] = norm;
+            }
+
+            foreach (var kvp in catalog)
+            {
+                if (string.IsNullOrEmpty(kvp.Key))
+                {
+                    continue;
+                }
+
+                string val = kvp.Value ?? string.Empty;
+                exact[kvp.Key] = val;
+
+                string sanitizedKey = TextSanitizer.Sanitize(kvp.Key, collapseNewlines: false);
+                if (sanitizedKey.Length > 0 && !exact.ContainsKey(sanitizedKey))
+                {
+                    exact[sanitizedKey] = val;
+                }
+
+                string normKey = TextSanitizer.NormalizeForLookup(kvp.Key);
+                if (normKey.Length > 0)
+                {
+                    norm[normKey] = val;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Dynamically discovers and loads external locales/mod_&lt;code&gt;.json and locales/game_&lt;code&gt;.json files.
+        /// Returns the number of JSON files loaded.
+        /// </summary>
+        public int LoadExternalLocales(string localesDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(localesDirectory) || !Directory.Exists(localesDirectory))
+            {
+                return 0;
+            }
+
+            int loaded = 0;
+            string[] files = Directory.GetFiles(localesDirectory, "*.json", SearchOption.TopDirectoryOnly);
+            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+
+            // Load mod_*.json files first so language metadata (lang.english_name / lang.native_name) is registered first.
+            for (int i = 0; i < files.Length; i++)
+            {
+                string filePath = files[i];
+                string fileName = Path.GetFileNameWithoutExtension(filePath);
+                if (!string.IsNullOrEmpty(fileName) && fileName.StartsWith("mod_", StringComparison.OrdinalIgnoreCase))
+                {
+                    string code = fileName.Substring(4);
+                    if (TryLoadJsonFile(filePath, out var dict))
+                    {
+                        LoadModCatalog(code, dict);
+                        loaded++;
+                    }
+                }
+            }
+
+            for (int i = 0; i < files.Length; i++)
+            {
+                string filePath = files[i];
+                string fileName = Path.GetFileNameWithoutExtension(filePath);
+                if (!string.IsNullOrEmpty(fileName) && fileName.StartsWith("game_", StringComparison.OrdinalIgnoreCase))
+                {
+                    string code = fileName.Substring(5);
+                    if (TryLoadJsonFile(filePath, out var dict))
+                    {
+                        LoadGameCatalog(code, dict);
+                        loaded++;
+                    }
+                }
+            }
+
+            return loaded;
+        }
+
+        public bool SetLanguage(string code)
+        {
+            if (string.IsNullOrWhiteSpace(code))
+            {
+                return false;
+            }
+
+            string normalized = NormalizeLangCode(code);
+            if (!_languages.ContainsKey(normalized))
+            {
+                return false;
+            }
+
+            if (string.Equals(_currentLanguage, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            _currentLanguage = normalized;
+            LanguageChanged?.Invoke(_currentLanguage);
+            return true;
+        }
+
+        public string CycleLanguage()
+        {
+            if (_languageOrder.Count == 0)
+            {
+                return _currentLanguage;
+            }
+
+            int currentIndex = _languageOrder.FindIndex(c => string.Equals(c, _currentLanguage, StringComparison.OrdinalIgnoreCase));
+            int nextIndex = (currentIndex + 1) % _languageOrder.Count;
+            string nextCode = _languageOrder[nextIndex];
+            SetLanguage(nextCode);
+            return _currentLanguage;
+        }
+
+        /// <summary>
+        /// Looks up a localized mod UI string by key, falling back to English then the raw key.
+        /// </summary>
+        public string T(string key, params object[] args)
+        {
+            if (string.IsNullOrEmpty(key))
+            {
+                return string.Empty;
+            }
+
+            string? template = LookupModString(_currentLanguage, key)
+                ?? LookupModString(DefaultLanguage, key)
+                ?? key;
+
+            if (args == null || args.Length == 0)
+            {
+                return template;
+            }
+
+            try
+            {
+                return string.Format(CultureInfo.InvariantCulture, template, args);
+            }
+            catch (FormatException)
+            {
+                return template;
+            }
+        }
+
+        /// <summary>
+        /// Translates raw English game text into the active language using exact, normalized,
+        /// multi-line, and dynamic runtime pattern matching. Returns cleaned English when language is "en"
+        /// or when no translation exists.
+        /// </summary>
+        public string TranslateGameText(string? rawEnglish)
+        {
+            string sanitized = TextSanitizer.Sanitize(rawEnglish, collapseNewlines: false);
+            if (sanitized.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            if (string.Equals(_currentLanguage, DefaultLanguage, StringComparison.OrdinalIgnoreCase))
+            {
+                return sanitized;
+            }
+
+            if (TryLookupGameTranslation(_currentLanguage, rawEnglish!, sanitized, out string direct))
+            {
+                return direct;
+            }
+
+            // Try dynamic runtime patterns (DAY N, Last save: ..., 12m, x3, 2 / 5, 8:00 AM, Label: Value)
+            if (TryTranslateDynamicPattern(sanitized, out string dynamicResult))
+            {
+                return dynamicResult;
+            }
+
+            // Try line-by-line translation for multi-line game text
+            if (sanitized.IndexOf('\n') >= 0)
+            {
+                string[] lines = sanitized.Split('\n');
+                bool anyTranslated = false;
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string line = lines[i];
+                    if (line.Length == 0) continue;
+
+                    if (TryLookupGameTranslation(_currentLanguage, line, line, out string translatedLine) ||
+                        TryTranslateDynamicPattern(line, out translatedLine))
+                    {
+                        lines[i] = translatedLine;
+                        anyTranslated = true;
+                    }
+                }
+
+                if (anyTranslated)
+                {
+                    return string.Join("\n", lines);
+                }
+            }
+
+            return sanitized;
+        }
+
+        public bool HasGameCatalog(string langCode)
+        {
+            string normalized = NormalizeLangCode(langCode);
+            return _gameCatalogsExact.TryGetValue(normalized, out var map) && map.Count > 0;
+        }
+
+        public int GetGameCatalogCount(string langCode)
+        {
+            string normalized = NormalizeLangCode(langCode);
+            return _gameCatalogsExact.TryGetValue(normalized, out var map) ? map.Count : 0;
+        }
+
+        private bool TryLookupGameTranslation(string langCode, string raw, string sanitized, out string translated)
+        {
+            translated = string.Empty;
+            if (_gameCatalogsExact.TryGetValue(langCode, out var exact))
+            {
+                if (exact.TryGetValue(raw, out string? v1) && !string.IsNullOrEmpty(v1))
+                {
+                    translated = v1;
+                    return true;
+                }
+
+                if (exact.TryGetValue(sanitized, out string? v2) && !string.IsNullOrEmpty(v2))
+                {
+                    translated = v2;
+                    return true;
+                }
+            }
+
+            if (_gameCatalogsNormalized.TryGetValue(langCode, out var norm))
+            {
+                string normKey = TextSanitizer.NormalizeForLookup(sanitized);
+                if (norm.TryGetValue(normKey, out string? v3) && !string.IsNullOrEmpty(v3))
+                {
+                    translated = v3;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool TryTranslateDynamicPattern(string text, out string translated)
+        {
+            translated = string.Empty;
+
+            var dayMatch = DayPattern.Match(text);
+            if (dayMatch.Success)
+            {
+                translated = T("pattern.day", dayMatch.Groups[1].Value);
+                return true;
+            }
+
+            var distMatch = DistancePattern.Match(text);
+            if (distMatch.Success)
+            {
+                translated = T("pattern.meters", distMatch.Groups[1].Value);
+                return true;
+            }
+
+            var qtyMatch = QuantityPrefixPattern.Match(text);
+            if (qtyMatch.Success)
+            {
+                translated = T("pattern.quantity", qtyMatch.Groups[1].Value);
+                return true;
+            }
+
+            var ratioMatch = RatioPattern.Match(text);
+            if (ratioMatch.Success)
+            {
+                translated = T("pattern.ratio", ratioMatch.Groups[1].Value, ratioMatch.Groups[2].Value);
+                return true;
+            }
+
+            var timeMatch = TimeAmPmPattern.Match(text);
+            if (timeMatch.Success)
+            {
+                string hour = timeMatch.Groups[1].Value;
+                string minute = timeMatch.Groups[2].Value;
+                bool isPm = string.Equals(timeMatch.Groups[3].Value, "PM", StringComparison.OrdinalIgnoreCase);
+                translated = T(isPm ? "pattern.time_pm" : "pattern.time_am", hour, minute);
+                return true;
+            }
+
+            var saveMinMatch = LastSaveMinutesPattern.Match(text);
+            if (saveMinMatch.Success)
+            {
+                translated = T("pattern.last_save_minutes", saveMinMatch.Groups[1].Value);
+                return true;
+            }
+
+            var saveSecMatch = LastSaveSecondsPattern.Match(text);
+            if (saveSecMatch.Success)
+            {
+                translated = T("pattern.last_save_seconds", saveSecMatch.Groups[1].Value);
+                return true;
+            }
+
+            var saveHrMatch = LastSaveHoursPattern.Match(text);
+            if (saveHrMatch.Success)
+            {
+                translated = T("pattern.last_save_hours", saveHrMatch.Groups[1].Value);
+                return true;
+            }
+
+            if (LastSaveJustNowPattern.IsMatch(text))
+            {
+                translated = T("pattern.last_save_just_now");
+                return true;
+            }
+
+            if (LastSaveNeverPattern.IsMatch(text))
+            {
+                translated = T("pattern.last_save_never");
+                return true;
+            }
+
+            // Colon-separated "Label: Value" where either side is known
+            int colonIdx = text.IndexOf(':');
+            if (colonIdx > 0 && colonIdx < text.Length - 1 && text.IndexOf('\n') < 0)
+            {
+                string left = text.Substring(0, colonIdx).Trim();
+                string right = text.Substring(colonIdx + 1).Trim();
+                bool leftFound = TryLookupGameTranslation(_currentLanguage, left, left, out string leftT);
+                bool rightFound = TryLookupGameTranslation(_currentLanguage, right, right, out string rightT) ||
+                                  TryTranslateDynamicPattern(right, out rightT);
+
+                if (leftFound || rightFound)
+                {
+                    translated = $"{(leftFound ? leftT : left)}: {(rightFound ? rightT : right)}";
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private string? LookupModString(string langCode, string key)
+        {
+            if (_modCatalogs.TryGetValue(langCode, out var dict) && dict.TryGetValue(key, out string? value))
+            {
+                return value;
+            }
+            return null;
+        }
+
+        private void EnsureLanguageRegistered(string normalizedCode, IDictionary<string, string>? modCatalog)
+        {
+            string? enFromCatalog = null;
+            string? natFromCatalog = null;
+            if (modCatalog != null)
+            {
+                if (modCatalog.TryGetValue("lang.english_name", out string? en) && !string.IsNullOrWhiteSpace(en))
+                {
+                    enFromCatalog = en.Trim();
+                }
+                if (modCatalog.TryGetValue("lang.native_name", out string? nat) && !string.IsNullOrWhiteSpace(nat))
+                {
+                    natFromCatalog = nat.Trim();
+                }
+            }
+
+            if (_languages.TryGetValue(normalizedCode, out var existing))
+            {
+                if (enFromCatalog != null || natFromCatalog != null)
+                {
+                    string updatedEn = enFromCatalog ?? existing.EnglishName;
+                    string updatedNat = natFromCatalog ?? existing.NativeName;
+                    RegisterLanguage(new LanguageInfo(normalizedCode, updatedEn, updatedNat, existing.IsBuiltIn));
+                }
+                return;
+            }
+
+            string englishName = enFromCatalog ?? normalizedCode;
+            string nativeName = natFromCatalog ?? englishName;
+            RegisterLanguage(new LanguageInfo(normalizedCode, englishName, nativeName, isBuiltIn: false));
+        }
+
+        private void LoadEmbeddedModCatalog(string langCode, string resourceName)
+        {
+            Assembly asm = typeof(LocalizationManager).Assembly;
+            using Stream? stream = asm.GetManifestResourceStream(resourceName);
+            if (stream == null)
+            {
+                return;
+            }
+
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            string json = reader.ReadToEnd();
+            var dict = SimpleJson.ParseStringDictionary(json);
+            LoadModCatalog(langCode, dict);
+        }
+
+        private static bool TryLoadJsonFile(string path, out Dictionary<string, string> result)
+        {
+            result = new Dictionary<string, string>(StringComparer.Ordinal);
+            try
+            {
+                string json = File.ReadAllText(path, Encoding.UTF8);
+                result = SimpleJson.ParseStringDictionary(json);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string NormalizeLangCode(string code) => code.Trim().ToLowerInvariant();
+    }
+}

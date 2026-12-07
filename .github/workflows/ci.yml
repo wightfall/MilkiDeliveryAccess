@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 6 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '6.0.x'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Restore dependencies
+        run: dotnet restore MilkiDeliveryAccess.sln -p:BuildMod=false
+
+      - name: Build Core, Installer, and Tests (BuildMod=false)
+        run: dotnet build MilkiDeliveryAccess.sln -c Release --no-restore -p:BuildMod=false
+
+      - name: Run unit tests
+        run: dotnet test tests/MilkiDeliveryAccess.Tests/MilkiDeliveryAccess.Tests.csproj -c Release --no-build --verbosity normal
+
+      - name: Validate JSON localization files (UTF-8 & EN/TH key parity)
+        shell: python
+        run: |
+          import json, pathlib, sys
+
+          root = pathlib.Path('.')
+          json_files = list(root.glob('locales/*.json')) + list(root.glob('src/MilkiDeliveryAccess.Core/Resources/*.json'))
+          if not json_files:
+              print('No localization JSON files found yet; skipping parity check.')
+              sys.exit(0)
+
+          parsed = {}
+          errors = []
+          for f in sorted(json_files):
+              raw = f.read_bytes()
+              if raw.startswith(b'\xef\xbb\xbf'):
+                  errors.append(f'{f}: contains UTF-8 BOM (must be UTF-8 without BOM)')
+              try:
+                  data = json.loads(raw.decode('utf-8'))
+              except Exception as exc:
+                  errors.append(f'{f}: invalid UTF-8 JSON: {exc}')
+                  continue
+              if not isinstance(data, dict):
+                  errors.append(f'{f}: top-level JSON must be an object')
+                  continue
+              empty_vals = [k for k, v in data.items() if not isinstance(v, str) or not v.strip()]
+              if empty_vals:
+                  errors.append(f'{f}: {len(empty_vals)} empty/non-string values (e.g. {empty_vals[:5]})')
+              parsed[f.name] = (f, data)
+              print(f'OK: {f} ({len(data)} keys)')
+
+          if 'mod_en.json' in parsed and 'mod_th.json' in parsed:
+              en_keys = set(parsed['mod_en.json'][1].keys())
+              th_keys = set(parsed['mod_th.json'][1].keys())
+              missing_th = sorted(en_keys - th_keys)
+              extra_th = sorted(th_keys - en_keys)
+              if missing_th:
+                  errors.append(f'mod_th.json missing {len(missing_th)} keys from mod_en.json: {missing_th[:10]}')
+              if extra_th:
+                  errors.append(f'mod_th.json has {len(extra_th)} extra keys not in mod_en.json: {extra_th[:10]}')
+              else:
+                  print(f'Parity OK: mod_en.json <-> mod_th.json ({len(en_keys)} keys)')
+
+          if errors:
+              for e in errors:
+                  print('ERROR:', e)
+              sys.exit(1)

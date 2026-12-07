@@ -1,0 +1,214 @@
+<#
+.SYNOPSIS
+    Builds and packages MilkiDeliveryAccess release ZIP archives and SHA256SUMS.txt into dist\.
+.DESCRIPTION
+    Pure Windows PowerShell 5.1 script.
+    Produces:
+      - dist\MilkiDeliveryAccess-Demo-v<ver>-win-x64.zip (unless -SkipDemoMod is set)
+      - dist\MilkiDeliveryAccess-Installer-v<ver>-win-x64.zip (unless -SkipInstaller is set)
+      - dist\SHA256SUMS.txt
+.PARAMETER Version
+    Override release version (defaults to <Version> in Directory.Build.props).
+.PARAMETER Configuration
+    Build configuration (Release or Debug). Default: Release.
+.PARAMETER GameDir
+    Path to Milki Delivery Demo (for building MilkiDeliveryAccess.Demo).
+.PARAMETER OutputDir
+    Output directory for release artifacts (defaults to <repo>\dist).
+.PARAMETER SkipDemoMod
+    Skip building and packaging the Demo mod zip (useful in CI when game DLLs are unavailable).
+.PARAMETER SkipInstaller
+    Skip building and packaging the Windows Installer zip.
+.PARAMETER SelfContainedInstaller
+    Publish the Windows Installer as self-contained win-x64 (default: framework-dependent win-x64).
+#>
+[CmdletBinding()]
+param(
+    [string]$Version = "",
+    [ValidateSet("Debug", "Release")]
+    [string]$Configuration = "Release",
+    [string]$GameDir = "C:\Program Files (x86)\Steam\steamapps\common\Milki Delivery Demo",
+    [string]$OutputDir = "",
+    [switch]$SkipDemoMod,
+    [switch]$SkipInstaller,
+    [switch]$SelfContainedInstaller
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$WorkspaceRoot = (Resolve-Path (Join-Path $RepoRoot "..")).Path
+
+if ([string]::IsNullOrWhiteSpace($OutputDir)) {
+    $OutputDir = Join-Path $RepoRoot "dist"
+}
+
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    [xml]$props = Get-Content -LiteralPath (Join-Path $RepoRoot "Directory.Build.props") -Raw
+    $Version = $props.Project.PropertyGroup.Version
+    if ($Version -is [array]) { $Version = $Version[0] }
+    $Version = "$Version".Trim()
+}
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    throw "Unable to determine Version from Directory.Build.props"
+}
+# Strip leading 'v' if caller passed e.g. v1.0.0
+$CleanVersion = $Version.TrimStart("v", "V")
+
+function Resolve-VendorPath {
+    param([string]$RelativeSubPath)
+    $candidates = @(
+        (Join-Path $RepoRoot "vendor\$RelativeSubPath"),
+        (Join-Path $WorkspaceRoot "vendor\$RelativeSubPath")
+    )
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate) {
+            return (Resolve-Path -LiteralPath $candidate).Path
+        }
+    }
+    return $null
+}
+
+function Copy-Locales {
+    param([string]$DestLocalesDir)
+    New-Item -ItemType Directory -Force -Path $DestLocalesDir | Out-Null
+    $repoLocales = Join-Path $RepoRoot "locales"
+    if (Test-Path -LiteralPath $repoLocales) {
+        Get-ChildItem -LiteralPath $repoLocales -Filter "*.json" -File | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $DestLocalesDir $_.Name) -Force
+        }
+    }
+    $docsGameTh = Join-Path $WorkspaceRoot "docs\game-strings-th.json"
+    $destGameTh = Join-Path $DestLocalesDir "game_th.json"
+    if ((-not (Test-Path -LiteralPath $destGameTh)) -and (Test-Path -LiteralPath $docsGameTh)) {
+        Copy-Item -LiteralPath $docsGameTh -Destination $destGameTh -Force
+    }
+}
+
+function New-CleanZip {
+    param(
+        [string]$SourceDir,
+        [string]$ZipPath
+    )
+    if (Test-Path -LiteralPath $ZipPath) {
+        Remove-Item -LiteralPath $ZipPath -Force
+    }
+    [System.IO.Compression.ZipFile]::CreateFromDirectory(
+        $SourceDir,
+        $ZipPath,
+        [System.IO.Compression.CompressionLevel]::Optimal,
+        $false
+    )
+}
+
+New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+$StageRoot = Join-Path $OutputDir "_staging"
+if (Test-Path -LiteralPath $StageRoot) {
+    Remove-Item -LiteralPath $StageRoot -Recurse -Force
+}
+New-Item -ItemType Directory -Force -Path $StageRoot | Out-Null
+
+$PrismDll = Resolve-VendorPath "prism\dynamic\release\bin\prism.dll"
+$Artifacts = New-Object System.Collections.Generic.List[string]
+
+# 1. Package Demo Mod ZIP
+if (-not $SkipDemoMod) {
+    $BepInExExtracted = Resolve-VendorPath "bepinex\extracted"
+    if (-not $BepInExExtracted) {
+        throw "Vendored BepInEx extracted directory not found under vendor\bepinex\extracted"
+    }
+    if (-not $PrismDll) {
+        throw "Vendored Prism DLL not found under vendor\prism\dynamic\release\bin\prism.dll"
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $GameDir "MilkiDelivery_Data\Managed\Assembly-CSharp.dll"))) {
+        throw "Game Managed DLLs not found in: $GameDir (pass -SkipDemoMod for headless CI packaging)"
+    }
+
+    Write-Host "[package_release] Building MilkiDeliveryAccess.Demo ($Configuration)..." -ForegroundColor Cyan
+    $DemoProj = Join-Path $RepoRoot "src\MilkiDeliveryAccess.Demo\MilkiDeliveryAccess.Demo.csproj"
+    & dotnet build $DemoProj -c $Configuration "-p:GameDir=$GameDir" "-p:BuildMod=true" "-p:Version=$CleanVersion"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Demo mod build failed with exit code $LASTEXITCODE"
+    }
+
+    $DemoBinDir = Join-Path $RepoRoot "src\MilkiDeliveryAccess.Demo\bin\$Configuration\netstandard2.1"
+    $DemoStage = Join-Path $StageRoot "demo"
+    New-Item -ItemType Directory -Force -Path $DemoStage | Out-Null
+
+    # Copy BepInEx root contents (winhttp.dll, doorstop_config.ini, .doorstop_version, BepInEx\core\...)
+    Get-ChildItem -LiteralPath $BepInExExtracted -Force | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $DemoStage -Recurse -Force
+    }
+
+    $PluginStage = Join-Path $DemoStage "BepInEx\plugins\MilkiDeliveryAccess"
+    New-Item -ItemType Directory -Force -Path $PluginStage | Out-Null
+
+    Copy-Item -LiteralPath (Join-Path $DemoBinDir "MilkiDeliveryAccess.Demo.dll") -Destination $PluginStage -Force
+    Copy-Item -LiteralPath (Join-Path $DemoBinDir "MilkiDeliveryAccess.Core.dll") -Destination $PluginStage -Force
+    Copy-Item -LiteralPath $PrismDll -Destination (Join-Path $PluginStage "prism.dll") -Force
+    Copy-Locales -DestLocalesDir (Join-Path $PluginStage "locales")
+
+    foreach ($doc in @("README.md", "THIRD-PARTY-NOTICES.md", "LICENSE")) {
+        $srcDoc = Join-Path $RepoRoot $doc
+        if (Test-Path -LiteralPath $srcDoc) {
+            Copy-Item -LiteralPath $srcDoc -Destination (Join-Path $PluginStage $doc) -Force
+        }
+    }
+
+    $DemoZipName = "MilkiDeliveryAccess-Demo-v$CleanVersion-win-x64.zip"
+    $DemoZipPath = Join-Path $OutputDir $DemoZipName
+    New-CleanZip -SourceDir $DemoStage -ZipPath $DemoZipPath
+    $Artifacts.Add($DemoZipPath)
+    Write-Host "[package_release] Created: $DemoZipPath" -ForegroundColor Green
+}
+
+# 2. Package Windows Installer ZIP
+if (-not $SkipInstaller) {
+    Write-Host "[package_release] Publishing MilkiDeliveryAccess.Installer ($Configuration)..." -ForegroundColor Cyan
+    $InstallerProj = Join-Path $RepoRoot "src\MilkiDeliveryAccess.Installer\MilkiDeliveryAccess.Installer.csproj"
+    $InstallerStage = Join-Path $StageRoot "installer"
+    New-Item -ItemType Directory -Force -Path $InstallerStage | Out-Null
+
+    $scFlag = if ($SelfContainedInstaller) { "true" } else { "false" }
+    & dotnet publish $InstallerProj -c $Configuration -r win-x64 "--self-contained=$scFlag" -o $InstallerStage "-p:Version=$CleanVersion" "-p:BuildMod=false"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Installer publish failed with exit code $LASTEXITCODE"
+    }
+
+    if ($PrismDll -and (Test-Path -LiteralPath $PrismDll)) {
+        Copy-Item -LiteralPath $PrismDll -Destination (Join-Path $InstallerStage "prism.dll") -Force
+    } else {
+        Write-Warning "prism.dll not found in vendor\; installer will run without bundled prism.dll."
+    }
+
+    Copy-Locales -DestLocalesDir (Join-Path $InstallerStage "locales")
+    foreach ($doc in @("README.md", "THIRD-PARTY-NOTICES.md", "LICENSE")) {
+        $srcDoc = Join-Path $RepoRoot $doc
+        if (Test-Path -LiteralPath $srcDoc) {
+            Copy-Item -LiteralPath $srcDoc -Destination (Join-Path $InstallerStage $doc) -Force
+        }
+    }
+
+    $InstallerZipName = "MilkiDeliveryAccess-Installer-v$CleanVersion-win-x64.zip"
+    $InstallerZipPath = Join-Path $OutputDir $InstallerZipName
+    New-CleanZip -SourceDir $InstallerStage -ZipPath $InstallerZipPath
+    $Artifacts.Add($InstallerZipPath)
+    Write-Host "[package_release] Created: $InstallerZipPath" -ForegroundColor Green
+}
+
+# 3. Clean up staging and write SHA256SUMS.txt
+Remove-Item -LiteralPath $StageRoot -Recurse -Force
+
+$SumsPath = Join-Path $OutputDir "SHA256SUMS.txt"
+$SumLines = New-Object System.Collections.Generic.List[string]
+foreach ($art in $Artifacts) {
+    $hash = (Get-FileHash -LiteralPath $art -Algorithm SHA256).Hash.ToLowerInvariant()
+    $name = Split-Path -Leaf $art
+    $SumLines.Add("$hash  $name")
+}
+[System.IO.File]::WriteAllLines($SumsPath, $SumLines, (New-Object System.Text.UTF8Encoding($false)))
+Write-Host "[package_release] Wrote checksums: $SumsPath" -ForegroundColor Green
+Get-Content -LiteralPath $SumsPath

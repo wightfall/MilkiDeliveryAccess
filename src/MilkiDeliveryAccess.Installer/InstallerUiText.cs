@@ -1,0 +1,152 @@
+using System;
+using System.Globalization;
+using MilkiDeliveryAccess.Core.Edition;
+using MilkiDeliveryAccess.Core.Localization;
+
+namespace MilkiDeliveryAccess.Installer
+{
+    /// <summary>
+    /// Bilingual EN/TH UI text helper for the Installer.
+    /// Delegates standard keys to LocalizationManager (mod_en.json / mod_th.json) and provides
+    /// clean bilingual labels/mnemonics for Installer-specific controls and dialogs.
+    /// </summary>
+    internal sealed class InstallerUiText
+    {
+        private readonly LocalizationManager _loc;
+
+        public InstallerUiText(LocalizationManager loc)
+        {
+            _loc = loc ?? throw new ArgumentNullException(nameof(loc));
+        }
+
+        public LocalizationManager Manager => _loc;
+        public bool IsThai => string.Equals(_loc.CurrentLanguage, "th", StringComparison.OrdinalIgnoreCase);
+
+        public string T(string key, params object[] args) => _loc.T(key, args);
+
+        public string Bi(string en, string th, params object[] args)
+        {
+            string template = IsThai ? th : en;
+            if (args == null || args.Length == 0)
+            {
+                return template;
+            }
+            return string.Format(CultureInfo.InvariantCulture, template, args);
+        }
+
+        public string EditionLabel(GameEdition edition) => edition switch
+        {
+            GameEdition.Demo => T("installer.edition.demo"),
+            GameEdition.Full => T("installer.edition.full"),
+            _ => T("installer.edition.unknown")
+        };
+
+        public string WindowTitle => $"{T("installer.title")} v{Core.ModInfo.Version}";
+        public string EditionFieldLabel => Bi("&Edition:", "เวอร์ชันเกม (&E):");
+        public string DetectedFieldLabel => Bi("De&tected Installations:", "เกมที่ตรวจพบ (&T):");
+        public string GameFolderLabel => Bi("Game &Folder:", "โฟลเดอร์เกม (&F):");
+        public string LanguageFieldLabel => Bi("&Language:", "ภาษา (&L):");
+        public string StatusGroupTitle => Bi("Installation Status", "สถานะการติดตั้ง");
+        public string OptionsGroupTitle => Bi("Options", "ตัวเลือก");
+        public string ActionsGroupTitle => Bi("Actions", "คำสั่ง");
+        public string LogGroupTitle => Bi("Activity Log (Navigable)", "บันทึกการทำงาน (เลื่อนอ่านได้)");
+
+        public string BtnDetect => Bi("&Detect Games", "ค้นหาเกมอัตโนมัติ (&D)");
+        public string BtnBrowse => Bi("&Browse...", "เลือกโฟลเดอร์ (&B)...");
+        public string BtnCheckUpdates => Bi("&Check for Updates", "ตรวจสอบอัปเดต (&C)");
+        public string BtnInstall => Bi("&Install / Update Mod", "ติดตั้ง / อัปเดตม็อด (&I)");
+        public string BtnInstallZip => Bi("Install from Local &Zip...", "ติดตั้งจากไฟล์ซิปในเครื่อง (&Z)...");
+        public string BtnReleaseNotes => Bi("Release &Notes", "รายละเอียดเวอร์ชัน (&N)");
+        public string BtnUninstall => Bi("&Uninstall Mod", "ถอนการติดตั้งม็อด (&U)");
+        public string BtnLaunch => Bi("Launch &Game", "เปิดเกม (&G)");
+        public string BtnHelp => Bi("&Help (F1)", "ช่วยเหลือ (&H / F1)");
+        public string BtnClose => Bi("Cl&ose", "ปิด (&O)");
+
+        public string ChkKeepConfig => Bi("&Preserve user configuration files", "เก็บไฟล์การตั้งค่าของผู้ใช้ไว้ (&P)");
+        public string ChkRemoveBepInEx => Bi("&Also remove BepInEx loader on uninstall", "ลบตัวโหลด BepInEx ออกด้วยเมื่อถอนการติดตั้ง (&A)");
+
+        public string FullEditionNotYetSupported => Bi(
+            "Milki Delivery (Full, AppID 4259360) mod edition is coming soon. You can still select a Demo folder or use Install from Local Zip for future builds.",
+            "ม็อดสำหรับ Milki Delivery เวอร์ชันเต็ม (AppID 4259360) กำลังจะมาเร็วๆ นี้ คุณยังสามารถเลือกโฟลเดอร์เวอร์ชัน Demo หรือใช้ติดตั้งจากไฟล์ซิปในเครื่องได้");
+
+        public string LatestReleaseNotChecked => Bi("Latest GitHub release: Not checked yet", "เวอร์ชันล่าสุดบน GitHub: ยังไม่ได้ตรวจสอบ");
+        public string LatestReleaseAvailable(string ver) => Bi("Latest GitHub release: v{0}", "เวอร์ชันล่าสุดบน GitHub: v{0}", ver);
+        public string LatestReleaseNone => Bi("Latest GitHub release: No published release yet (use Install from Local Zip)", "เวอร์ชันล่าสุดบน GitHub: ยังไม่มีรุ่นเผยแพร่ (สามารถใช้ติดตั้งจากไฟล์ซิปในเครื่องได้)");
+
+        public string BepInExStatus(bool present) => present
+            ? Bi("BepInEx: Installed", "BepInEx: ติดตั้งแล้ว")
+            : Bi("BepInEx: Not installed yet (will be installed automatically)", "BepInEx: ยังไม่ได้ติดตั้ง (จะติดตั้งให้อัตโนมัติ)");
+
+        public string DownloadingRelease(string assetName) => Bi("Downloading {0} from GitHub...", "กำลังดาวน์โหลด {0} จาก GitHub...", assetName);
+        public string DownloadingProgress(int percent) => Bi("Downloading update: {0}%", "กำลังดาวน์โหลดอัปเดต: {0}%", percent);
+        public string NoMatchingAssetForEdition(string editionName) => Bi(
+            "No downloadable release zip was found on GitHub for {0}. You can install from a local zip package instead.",
+            "ไม่พบไฟล์ซิปสำหรับ {0} บน GitHub คุณสามารถติดตั้งจากไฟล์ซิปในเครื่องแทนได้",
+            editionName);
+
+        public string ConfirmUninstallTitle => Bi("Confirm Uninstall", "ยืนยันการถอนการติดตั้ง");
+        public string ConfirmUninstallMessage(string gameDir, bool removeBepInEx, bool keepConfig) => Bi(
+            "Uninstall Milki Delivery Access from:\n{0}\n\nYour game saves will NOT be touched.\nPreserve user config: {1}\nRemove BepInEx loader: {2}",
+            "ต้องการถอนการติดตั้ง Milki Delivery Access จาก:\n{0}\n\nไฟล์เซฟเกมของคุณจะไม่ถูกลบ\nเก็บไฟล์การตั้งค่าไว้: {1}\nลบตัวโหลด BepInEx ด้วย: {2}",
+            gameDir,
+            keepConfig ? Bi("Yes", "ใช่") : Bi("No", "ไม่"),
+            removeBepInEx ? Bi("Yes", "ใช่") : Bi("No", "ไม่"));
+
+        public string LaunchFailed(string reason) => Bi("Could not launch MilkiDelivery.exe: {0}", "ไม่สามารถเปิด MilkiDelivery.exe ได้: {0}", reason);
+        public string LaunchingGame => Bi("Launching Milki Delivery...", "กำลังเปิดเกม Milki Delivery...");
+
+        public string HelpDialogTitle => Bi("Installer Help & Keyboard Shortcuts", "คู่มือและปุ่มลัดของตัวติดตั้ง");
+        public string HelpDialogBody => Bi(
+            "Milki Delivery Access Installer — Keyboard Shortcuts & Accessibility Guide\r\n" +
+            "========================================================================\r\n\r\n" +
+            "Navigation:\r\n" +
+            "  Tab / Shift+Tab   Move focus forward and backward through all controls.\r\n" +
+            "  Arrow Keys        Move inside dropdown lists and read the Activity Log line by line.\r\n" +
+            "  Enter / Space     Activate buttons or toggle checkboxes.\r\n" +
+            "  Escape            Close dialogs.\r\n\r\n" +
+            "Shortcuts:\r\n" +
+            "  F1                Open this Help dialog.\r\n" +
+            "  F2                Repeat the last screen reader announcement.\r\n" +
+            "  Control           Stop current speech immediately.\r\n" +
+            "  Alt+L             Switch focus to Language selector (English / Thai).\r\n" +
+            "  Alt+E             Switch focus to Game Edition selector.\r\n" +
+            "  Alt+D             Detect Steam installations automatically.\r\n" +
+            "  Alt+B             Browse for a custom or DRM-free game folder.\r\n" +
+            "  Alt+C             Check GitHub for the latest mod release.\r\n" +
+            "  Alt+I             Download and install/update the mod from GitHub.\r\n" +
+            "  Alt+Z             Install or repair from a local release .zip file.\r\n" +
+            "  Alt+N             View release notes for the latest GitHub release.\r\n" +
+            "  Alt+U             Uninstall the mod safely (preserves game saves).\r\n" +
+            "  Alt+G             Launch Milki Delivery.\r\n\r\n" +
+            "Editions:\r\n" +
+            "  - Milki Delivery Demo (Steam AppID 4694360): Supported.\r\n" +
+            "  - Milki Delivery Full (Steam AppID 4259360): Ready for future release.\r\n",
+            "คู่มือการใช้งานและปุ่มลัด — ตัวติดตั้ง Milki Delivery Access\r\n" +
+            "========================================================================\r\n\r\n" +
+            "การเลื่อนโฟกัส:\r\n" +
+            "  Tab / Shift+Tab   เลื่อนโฟกัสไปข้างหน้าและย้อนกลับครบทุกปุ่มและช่องข้อมูล\r\n" +
+            "  ปุ่มลูกศร         เลือกค่าในรายการเลื่อนลง และเลื่อนอ่านบันทึกการทำงานทีละบรรทัด\r\n" +
+            "  Enter / Space     กดปุ่ม หรือสลับช่องทำเครื่องหมาย\r\n" +
+            "  Escape            ปิดหน้าต่างป๊อปอัป\r\n\r\n" +
+            "ปุ่มลัด:\r\n" +
+            "  F1                เปิดหน้าต่างคู่มือนี้\r\n" +
+            "  F2                ฟังข้อความประกาศล่าสุดซ้ำ\r\n" +
+            "  Control           หยุดเสียงอ่านทันที\r\n" +
+            "  Alt+L             เลือกภาษา (ภาษาไทย / ภาษาอังกฤษ)\r\n" +
+            "  Alt+E             เลือกเวอร์ชันเกม (Demo / Full)\r\n" +
+            "  Alt+D             ค้นหาโฟลเดอร์เกมจาก Steam อัตโนมัติ\r\n" +
+            "  Alt+B             เลือกโฟลเดอร์เกมด้วยตนเอง\r\n" +
+            "  Alt+C             ตรวจสอบอัปเดตล่าสุดจาก GitHub\r\n" +
+            "  Alt+I             ดาวน์โหลดและติดตั้งหรืออัปเดตม็อดจาก GitHub\r\n" +
+            "  Alt+Z             ติดตั้งหรือซ่อมแซมจากไฟล์ .zip ในเครื่อง\r\n" +
+            "  Alt+N             อ่านรายละเอียดเวอร์ชันล่าสุด\r\n" +
+            "  Alt+U             ถอนการติดตั้งม็อดอย่างปลอดภัย (ไม่ลบไฟล์เซฟเกม)\r\n" +
+            "  Alt+G             เปิดเกม Milki Delivery\r\n\r\n" +
+            "เวอร์ชันที่รองรับ:\r\n" +
+            "  - Milki Delivery Demo (Steam AppID 4694360): รองรับแล้ว\r\n" +
+            "  - Milki Delivery เวอร์ชันเต็ม (Steam AppID 4259360): เตรียมพร้อมสำหรับรุ่นถัดไป\r\n");
+
+        public string ReleaseNotesTitle => Bi("GitHub Release Notes", "รายละเอียดเวอร์ชันบน GitHub");
+        public string BtnOpenGitHub => Bi("&Open Release Page in Browser", "เปิดหน้า Release ในเบราว์เซอร์ (&O)");
+    }
+}

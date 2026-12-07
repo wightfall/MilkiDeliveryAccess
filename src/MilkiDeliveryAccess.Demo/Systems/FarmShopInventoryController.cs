@@ -1,0 +1,774 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using MilkiDeliveryAccess.Core.Help;
+using MilkiDeliveryAccess.Core.Localization;
+using MilkiDeliveryAccess.Core.Speech;
+using MilkiDeliveryAccess.Demo.Audio;
+using MilkiDeliveryAccess.Demo.Input;
+using MilkiDeliveryAccess.Demo.Reflection;
+using UnityEngine;
+
+namespace MilkiDeliveryAccess.Demo.Systems
+{
+    /// <summary>
+    /// Full keyboard and controller accessibility for InventoryUI, QuestsUI (including mouse-only QuestNameDisplay
+    /// and QuestsCharactersPanel), UpgradesUI, ShopUI, and FarmCowUI (including mouse-only UICow petting,
+    /// FarmFoodSlot, FarmFoodSelectionPanel, quantity adjustment, Feed, and FarmPanelResults).
+    /// </summary>
+    internal sealed class FarmShopInventoryController
+    {
+        private readonly PrismSpeechService _speech;
+        private readonly LocalizationManager _loc;
+        private readonly AudioBeaconSystem _audio;
+
+        private int _inventoryIndex;
+        private int _questIndex;
+        private int _upgradeIndex;
+        private bool _upgradeCategoryFarm;
+        private int _shopIndex;
+
+        // FarmCowUI state
+        private int _cowRowIndex; // 0 = Pet Milki, 1..unlockedSlots = Food slots, last = Feed button
+        private bool _isSelectingFood;
+        private int _activeFoodSlotIndex;
+        private int _foodChoiceIndex;
+
+        public bool IsSelectingCowFood => _isSelectingFood;
+
+        public FarmShopInventoryController(PrismSpeechService speech, LocalizationManager loc, AudioBeaconSystem audio)
+        {
+            _speech = speech;
+            _loc = loc;
+            _audio = audio;
+        }
+
+        // ==================== INVENTORY ====================
+
+        public void OnInventoryOpened()
+        {
+            _inventoryIndex = 0;
+            AnnounceInventoryItem();
+        }
+
+        public void UpdateInventory(ModInput input)
+        {
+            if (!Singleton<UIManager>.HasInstance || UIManager.Inventory == null) return;
+            var bag = UIManager.Inventory.Bag;
+            var items = PlayerData.Inventory.Items;
+
+            if (input.PageDown)
+            {
+                bag.OnBagArrowRightClicked();
+                _inventoryIndex = bag.CurrentPage * bag.ItemsPerPage;
+                AnnounceInventoryPage(bag, items.Count);
+                return;
+            }
+            if (input.PageUp)
+            {
+                bag.OnBagArrowLeftClicked();
+                _inventoryIndex = bag.CurrentPage * bag.ItemsPerPage;
+                AnnounceInventoryPage(bag, items.Count);
+                return;
+            }
+
+            if (input.KeyH)
+            {
+                AnnounceInventoryUpgradeStats();
+                return;
+            }
+
+            if (items.Count == 0)
+            {
+                if (input.Up || input.Down || input.Left || input.Right || input.Confirm)
+                {
+                    _speech.Output(_loc.TranslateGameText("Select an item to learn more about it."), interrupt: true);
+                }
+                return;
+            }
+
+            if (input.Down || input.Right || input.Tab)
+            {
+                if (_inventoryIndex + 1 < items.Count) _inventoryIndex++;
+                else { _inventoryIndex = 0; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                SyncInventorySelection();
+                AnnounceInventoryItem();
+                return;
+            }
+            if (input.Up || input.Left || input.ShiftTab)
+            {
+                if (_inventoryIndex > 0) _inventoryIndex--;
+                else { _inventoryIndex = items.Count - 1; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                SyncInventorySelection();
+                AnnounceInventoryItem();
+                return;
+            }
+
+            var desc = GameReflection.GetField<ItemDescriptionPanel>(GameReflection.InventoryUI_Description, UIManager.Inventory);
+            if (input.Confirm && desc != null)
+            {
+                if (_inventoryIndex >= 0 && _inventoryIndex < items.Count)
+                {
+                    var item = items[_inventoryIndex];
+                    if (item.DataObject.CanUse)
+                    {
+                        desc.OnUseButtonClicked();
+                        if (_inventoryIndex >= PlayerData.Inventory.Items.Count)
+                        {
+                            _inventoryIndex = Mathf.Max(0, PlayerData.Inventory.Items.Count - 1);
+                        }
+                        AnnounceInventoryItem();
+                    }
+                    else
+                    {
+                        AnnounceInventoryItem();
+                    }
+                }
+                return;
+            }
+
+            if ((input.KeyDelete || input.KeyX) && desc != null)
+            {
+                if (_inventoryIndex >= 0 && _inventoryIndex < items.Count && items[_inventoryIndex].DataObject.CanDiscard)
+                {
+                    desc.OnDiscardButtonClicked();
+                    if (_inventoryIndex >= PlayerData.Inventory.Items.Count)
+                    {
+                        _inventoryIndex = Mathf.Max(0, PlayerData.Inventory.Items.Count - 1);
+                    }
+                    AnnounceInventoryItem();
+                }
+            }
+        }
+
+        private void SyncInventorySelection()
+        {
+            var items = PlayerData.Inventory.Items;
+            if (_inventoryIndex < 0 || _inventoryIndex >= items.Count) return;
+            UIManager.Inventory.SetSelectedItem(items[_inventoryIndex]);
+        }
+
+        private void AnnounceInventoryPage(InventoryPanelBag bag, int itemCount)
+        {
+            int maxPages = Mathf.Max(1, (itemCount - 1) / Mathf.Max(1, bag.ItemsPerPage) + 1);
+            _speech.Output(_loc.T("mod.ui.page", bag.CurrentPage + 1, maxPages), interrupt: true);
+        }
+
+        private void AnnounceInventoryItem()
+        {
+            var items = PlayerData.Inventory.Items;
+            if (items.Count == 0)
+            {
+                _speech.Output(_loc.TranslateGameText("Select an item to learn more about it."), interrupt: true);
+                return;
+            }
+
+            _inventoryIndex = Mathf.Clamp(_inventoryIndex, 0, items.Count - 1);
+            var item = items[_inventoryIndex];
+            UIManager.Inventory.SetSelectedItem(item);
+
+            var dobj = item.DataObject;
+            var sb = new StringBuilder();
+            sb.Append(_loc.TranslateGameText(dobj.DisplayName));
+            sb.Append(", ").Append(_loc.T("pattern.quantity", item.Amount));
+            if (!string.IsNullOrEmpty(dobj.DescriptionEffect))
+            {
+                sb.Append(". ").Append(_loc.TranslateGameText(dobj.DescriptionEffect));
+            }
+            if (!string.IsNullOrEmpty(dobj.DescriptionFlavor))
+            {
+                sb.Append(". ").Append(_loc.TranslateGameText(dobj.DescriptionFlavor));
+            }
+            if (dobj.CanUse)
+            {
+                sb.Append(". ").Append(_loc.TranslateGameText("Use"));
+            }
+            if (dobj.CanDiscard)
+            {
+                sb.Append(". ").Append(_loc.TranslateGameText("Discard item"));
+            }
+            sb.Append(". ").Append(_loc.T("pattern.ratio", _inventoryIndex + 1, items.Count));
+            _speech.Output(sb.ToString(), interrupt: true);
+        }
+
+        private void AnnounceInventoryUpgradeStats()
+        {
+            string tires = PlayerData.Upgrades.HasUpgrade(EUpgradeId.BikeTires1) ? _loc.TranslateGameText("Dirt") : _loc.TranslateGameText("Basic");
+            int bonus = 1 + PlayerData.Upgrades.GetPickResourcesBonus();
+            _speech.Output(
+                $"{_loc.T("mod.ui.cost_energy", PlayerData.MaxEnergy)}, {tires}, {_loc.T("pattern.quantity", bonus)}, {_loc.T("mod.ui.cost_money", PlayerData.Money)}",
+                interrupt: true);
+        }
+
+        // ==================== QUESTS ====================
+
+        public void OnQuestsOpened()
+        {
+            _questIndex = 0;
+            AnnounceSelectedQuest();
+        }
+
+        public void UpdateQuests(ModInput input)
+        {
+            if (!Singleton<UIManager>.HasInstance || UIManager.Quests == null) return;
+
+            if (input.KeyQ)
+            {
+                UIManager.CloseMainMenus(shouldCloseWoodPanel: true);
+                return;
+            }
+
+            // Tab or C reads Villager Satisfaction / Relationships panel
+            if (input.KeyC)
+            {
+                AnnounceVillagerRelationships();
+                return;
+            }
+
+            var book = GameReflection.GetField<QuestsBookPanel>(GameReflection.QuestsUI_BookPanel, UIManager.Quests);
+            if (input.PageDown && book != null)
+            {
+                book.OnRightPageButtonClicked();
+                int curPage = GameReflection.GetInt(GameReflection.QuestsBook_CurrentPage, book, 0);
+                _speech.Output(_loc.T("mod.ui.page", curPage + 1, curPage + 1), interrupt: true);
+                return;
+            }
+            if (input.PageUp && book != null)
+            {
+                book.OnLeftPageButtonClicked();
+                int curPage = GameReflection.GetInt(GameReflection.QuestsBook_CurrentPage, book, 0);
+                _speech.Output(_loc.T("mod.ui.page", curPage + 1, curPage + 1), interrupt: true);
+                return;
+            }
+
+            var quests = GetSortedVisibleQuests();
+            if (quests.Count == 0) return;
+
+            if (input.Down || input.Right || input.Tab)
+            {
+                if (_questIndex + 1 < quests.Count) _questIndex++;
+                else { _questIndex = 0; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                AnnounceSelectedQuest();
+                return;
+            }
+            if (input.Up || input.Left || input.ShiftTab)
+            {
+                if (_questIndex > 0) _questIndex--;
+                else { _questIndex = quests.Count - 1; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                AnnounceSelectedQuest();
+                return;
+            }
+            if (input.Confirm)
+            {
+                AnnounceSelectedQuest();
+            }
+        }
+
+        private static List<Quest> GetSortedVisibleQuests()
+        {
+            var list = QuestsManager.GetVisibleQuests().OrderByDescending(x => x.Status).ToList();
+            list.Reverse();
+            return list;
+        }
+
+        private void AnnounceSelectedQuest()
+        {
+            var quests = GetSortedVisibleQuests();
+            if (quests.Count == 0) return;
+
+            _questIndex = Mathf.Clamp(_questIndex, 0, quests.Count - 1);
+            var q = quests[_questIndex];
+            UIManager.Quests.SetSelectedQuest(q.QuestId);
+
+            var sb = new StringBuilder();
+            sb.Append(_loc.TranslateGameText(q.DisplayedName));
+            sb.Append(", ").Append(q.Status == EQuestStatus.Completed ? _loc.T("mod.ui.toggle_on") : _loc.TranslateGameText("Has an ongoing quest"));
+            if (!string.IsNullOrEmpty(q.QuestDescription))
+            {
+                sb.Append(". ").Append(_loc.TranslateGameText(q.QuestDescription));
+            }
+
+            var objectives = q.GetQuestObjectives();
+            for (int i = 0; i < objectives.Count; i++)
+            {
+                string status = objectives[i].IsCompleted ? _loc.T("mod.ui.toggle_on") : _loc.T("mod.ui.toggle_off");
+                sb.Append(". ").Append(_loc.TranslateGameText(objectives[i].Text)).Append($" ({status})");
+            }
+
+            sb.Append(". ").Append(_loc.T("pattern.ratio", _questIndex + 1, quests.Count));
+            _speech.Output(sb.ToString(), interrupt: true);
+        }
+
+        private void AnnounceVillagerRelationships()
+        {
+            var chars = Database.Characters.GetEncounteredCharacterDatas();
+            if (chars.Count == 0) return;
+
+            var sb = new StringBuilder();
+            for (int i = 0; i < chars.Count; i++)
+            {
+                var c = chars[i];
+                if (i > 0) sb.Append(". ");
+                int pct = Mathf.RoundToInt(c.LoveRatio * 100f);
+                sb.Append(_loc.TranslateGameText(c.DataObject.DisplayName)).Append($" {pct}%");
+                ELocationId locId = Database.World.GetCharacterLocationId(c.CharacterId);
+                if (DeliveriesManager.HasDelivery(locId))
+                {
+                    sb.Append(", ").Append(_loc.TranslateGameText("Has a delivery request"));
+                }
+            }
+            _speech.Output(sb.ToString(), interrupt: true);
+        }
+
+        // ==================== UPGRADES ====================
+
+        public void OnUpgradesOpened()
+        {
+            _upgradeCategoryFarm = false;
+            _upgradeIndex = 0;
+            AnnounceSelectedUpgrade();
+        }
+
+        public void UpdateUpgrades(ModInput input)
+        {
+            if (!Singleton<UIManager>.HasInstance || UIManager.Upgrades == null) return;
+
+            var tree = GameReflection.GetField<UpgradeTreePanel>(GameReflection.UpgradesUI_Tree, UIManager.Upgrades);
+            if ((input.TabNext || input.TabPrev) && tree != null)
+            {
+                _upgradeCategoryFarm = !_upgradeCategoryFarm;
+                if (_upgradeCategoryFarm) tree.OnToggleCategoryFarm(true);
+                else tree.OnToggleCategoryBike(true);
+                _upgradeIndex = 0;
+                string catName = _upgradeCategoryFarm ? _loc.TranslateGameText("Farm") : _loc.TranslateGameText("Bike");
+                _speech.Output(_loc.T("mod.ui.tab_switched", catName), interrupt: true);
+                AnnounceSelectedUpgrade(interrupt: false);
+                return;
+            }
+
+            var nodes = GetVisibleUpgradeNodes(tree);
+            if (nodes.Count == 0) return;
+
+            if (input.Down || input.Right || input.Tab)
+            {
+                if (_upgradeIndex + 1 < nodes.Count) _upgradeIndex++;
+                else { _upgradeIndex = 0; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                AnnounceSelectedUpgrade();
+                return;
+            }
+            if (input.Up || input.Left || input.ShiftTab)
+            {
+                if (_upgradeIndex > 0) _upgradeIndex--;
+                else { _upgradeIndex = nodes.Count - 1; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                AnnounceSelectedUpgrade();
+                return;
+            }
+
+            if (input.Confirm)
+            {
+                var desc = GameReflection.GetField<UpgradeDescriptionPanel>(GameReflection.UpgradesUI_Description, UIManager.Upgrades);
+                var upg = GameReflection.GetField<UpgradeDataObject>(GameReflection.UpgradeNode_Upgrade, nodes[_upgradeIndex]);
+                if (upg != null && desc != null && upg.CanPayCosts() && !upg.IsMaxLevel && upg.HasRequiredUpgrade)
+                {
+                    desc.OnUpgradeBuyButtonClicked();
+                    AnnounceSelectedUpgrade();
+                }
+                else
+                {
+                    _speech.Output(_loc.T("mod.ui.cannot_afford"), interrupt: true);
+                }
+            }
+        }
+
+        private static List<UpgradeNodeDisplay> GetVisibleUpgradeNodes(UpgradeTreePanel? tree)
+        {
+            var list = new List<UpgradeNodeDisplay>();
+            if (tree == null) return list;
+            var all = GameReflection.GetField<UpgradeNodeDisplay[]>(GameReflection.UpgradeTree_Displays, tree);
+            if (all == null) return list;
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (all[i] != null && all[i].gameObject.activeInHierarchy)
+                {
+                    list.Add(all[i]);
+                }
+            }
+            return list;
+        }
+
+        private void AnnounceSelectedUpgrade(bool interrupt = true)
+        {
+            var tree = GameReflection.GetField<UpgradeTreePanel>(GameReflection.UpgradesUI_Tree, UIManager.Upgrades);
+            var nodes = GetVisibleUpgradeNodes(tree);
+            if (nodes.Count == 0) return;
+
+            _upgradeIndex = Mathf.Clamp(_upgradeIndex, 0, nodes.Count - 1);
+            var upg = GameReflection.GetField<UpgradeDataObject>(GameReflection.UpgradeNode_Upgrade, nodes[_upgradeIndex]);
+            if (upg == null) return;
+
+            UIManager.Upgrades.SetSelectedUpgrade(upg.UpgradeId);
+            var sb = new StringBuilder();
+            sb.Append(_loc.TranslateGameText(upg.DisplayName));
+            if (upg.MaxLevel > 1)
+            {
+                sb.Append(", ").Append(_loc.T("pattern.ratio", upg.Level, upg.MaxLevel));
+            }
+            if (!upg.HasRequiredUpgrade)
+            {
+                sb.Append(", ").Append(_loc.T("mod.ui.disabled"));
+            }
+            else if (upg.IsMaxLevel)
+            {
+                sb.Append(", ").Append(_loc.T("mod.ui.toggle_on"));
+            }
+
+            if (!string.IsNullOrEmpty(upg.DescriptionEffect))
+            {
+                sb.Append(". ").Append(_loc.TranslateGameText(upg.DescriptionEffect));
+            }
+            if (!upg.IsMaxLevel && upg.HasRequiredUpgrade && upg.CurrentLevelCosts != null && upg.CurrentLevelCosts.Length > 0)
+            {
+                sb.Append(". ").Append(FormatCosts(upg.CurrentLevelCosts));
+            }
+
+            sb.Append(". ").Append(_loc.T("pattern.ratio", _upgradeIndex + 1, nodes.Count));
+            _speech.Output(sb.ToString(), interrupt: interrupt);
+        }
+
+        // ==================== SHOP ====================
+
+        public void OnShopOpened()
+        {
+            _shopIndex = 0;
+            AnnounceSelectedShopItem();
+        }
+
+        public void UpdateShop(ModInput input)
+        {
+            if (!Singleton<UIManager>.HasInstance || UIManager.Shop == null) return;
+
+            var items = GameReflection.GetField<InventoryItemDataObject[]>(GameReflection.ShopUI_ItemsAvailable, UIManager.Shop);
+            if (items == null || items.Length == 0) return;
+
+            if (input.Down || input.Right || input.Tab)
+            {
+                if (_shopIndex + 1 < items.Length) _shopIndex++;
+                else { _shopIndex = 0; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                AnnounceSelectedShopItem();
+                return;
+            }
+            if (input.Up || input.Left || input.ShiftTab)
+            {
+                if (_shopIndex > 0) _shopIndex--;
+                else { _shopIndex = items.Length - 1; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                AnnounceSelectedShopItem();
+                return;
+            }
+
+            if (input.Confirm)
+            {
+                var item = items[_shopIndex];
+                var desc = GameReflection.GetField<ItemDescriptionPanel>(GameReflection.ShopUI_DescriptionPanel, UIManager.Shop);
+                if (item != null && desc != null && item.Cost <= PlayerData.Money)
+                {
+                    desc.OnShopItemBuyButtonClicked();
+                    AnnounceSelectedShopItem(interrupt: false);
+                }
+                else
+                {
+                    _speech.Output(_loc.T("mod.ui.cannot_afford"), interrupt: true);
+                }
+            }
+        }
+
+        private void AnnounceSelectedShopItem(bool interrupt = true)
+        {
+            var items = GameReflection.GetField<InventoryItemDataObject[]>(GameReflection.ShopUI_ItemsAvailable, UIManager.Shop);
+            if (items == null || items.Length == 0) return;
+
+            _shopIndex = Mathf.Clamp(_shopIndex, 0, items.Length - 1);
+            var item = items[_shopIndex];
+            if (item == null) return;
+
+            UIManager.Shop.SetSelectedItem(item);
+            int owned = PlayerData.Inventory.HasInventoryItem(item.ItemId, 1)
+                ? PlayerData.Inventory.GetInventoryItem(item.ItemId).Amount
+                : 0;
+
+            var sb = new StringBuilder();
+            sb.Append(_loc.TranslateGameText(item.DisplayName));
+            sb.Append(", ").Append(_loc.T("mod.ui.cost_money", item.Cost));
+            sb.Append(", ").Append(_loc.TranslateGameText("Owned")).Append($": {owned}");
+            if (!string.IsNullOrEmpty(item.DescriptionEffect))
+            {
+                sb.Append(". ").Append(_loc.TranslateGameText(item.DescriptionEffect));
+            }
+            if (item.Cost > PlayerData.Money)
+            {
+                sb.Append(". ").Append(_loc.T("mod.ui.disabled"));
+            }
+            sb.Append(". ").Append(_loc.T("pattern.ratio", _shopIndex + 1, items.Length));
+            _speech.Output(sb.ToString(), interrupt: interrupt);
+        }
+
+        // ==================== FARM COW (MILKI) ====================
+
+        public void OnFarmCowOpened()
+        {
+            _cowRowIndex = 0;
+            _isSelectingFood = false;
+            _activeFoodSlotIndex = 0;
+            _foodChoiceIndex = 0;
+            AnnounceCowRow();
+        }
+
+        public void UpdateFarmCow(ModInput input)
+        {
+            if (!Singleton<UIManager>.HasInstance || UIManager.FarmCow == null) return;
+
+            // Milk Results sub-panel takes top priority
+            if (ScreenDetector.IsFarmResultsOpen)
+            {
+                if (input.Confirm || input.Cancel)
+                {
+                    var results = GameReflection.GetField<FarmPanelResults>(GameReflection.FarmCowUI_Results, UIManager.FarmCow);
+                    results?.OnCloseButtonClicked();
+                }
+                return;
+            }
+
+            // Global Pet Milki shortcut (P)
+            if (input.KeyP && !_isSelectingFood)
+            {
+                PetMilki();
+                return;
+            }
+
+            var feeder = GameReflection.GetField<FarmPanelFeeder>(GameReflection.FarmCowUI_Feeder, UIManager.FarmCow);
+            var slots = GameReflection.GetField<FarmFoodSlot[]>(GameReflection.FarmFeeder_FoodSlots, feeder);
+            int unlockedSlots = PlayerData.Upgrades.GetFoodSlotsNumber();
+            if (slots != null) unlockedSlots = Mathf.Min(unlockedSlots, slots.Length);
+
+            // Food Selection Sub-Panel mode
+            if (_isSelectingFood && slots != null && _activeFoodSlotIndex < slots.Length)
+            {
+                HandleFoodSelectionSubpanel(input, slots[_activeFoodSlotIndex]);
+                return;
+            }
+
+            // Main Cow Nook rows: [0] Pet Milki, [1..unlockedSlots] Food Slots, [unlockedSlots + 1] Feed button
+            int totalRows = unlockedSlots + 2;
+
+            if (input.Down || input.Tab)
+            {
+                if (_cowRowIndex + 1 < totalRows) _cowRowIndex++;
+                else { _cowRowIndex = 0; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                AnnounceCowRow();
+                return;
+            }
+            if (input.Up || input.ShiftTab)
+            {
+                if (_cowRowIndex > 0) _cowRowIndex--;
+                else { _cowRowIndex = totalRows - 1; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                AnnounceCowRow();
+                return;
+            }
+
+            if (_cowRowIndex == 0)
+            {
+                if (input.Confirm) PetMilki();
+                return;
+            }
+
+            if (_cowRowIndex >= 1 && _cowRowIndex <= unlockedSlots && slots != null)
+            {
+                int slotIdx = _cowRowIndex - 1;
+                var slot = slots[slotIdx];
+                var curItem = FarmCowManager.FoodItems[slotIdx];
+
+                if ((input.Right || input.KeyPlus) && curItem != null)
+                {
+                    slot.OnButtonFoodPlusClicked();
+                    AnnounceCowRow();
+                    return;
+                }
+                if ((input.Left || input.KeyMinus) && curItem != null)
+                {
+                    slot.OnButtonFoodMinusClicked();
+                    AnnounceCowRow();
+                    return;
+                }
+                if (input.Confirm)
+                {
+                    OpenFoodSelector(slotIdx, slot);
+                }
+                return;
+            }
+
+            // Feed button row
+            if (_cowRowIndex == totalRows - 1 && input.Confirm)
+            {
+                var feederResults = GameReflection.GetField<FarmFeederResults>(GameReflection.FarmFeeder_Results, feeder);
+                if (feederResults != null && FarmCowManager.ComputedResults.Count > 0)
+                {
+                    feederResults.OnFeedButtonClicked();
+                }
+                else
+                {
+                    _speech.Output(_loc.T("mod.ui.cannot_afford"), interrupt: true);
+                }
+            }
+        }
+
+        private void PetMilki()
+        {
+            var uiCow = UIManager.FarmCow.GetComponentInChildren<UICow>(includeInactive: false);
+            if (uiCow != null && GameReflection.UICow_OnCowClicked != null)
+            {
+                GameReflection.UICow_OnCowClicked.Invoke(uiCow, null);
+            }
+            else
+            {
+                FarmCowManager.PetCow();
+                SoundsManager.PlaySound(ESoundName.Cow);
+                UIManager.FarmCow.Refresh();
+            }
+
+            int lvl = PlayerData.CowHappinessLevel + 1;
+            int nextReq = FarmCowManager.HappinessLevelInfo.HappinessToNextLevel;
+            _speech.Output(
+                $"{_loc.T("mod.ui.cow_petted")} {_loc.T("mod.ui.cow_happiness", lvl, PlayerData.CowHappinessValue, nextReq)}",
+                interrupt: true);
+        }
+
+        private void OpenFoodSelector(int slotIdx, FarmFoodSlot slot)
+        {
+            var cowFoods = PlayerData.Inventory.GetCowFoodItems();
+            if (cowFoods.Count == 0)
+            {
+                _speech.Output(_loc.T("mod.ui.cannot_afford"), interrupt: true);
+                return;
+            }
+
+            _isSelectingFood = true;
+            _activeFoodSlotIndex = slotIdx;
+            _foodChoiceIndex = 0;
+
+            var panel = GameReflection.GetField<FarmFoodSelectionPanel>(GameReflection.FarmFoodSlot_SelectionPanel, slot);
+            panel?.Open();
+            AnnounceFoodChoice(cowFoods);
+        }
+
+        private void HandleFoodSelectionSubpanel(ModInput input, FarmFoodSlot slot)
+        {
+            var panel = GameReflection.GetField<FarmFoodSelectionPanel>(GameReflection.FarmFoodSlot_SelectionPanel, slot);
+            var cowFoods = PlayerData.Inventory.GetCowFoodItems();
+
+            if (input.Cancel || cowFoods.Count == 0)
+            {
+                _isSelectingFood = false;
+                panel?.Close();
+                AnnounceCowRow();
+                return;
+            }
+
+            if (input.Down || input.Right || input.Tab)
+            {
+                if (_foodChoiceIndex + 1 < cowFoods.Count) _foodChoiceIndex++;
+                else { _foodChoiceIndex = 0; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                AnnounceFoodChoice(cowFoods);
+                return;
+            }
+            if (input.Up || input.Left || input.ShiftTab)
+            {
+                if (_foodChoiceIndex > 0) _foodChoiceIndex--;
+                else { _foodChoiceIndex = cowFoods.Count - 1; _audio.PlayModCue(ModAudioCue.UiBoundary); }
+                AnnounceFoodChoice(cowFoods);
+                return;
+            }
+            if (input.Confirm)
+            {
+                var chosen = cowFoods[_foodChoiceIndex];
+                _isSelectingFood = false;
+                slot.SelectItem(chosen.ItemId);
+                AnnounceCowRow();
+            }
+        }
+
+        private void AnnounceFoodChoice(List<InventoryItemData> cowFoods)
+        {
+            _foodChoiceIndex = Mathf.Clamp(_foodChoiceIndex, 0, cowFoods.Count - 1);
+            var item = cowFoods[_foodChoiceIndex];
+            string name = _loc.TranslateGameText(item.DataObject.DisplayName);
+            string desc = _loc.TranslateGameText(item.DataObject.DescriptionFood);
+            _speech.Output(
+                $"{name}, {_loc.T("pattern.quantity", item.Amount)}. {desc}. {_loc.T("pattern.ratio", _foodChoiceIndex + 1, cowFoods.Count)}",
+                interrupt: true);
+        }
+
+        private void AnnounceCowRow()
+        {
+            int unlockedSlots = PlayerData.Upgrades.GetFoodSlotsNumber();
+            int totalRows = unlockedSlots + 2;
+            _cowRowIndex = Mathf.Clamp(_cowRowIndex, 0, totalRows - 1);
+
+            string text;
+            if (_cowRowIndex == 0)
+            {
+                int lvl = PlayerData.CowHappinessLevel + 1;
+                int nextReq = FarmCowManager.HappinessLevelInfo.HappinessToNextLevel;
+                text = $"{_loc.TranslateGameText("Milki")}, {_loc.T("mod.ui.button")}. {_loc.T("mod.ui.cow_happiness", lvl, PlayerData.CowHappinessValue, nextReq)}";
+            }
+            else if (_cowRowIndex <= unlockedSlots)
+            {
+                int slotIdx = _cowRowIndex - 1;
+                var item = FarmCowManager.FoodItems[slotIdx];
+                text = item != null
+                    ? _loc.T("mod.ui.cow_feed_slot", slotIdx + 1, _loc.TranslateGameText(item.DataObject.DisplayName), item.Amount)
+                    : _loc.T("mod.ui.cow_feed_empty", slotIdx + 1);
+            }
+            else
+            {
+                int totalMilk = 0;
+                var res = FarmCowManager.ComputedResults;
+                for (int i = 0; i < res.Count; i++) totalMilk += res[i].Amount;
+                string state = totalMilk > 0 ? $"{totalMilk} {_loc.TranslateGameText("Fresh Milk")}" : _loc.T("mod.ui.disabled");
+                text = $"{_loc.TranslateGameText("Feed")}, {_loc.T("mod.ui.button")}. {state}";
+            }
+
+            _speech.Output($"{text} {_loc.T("pattern.ratio", _cowRowIndex + 1, totalRows)}", interrupt: true);
+        }
+
+        // ==================== HELPERS ====================
+
+        public string FormatCosts(ResourceChangeEffect[] costs)
+        {
+            if (costs == null || costs.Length == 0) return string.Empty;
+            var parts = new List<string>(costs.Length);
+            for (int i = 0; i < costs.Length; i++)
+            {
+                var c = costs[i];
+                switch (c.Type)
+                {
+                    case EResourceChangeType.Money:
+                        parts.Add(_loc.T("mod.ui.cost_money", c.Amount));
+                        break;
+                    case EResourceChangeType.Energy:
+                        parts.Add(_loc.T("mod.ui.cost_energy", c.Amount));
+                        break;
+                    case EResourceChangeType.Time:
+                        parts.Add(_loc.T("mod.ui.cost_time", TextFormattingHelper.GetDisplayedTime(c.Amount)));
+                        break;
+                    case EResourceChangeType.Item:
+                    {
+                        var itemObj = Database.Items.GetItemDataObject(c.ItemId);
+                        string itemName = itemObj != null ? _loc.TranslateGameText(itemObj.DisplayName) : c.ItemId.ToString();
+                        parts.Add(_loc.T("mod.ui.cost_item", c.Amount, itemName));
+                        break;
+                    }
+                }
+            }
+            return string.Join(", ", parts);
+        }
+    }
+}

@@ -5,4 +5,9 @@
     <AssemblyName>MilkiDeliveryAccess.Core</AssemblyName>
     <Description>Engine-agnostic core accessibility logic, Prism ABI wrapper, localization, navigation math, and installer/updater logic for MilkiDeliveryAccess.</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\mod_en.json" />
+    <EmbeddedResource Include="Resources\mod_th.json" />
+  </ItemGroup>
 </Project>
