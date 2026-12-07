@@ -11,7 +11,7 @@ using UnityEngine.EventSystems;
 namespace MilkiDeliveryAccess.Demo.Systems
 {
     /// <summary>
-    /// Manages global screen-reader shortcuts (F1, Shift+F1, F2, F3, F4, F5, Ctrl) and the interactive
+    /// Manages global screen-reader shortcuts (F1, Shift+F1, F2, F4, F5, Ctrl) and the interactive
     /// Shift+F1 Key List &amp; Sound Cues Reference Browser overlay with Group-Heading tree navigation,
     /// global WrapMenus support, and optional silent sound cue previews (AnnounceSoundCuePreview).
     /// </summary>
@@ -22,11 +22,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private readonly AudioBeaconSystem _audio;
         private readonly ModSettingsData _settings;
         private readonly Action<string> _onLanguageChangedPersist;
+        private readonly Action<GameObject?, bool>? _onRestoreFocus;
         private readonly ReferenceBrowserModel _model = new ReferenceBrowserModel();
 
         private float _savedTimeScale = 1f;
         private GameObject? _savedSelectedObject;
-        private int _historyCursor = -1;
 
         public bool IsOpen => _model.IsOpen;
 
@@ -35,19 +35,24 @@ namespace MilkiDeliveryAccess.Demo.Systems
             LocalizationManager loc,
             AudioBeaconSystem audio,
             ModSettingsData settings,
-            Action<string> onLanguageChangedPersist)
+            Action<string> onLanguageChangedPersist,
+            Action<GameObject?, bool>? onRestoreFocus = null)
         {
             _speech = speech ?? throw new ArgumentNullException(nameof(speech));
             _loc = loc ?? throw new ArgumentNullException(nameof(loc));
             _audio = audio ?? throw new ArgumentNullException(nameof(audio));
             _settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _onLanguageChangedPersist = onLanguageChangedPersist ?? throw new ArgumentNullException(nameof(onLanguageChangedPersist));
-            _model.WrapNavigation = _settings.WrapMenus;
+            _onRestoreFocus = onRestoreFocus;
+            SyncSettings();
         }
 
         public void SyncSettings()
         {
             _model.WrapNavigation = _settings.WrapMenus;
+            _model.AnnouncePositions = _settings.EffectiveAnnouncePositions;
+            _model.AnnounceDescriptions = _settings.EffectiveAnnounceModDescriptions;
+            _model.AnnounceHints = _settings.EffectiveAnnounceModHints;
         }
 
         public void CloseIfOpen(bool announce = false)
@@ -59,7 +64,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         }
 
         /// <summary>
-        /// Processes global hotkeys (Ctrl, F4, F5, F2, F3, Shift+F1, F1) and Shift+F1 Browser modal input.
+        /// Processes global hotkeys (Ctrl, F4, F5, F2, Shift+F1, F1) and Shift+F1 Browser modal input.
         /// Returns true if the Help Browser consumed all input this frame.
         /// </summary>
         public bool HandleGlobalHotkeys(ModInput input, ScreenId currentScreen, Action? beforeOpenBrowser = null)
@@ -95,18 +100,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
             // F2: Repeat last spoken utterance
             if (input.RepeatF2)
             {
-                _historyCursor = -1;
                 if (!_speech.RepeatLast())
                 {
-                    _speech.Enqueue(_loc.T("mod.history_empty"), SpeechPriority.Interrupt);
+                    _speech.Enqueue(_loc.T("mod.repeat_empty"), SpeechPriority.Interrupt);
                 }
-                return IsOpen;
-            }
-
-            // F3: Cycle speech history backwards (newest -> oldest)
-            if (input.HistoryF3)
-            {
-                SpeakNextHistoryItem();
                 return IsOpen;
             }
 
@@ -128,7 +125,6 @@ namespace MilkiDeliveryAccess.Demo.Systems
             // F1: Context-sensitive help for the exact active screen
             if (input.HelpF1)
             {
-                _historyCursor = -1;
                 string help = HelpRegistry.GetContextHelp(currentScreen, _loc);
                 _speech.Enqueue(help, SpeechPriority.High);
                 return IsOpen;
@@ -144,7 +140,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return false;
             }
 
-            _model.WrapNavigation = _settings.WrapMenus;
+            SyncSettings();
 
             if (input.Cancel)
             {
@@ -167,16 +163,14 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (input.Home)
             {
                 var res = _model.First(_loc);
-                _audio.PlayModCue(ModAudioCue.UiBoundary);
-                EmitMoveResult(res, skipBoundaryCue: true);
+                EmitMoveResult(res, playBoundaryIfNotMoved: true);
                 return true;
             }
 
             if (input.End)
             {
                 var res = _model.Last(_loc);
-                _audio.PlayModCue(ModAudioCue.UiBoundary);
-                EmitMoveResult(res, skipBoundaryCue: true);
+                EmitMoveResult(res, playBoundaryIfNotMoved: true);
                 return true;
             }
 
@@ -220,11 +214,21 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
         }
 
-        private void EmitMoveResult(BrowserMoveResult res, bool skipBoundaryCue = false)
+        private void EmitMoveResult(BrowserMoveResult res, bool playBoundaryIfNotMoved = false)
         {
-            if (!skipBoundaryCue && res.HitBoundary)
+            bool atBoundary = res.HitBoundary || (playBoundaryIfNotMoved && !res.Moved);
+            if (res.Wrapped)
+            {
+                _audio.PlayModCue(ModAudioCue.UiWrap);
+            }
+            else if (atBoundary)
             {
                 _audio.PlayModCue(ModAudioCue.UiBoundary);
+            }
+
+            if (atBoundary && !res.Moved)
+            {
+                return;
             }
 
             if (!string.IsNullOrEmpty(res.Announcement))
@@ -237,12 +241,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         private void OpenBrowser()
         {
-            _model.WrapNavigation = _settings.WrapMenus;
+            SyncSettings();
             _savedTimeScale = Time.timeScale;
             _savedSelectedObject = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
             Time.timeScale = 0f;
-            _historyCursor = -1;
 
+            _audio.PlayModCue(ModAudioCue.UiActivate);
             string msg = _model.Open(_loc);
             _speech.Enqueue(msg, SpeechPriority.Interrupt);
             MilkiDeliveryAccessPlugin.LogDebug("HelpBrowser opened.");
@@ -254,40 +258,17 @@ namespace MilkiDeliveryAccess.Demo.Systems
             string msg = _model.Close(_loc);
             Time.timeScale = _savedTimeScale;
 
-            if (EventSystem.current != null && _savedSelectedObject != null && _savedSelectedObject.activeInHierarchy)
-            {
-                EventSystem.current.SetSelectedGameObject(_savedSelectedObject);
-            }
+            var saved = _savedSelectedObject;
             _savedSelectedObject = null;
 
             if (announce)
             {
+                _audio.PlayModCue(ModAudioCue.UiClose);
                 _speech.Enqueue(msg, SpeechPriority.Interrupt);
             }
+
+            _onRestoreFocus?.Invoke(saved, announce);
             MilkiDeliveryAccessPlugin.LogDebug("HelpBrowser closed.");
-        }
-
-        private void SpeakNextHistoryItem()
-        {
-            var history = _speech.GetHistory();
-            if (history.Count == 0)
-            {
-                _speech.Enqueue(_loc.T("mod.history_empty"), SpeechPriority.Interrupt);
-                return;
-            }
-
-            if (_historyCursor < 0 || _historyCursor >= history.Count)
-            {
-                _historyCursor = history.Count - 1;
-            }
-            else
-            {
-                _historyCursor = (_historyCursor - 1 + history.Count) % history.Count;
-            }
-
-            int displayIndex = history.Count - _historyCursor;
-            string item = history[_historyCursor];
-            _speech.Enqueue(_loc.T("mod.history_item", displayIndex, history.Count, item), SpeechPriority.High);
         }
     }
 }

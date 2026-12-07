@@ -1,139 +1,312 @@
 using System;
-using System.Diagnostics;
 using System.Drawing;
-using System.Text;
 using System.Windows.Forms;
 using MilkiDeliveryAccess.Core.Speech;
 using MilkiDeliveryAccess.Core.Updating;
 
 namespace MilkiDeliveryAccess.Installer
 {
+    /// <summary>
+    /// Accessible GitHub-style release notes dialog rendering parsed Markdown via <see cref="MarkdownReleaseNotesParser"/>
+    /// inside a read-only <see cref="RichTextBox"/> (zero raw Markdown symbols) alongside a keyboard-accessible
+    /// Detected Links <see cref="ListBox"/> for opening or copying validated external URLs.
+    /// </summary>
     internal sealed class ReleaseNotesDialog : Form
     {
-        private readonly TextBox _txtNotes;
+        private sealed class ReleaseLinkListItem
+        {
+            public ReleaseNotesLink Link { get; }
+
+            public ReleaseLinkListItem(ReleaseNotesLink link)
+            {
+                Link = link;
+            }
+
+            public override string ToString()
+            {
+                return string.Equals(Link.Label, Link.Url, StringComparison.OrdinalIgnoreCase)
+                    ? Link.Url
+                    : $"{Link.Label} \u2014 {Link.Url}";
+            }
+        }
+
+        private readonly InstallerUiText _ui;
+        private readonly ISpeechBackend _speech;
+        private readonly string _releaseUrl;
+
+        private readonly RichTextBox _txtNotes;
+        private readonly Label _lblLinks;
+        private readonly ListBox _lstLinks;
+        private readonly Label _lblLinkFeedback;
+        private readonly Button _btnOpenLink;
+        private readonly Button _btnCopyLink;
         private readonly Button _btnOpenUrl;
         private readonly Button _btnClose;
-        private readonly string _releaseUrl;
 
         public ReleaseNotesDialog(InstallerUiText ui, GitHubReleaseInfo release, ISpeechBackend speech)
         {
+            _ui = ui ?? throw new ArgumentNullException(nameof(ui));
+            if (release == null) throw new ArgumentNullException(nameof(release));
+            _speech = speech ?? throw new ArgumentNullException(nameof(speech));
             _releaseUrl = release.HtmlUrl;
-            Text = $"{ui.ReleaseNotesTitle} — v{release.Version}";
+
+            Text = $"{_ui.ReleaseNotesTitle} \u2014 v{release.Version}";
             AccessibleName = Text;
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.Sizable;
             MinimizeBox = false;
             MaximizeBox = true;
             ShowInTaskbar = false;
-            ClientSize = new Size(640, 460);
-            MinimumSize = new Size(460, 320);
+            ClientSize = new Size(720, 560);
+            MinimumSize = new Size(520, 400);
             Font = new Font("Segoe UI", 10F, FontStyle.Regular);
+
+            ReleaseNotesDocument doc = MarkdownReleaseNotesParser.Parse(release.Body);
 
             var layout = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 Padding = new Padding(12),
                 ColumnCount = 1,
-                RowCount = 2
+                RowCount = 5
             };
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F)); // Formatted notes
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // Detected links label
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 96F));  // Detected links list
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // Link feedback line
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // Action buttons
 
-            var sb = new StringBuilder();
-            sb.AppendLine($"{release.Name} ({release.TagName})");
-            if (!string.IsNullOrWhiteSpace(release.PublishedAt))
+            _txtNotes = new RichTextBox
             {
-                sb.AppendLine($"Published: {release.PublishedAt}");
-            }
-            sb.AppendLine($"Assets: {release.Assets.Count}");
-            foreach (var asset in release.Assets)
-            {
-                sb.AppendLine($"  - {asset.Name} ({asset.SizeBytes:N0} bytes)");
-            }
-            sb.AppendLine();
-            sb.AppendLine(string.IsNullOrWhiteSpace(release.Body)
-                ? ui.Bi("No release notes provided.", "ไม่มีคำอธิบายเพิ่มเติมสำหรับรุ่นนี้")
-                : release.Body.Replace("\r\n", "\n").Replace("\n", "\r\n"));
-
-            _txtNotes = new TextBox
-            {
-                Multiline = true,
                 ReadOnly = true,
-                ScrollBars = ScrollBars.Vertical,
+                BorderStyle = BorderStyle.FixedSingle,
+                ScrollBars = RichTextBoxScrollBars.Vertical,
+                DetectUrls = false,
+                WordWrap = true,
+                ShortcutsEnabled = true,
                 Dock = DockStyle.Fill,
                 TabStop = true,
                 TabIndex = 0,
                 BackColor = SystemColors.Window,
-                Text = sb.ToString(),
-                AccessibleName = ui.ReleaseNotesTitle
+                ForeColor = SystemColors.ControlText,
+                AccessibleName = _ui.ReleaseNotesTitle,
+                AccessibleDescription = _ui.Bi(
+                    "Formatted release notes. Use arrow keys to read line by line.",
+                    "รายละเอียดเวอร์ชันแบบจัดรูปแบบ ใช้ปุ่มลูกศรเพื่ออ่านทีละบรรทัด")
+            };
+
+            string titleLine = string.IsNullOrWhiteSpace(release.Name)
+                ? release.TagName
+                : _ui.T("installer.notes.version_header", release.Name, release.TagName);
+            string? publishedLine = string.IsNullOrWhiteSpace(release.PublishedAt)
+                ? null
+                : _ui.T("installer.notes.published", release.PublishedAt);
+            string assetsHeader = _ui.T("installer.notes.assets_count", release.Assets.Count);
+            string[] assetLines = new string[release.Assets.Count];
+            for (int i = 0; i < release.Assets.Count; i++)
+            {
+                var asset = release.Assets[i];
+                assetLines[i] = $"{asset.Name} ({asset.SizeBytes:N0} bytes)";
+            }
+
+            MarkdownRichTextRenderer.RenderFullReleaseNotes(
+                _txtNotes,
+                titleLine,
+                publishedLine,
+                assetsHeader,
+                assetLines,
+                doc,
+                _ui.T("installer.whats_new.empty", release.Version),
+                Font);
+
+            string linksHeading = _ui.T("installer.notes.links_label", doc.Links.Count);
+            _lblLinks = new Label
+            {
+                Text = linksHeading,
+                AutoSize = true,
+                Margin = new Padding(0, 10, 0, 4),
+                TabIndex = 1
+            };
+
+            _lstLinks = new ListBox
+            {
+                Dock = DockStyle.Fill,
+                IntegralHeight = false,
+                HorizontalScrollbar = true,
+                TabStop = true,
+                TabIndex = 2,
+                AccessibleName = linksHeading.TrimEnd(':'),
+                AccessibleDescription = doc.Links.Count > 0
+                    ? _ui.Bi("Press Enter or double-click to open the selected link in your browser.", "กด Enter หรือดับเบิลคลิกเพื่อเปิดลิงก์ที่เลือกในเบราว์เซอร์")
+                    : _ui.T("installer.notes.links_empty")
+            };
+
+            if (doc.Links.Count > 0)
+            {
+                for (int i = 0; i < doc.Links.Count; i++)
+                {
+                    _lstLinks.Items.Add(new ReleaseLinkListItem(doc.Links[i]));
+                }
+                _lstLinks.SelectedIndex = 0;
+            }
+            else
+            {
+                _lstLinks.Items.Add(_ui.T("installer.notes.links_empty"));
+            }
+
+            _lstLinks.DoubleClick += (_, _) => OpenSelectedLink();
+            _lstLinks.KeyDown += (_, e) =>
+            {
+                if (e.KeyCode == Keys.Enter && !e.Control && !e.Alt && !e.Shift)
+                {
+                    if (_lstLinks.SelectedItem is ReleaseLinkListItem)
+                    {
+                        e.Handled = true;
+                        e.SuppressKeyPress = true;
+                        OpenSelectedLink();
+                    }
+                }
+            };
+
+            _lblLinkFeedback = new Label
+            {
+                Text = string.Empty,
+                AutoSize = true,
+                Margin = new Padding(0, 4, 0, 0),
+                AccessibleRole = AccessibleRole.StaticText
             };
 
             var btnBar = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.RightToLeft,
+                WrapContents = true,
                 AutoSize = true,
-                Margin = new Padding(0, 10, 0, 0)
+                Margin = new Padding(0, 8, 0, 0)
             };
 
             _btnClose = new Button
             {
-                Text = ui.BtnClose,
-                AccessibleName = ui.T("installer.btn.close"),
+                Text = _ui.BtnClose,
+                AccessibleName = _ui.T("installer.btn.close"),
                 DialogResult = DialogResult.OK,
                 AutoSize = true,
                 MinimumSize = new Size(100, 34),
-                TabIndex = 2
+                TabIndex = 6
             };
 
             _btnOpenUrl = new Button
             {
-                Text = ui.BtnOpenGitHub,
+                Text = _ui.BtnOpenGitHub,
                 AutoSize = true,
-                MinimumSize = new Size(160, 34),
-                Enabled = !string.IsNullOrWhiteSpace(_releaseUrl),
-                TabIndex = 1
+                MinimumSize = new Size(170, 34),
+                Margin = new Padding(0, 3, 8, 3),
+                Enabled = MarkdownRichTextRenderer.IsSafeExternalUrl(_releaseUrl),
+                TabIndex = 5
             };
-            _btnOpenUrl.Click += (_, _) => OpenReleaseInBrowser();
+            _btnOpenUrl.Click += (_, _) => OpenUrlWithFeedback(_releaseUrl);
+
+            _btnCopyLink = new Button
+            {
+                Text = _ui.BtnCopySelectedLink,
+                AccessibleName = _ui.T("installer.notes.btn_copy_link"),
+                AutoSize = true,
+                MinimumSize = new Size(140, 34),
+                Margin = new Padding(0, 3, 8, 3),
+                Enabled = doc.Links.Count > 0,
+                TabIndex = 4
+            };
+            _btnCopyLink.Click += (_, _) => CopySelectedLink();
+
+            _btnOpenLink = new Button
+            {
+                Text = _ui.BtnOpenSelectedLink,
+                AccessibleName = _ui.T("installer.notes.btn_open_link"),
+                AutoSize = true,
+                MinimumSize = new Size(145, 34),
+                Margin = new Padding(0, 3, 8, 3),
+                Enabled = doc.Links.Count > 0,
+                TabIndex = 3
+            };
+            _btnOpenLink.Click += (_, _) => OpenSelectedLink();
+
+            _lstLinks.SelectedIndexChanged += (_, _) =>
+            {
+                bool hasSelection = _lstLinks.SelectedItem is ReleaseLinkListItem;
+                _btnOpenLink.Enabled = hasSelection;
+                _btnCopyLink.Enabled = hasSelection;
+            };
 
             btnBar.Controls.Add(_btnClose);
             btnBar.Controls.Add(_btnOpenUrl);
+            btnBar.Controls.Add(_btnCopyLink);
+            btnBar.Controls.Add(_btnOpenLink);
 
             layout.Controls.Add(_txtNotes, 0, 0);
-            layout.Controls.Add(btnBar, 0, 1);
+            layout.Controls.Add(_lblLinks, 0, 1);
+            layout.Controls.Add(_lstLinks, 0, 2);
+            layout.Controls.Add(_lblLinkFeedback, 0, 3);
+            layout.Controls.Add(btnBar, 0, 4);
             Controls.Add(layout);
 
-            AcceptButton = _btnClose;
             CancelButton = _btnClose;
             ActiveControl = _txtNotes;
 
+            bool hasLinks = doc.Links.Count > 0;
             Shown += (_, _) =>
             {
                 ActiveControl = _txtNotes;
                 _txtNotes.SelectionStart = 0;
                 _txtNotes.SelectionLength = 0;
                 _txtNotes.Focus();
-                speech.Output(ui.NormalizeForSpeech(ui.Bi(
-                    "Release notes for version {0}. Use arrow keys to read, or Escape to close.",
-                    "รายละเอียดเวอร์ชัน {0} ใช้ปุ่มลูกศรเพื่ออ่าน หรือกด Escape เพื่อปิด",
-                    release.Version)));
+                // Do not interrupt dedicated screen readers (NVDA/JAWS/Narrator) natively announcing the dialog & RichTextBox.
+                if (!_speech.IsScreenReaderBackend)
+                {
+                    string key = hasLinks
+                        ? "installer.notes.opened_speech"
+                        : "installer.notes.opened_speech_no_links";
+                    _speech.Output(_ui.NormalizeForSpeech(_ui.T(key, release.Version)), interrupt: false);
+                }
             };
         }
 
-        private void OpenReleaseInBrowser()
+        private void OpenSelectedLink()
         {
-            if (string.IsNullOrWhiteSpace(_releaseUrl)) return;
+            if (_lstLinks.SelectedItem is ReleaseLinkListItem item)
+            {
+                OpenUrlWithFeedback(item.Link.Url);
+            }
+        }
+
+        private void CopySelectedLink()
+        {
+            if (_lstLinks.SelectedItem is not ReleaseLinkListItem item)
+            {
+                return;
+            }
+
             try
             {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = _releaseUrl,
-                    UseShellExecute = true
-                });
+                Clipboard.SetText(item.Link.Url);
+                string msg = _ui.NormalizeForSpeech(_ui.T("installer.notes.link_copied", item.Link.Url));
+                _lblLinkFeedback.Text = msg;
+                _speech.Output(msg, interrupt: false);
             }
-            catch
+            catch (Exception ex)
             {
-                // Ignore shell open failure
+                string msg = _ui.NormalizeForSpeech(_ui.T("installer.notes.link_open_failed", ex.Message));
+                _lblLinkFeedback.Text = msg;
+                _speech.Output(msg, interrupt: false);
+            }
+        }
+
+        private void OpenUrlWithFeedback(string? url)
+        {
+            if (!MarkdownRichTextRenderer.TryOpenSafeUrl(url, out string? error))
+            {
+                string msg = _ui.NormalizeForSpeech(_ui.T("installer.notes.link_open_failed", error ?? "Unknown error"));
+                _lblLinkFeedback.Text = msg;
+                _speech.Output(msg, interrupt: false);
             }
         }
     }

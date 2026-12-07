@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -13,10 +16,35 @@ namespace MilkiDeliveryAccess.Demo.Input
         private const float StickDeadzone = 0.55f;
         private const float RepeatInitialDelay = 0.35f;
         private const float RepeatInterval = 0.14f;
+        private const float StuckModifierTimeoutSeconds = 1.5f;
+        private const float MaxDeltaStepSeconds = 0.25f;
 
-        private float _stickNavTimer;
+        private const int VkShift = 0x10;
+        private const int VkControl = 0x11;
+        private const int VkMenu = 0x12;
+
+        private static readonly bool IsWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+
+        private float _stickNavTimerX;
+        private float _stickNavTimerY;
         private int _lastStickX;
         private int _lastStickY;
+
+        private float _rStickNavTimerX;
+        private float _rStickNavTimerY;
+        private int _lastRStickX;
+        private int _lastRStickY;
+
+        private readonly Queue<Action<ModInput>> _syntheticQueue = new Queue<Action<ModInput>>();
+
+        private bool _verifyModifiersAfterFocusRegain;
+        private int _skipFramesAfterFocusRegain;
+        private float _shiftUnverifiedHeldSeconds;
+        private float _ctrlUnverifiedHeldSeconds;
+        private float _altUnverifiedHeldSeconds;
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
 
         public bool Up { get; private set; }
         public bool Down { get; private set; }
@@ -46,12 +74,23 @@ namespace MilkiDeliveryAccess.Demo.Input
         public bool HelpF1 { get; private set; }
         public bool ShiftF1 { get; private set; }
         public bool RepeatF2 { get; private set; }
-        public bool HistoryF3 { get; private set; }
         public bool LanguageF4 { get; private set; }
         public bool ReconnectF5 { get; private set; }
         public bool ModSettingsF6 { get; private set; }
         public bool WorldScannerF7 { get; private set; }
+        public bool DebugF9 { get; private set; }
+        public bool ShiftF9 { get; private set; }
         public bool StopSpeechCtrl { get; private set; }
+
+        // Gameplay-only Message Buffer navigation (Keyboard ,/. / [/] + Shift, Controller Right Stick + LT)
+        public bool BufferPrevMsg { get; private set; }
+        public bool BufferNextMsg { get; private set; }
+        public bool BufferFirstMsg { get; private set; }
+        public bool BufferLastMsg { get; private set; }
+        public bool BufferPrevCat { get; private set; }
+        public bool BufferNextCat { get; private set; }
+        public bool BufferFirstCat { get; private set; }
+        public bool BufferLastCat { get; private set; }
 
         // Contextual hotkeys
         public bool KeyB { get; private set; }
@@ -79,20 +118,183 @@ namespace MilkiDeliveryAccess.Demo.Input
 
         public void Clear()
         {
+            ClearButtonsOnly();
+            _shiftUnverifiedHeldSeconds = 0f;
+            _ctrlUnverifiedHeldSeconds = 0f;
+            _altUnverifiedHeldSeconds = 0f;
+        }
+
+        private void ClearButtonsOnly()
+        {
             Up = Down = Left = Right = false;
             Tab = ShiftTab = CtrlTab = false;
             PageUp = PageDown = Home = End = false;
             Enter = Space = Cancel = false;
             TabPrev = TabNext = Comma = Period = false;
             GamepadSouth = GamepadEast = GamepadWest = GamepadNorth = false;
-            HelpF1 = ShiftF1 = RepeatF2 = HistoryF3 = LanguageF4 = ReconnectF5 = false;
-            ModSettingsF6 = WorldScannerF7 = StopSpeechCtrl = false;
+            HelpF1 = ShiftF1 = RepeatF2 = LanguageF4 = ReconnectF5 = false;
+            ModSettingsF6 = WorldScannerF7 = DebugF9 = ShiftF9 = StopSpeechCtrl = false;
+            BufferPrevMsg = BufferNextMsg = BufferFirstMsg = BufferLastMsg = false;
+            BufferPrevCat = BufferNextCat = BufferFirstCat = BufferLastCat = false;
             KeyB = KeyH = KeyT = KeyG = KeyI = KeyM = KeyQ = KeyN = KeyP = KeyC = KeyR = KeyE = KeyX = false;
             KeyDelete = Key1 = Key2 = Key3 = KeyPlus = KeyMinus = false;
             BikeRideAxis = 0f;
             _lastStickX = 0;
             _lastStickY = 0;
-            _stickNavTimer = 0f;
+            _stickNavTimerX = 0f;
+            _stickNavTimerY = 0f;
+            _lastRStickX = 0;
+            _lastRStickY = 0;
+            _rStickNavTimerX = 0f;
+            _rStickNavTimerY = 0f;
+        }
+
+        public bool QueueSyntheticKey(string keyName)
+        {
+            if (string.IsNullOrWhiteSpace(keyName)) return false;
+            string k = keyName.Trim().ToLowerInvariant().Replace("-", "_").Replace(" ", "");
+            Action<ModInput>? act = k switch
+            {
+                "up" or "uparrow" => m => m.Up = true,
+                "down" or "downarrow" => m => m.Down = true,
+                "left" or "leftarrow" => m => m.Left = true,
+                "right" or "rightarrow" => m => m.Right = true,
+                "tab" => m => m.Tab = true,
+                "shift+tab" or "shifttab" => m => m.ShiftTab = true,
+                "ctrl+tab" or "ctrltab" => m => { m.CtrlTab = true; m.TabNext = true; },
+                "pageup" or "pgup" => m => m.PageUp = true,
+                "pagedown" or "pgdn" => m => m.PageDown = true,
+                "home" => m => m.Home = true,
+                "end" => m => m.End = true,
+                "enter" or "return" => m => m.Enter = true,
+                "space" => m => m.Space = true,
+                "esc" or "escape" or "cancel" => m => m.Cancel = true,
+                "f1" => m => m.HelpF1 = true,
+                "shift+f1" or "shiftf1" => m => m.ShiftF1 = true,
+                "f2" => m => m.RepeatF2 = true,
+                "f4" => m => m.LanguageF4 = true,
+                "f5" => m => m.ReconnectF5 = true,
+                "f6" => m => m.ModSettingsF6 = true,
+                "f7" => m => m.WorldScannerF7 = true,
+                "f9" => m => m.DebugF9 = true,
+                "shift+f9" or "shiftf9" => m => m.ShiftF9 = true,
+                "ctrl" or "control" => m => m.StopSpeechCtrl = true,
+                "comma" or "," => m => { m.Comma = true; m.BufferPrevMsg = true; },
+                "period" or "." => m => { m.Period = true; m.BufferNextMsg = true; },
+                "shift+comma" or "shiftcomma" or "<" => m => m.BufferFirstMsg = true,
+                "shift+period" or "shiftperiod" or ">" => m => m.BufferLastMsg = true,
+                "leftbracket" or "[" => m => { m.TabPrev = true; m.BufferPrevCat = true; },
+                "rightbracket" or "]" => m => { m.TabNext = true; m.BufferNextCat = true; },
+                "shift+leftbracket" or "shiftleftbracket" or "{" => m => m.BufferFirstCat = true,
+                "shift+rightbracket" or "shiftrightbracket" or "}" => m => m.BufferLastCat = true,
+                "b" => m => m.KeyB = true,
+                "h" => m => m.KeyH = true,
+                "t" => m => m.KeyT = true,
+                "g" => m => m.KeyG = true,
+                "i" => m => m.KeyI = true,
+                "m" => m => m.KeyM = true,
+                "q" => m => m.KeyQ = true,
+                "n" => m => m.KeyN = true,
+                "p" => m => m.KeyP = true,
+                "c" => m => m.KeyC = true,
+                "r" => m => m.KeyR = true,
+                "e" => m => m.KeyE = true,
+                "x" => m => m.KeyX = true,
+                "delete" or "del" => m => m.KeyDelete = true,
+                "1" => m => m.Key1 = true,
+                "2" => m => m.Key2 = true,
+                "3" => m => m.Key3 = true,
+                "plus" or "+" or "=" => m => m.KeyPlus = true,
+                "minus" or "-" => m => m.KeyMinus = true,
+                _ => null
+            };
+            if (act == null) return false;
+            _syntheticQueue.Enqueue(act);
+            return true;
+        }
+
+        public bool QueueSyntheticPad(string actionName)
+        {
+            if (string.IsNullOrWhiteSpace(actionName)) return false;
+            string a = actionName.Trim().ToLowerInvariant().Replace("-", "_").Replace(" ", "");
+            Action<ModInput>? act = a switch
+            {
+                "rstick_up" => m => m.BufferPrevMsg = true,
+                "rstick_down" => m => m.BufferNextMsg = true,
+                "rstick_left" => m => m.BufferPrevCat = true,
+                "rstick_right" => m => m.BufferNextCat = true,
+                "lt_rstick_up" => m => m.BufferFirstMsg = true,
+                "lt_rstick_down" => m => m.BufferLastMsg = true,
+                "lt_rstick_left" => m => m.BufferFirstCat = true,
+                "lt_rstick_right" => m => m.BufferLastCat = true,
+                "south" or "a" => m => m.GamepadSouth = true,
+                "east" or "b" => m => { m.GamepadEast = true; m.Cancel = true; },
+                "west" or "x" => m => m.GamepadWest = true,
+                "north" or "y" => m => m.GamepadNorth = true,
+                "lb" or "leftshoulder" => m => m.TabPrev = true,
+                "rb" or "rightshoulder" => m => m.TabNext = true,
+                "dpad_up" => m => m.Up = true,
+                "dpad_down" => m => m.Down = true,
+                "dpad_left" => m => m.Left = true,
+                "dpad_right" => m => m.Right = true,
+                _ => null
+            };
+            if (act == null) return false;
+            _syntheticQueue.Enqueue(act);
+            return true;
+        }
+
+        private void ApplyPendingSynthetic()
+        {
+            if (_syntheticQueue.Count > 0)
+            {
+                _syntheticQueue.Dequeue().Invoke(this);
+            }
+        }
+
+        public void OnFocusChanged(bool hasFocus)
+        {
+            Clear();
+            ResetInputDevicesSafe();
+            if (hasFocus)
+            {
+                _verifyModifiersAfterFocusRegain = true;
+                _skipFramesAfterFocusRegain = 1;
+            }
+            else
+            {
+                _verifyModifiersAfterFocusRegain = false;
+                _skipFramesAfterFocusRegain = 0;
+            }
+        }
+
+        public static void ResetInputDevicesSafe()
+        {
+            try
+            {
+                var kb = Keyboard.current;
+                if (kb != null && kb.added)
+                {
+                    InputSystem.ResetDevice(kb);
+                }
+            }
+            catch
+            {
+                // Ignore InputSystem reset errors during teardown/probes
+            }
+
+            try
+            {
+                var gp = Gamepad.current;
+                if (gp != null && gp.added)
+                {
+                    InputSystem.ResetDevice(gp);
+                }
+            }
+            catch
+            {
+                // Ignore InputSystem reset errors during teardown/probes
+            }
         }
 
         public void Poll(bool enableShiftTabNavigation = false)
@@ -103,11 +305,39 @@ namespace MilkiDeliveryAccess.Demo.Input
                 return;
             }
 
+            if (_skipFramesAfterFocusRegain > 0)
+            {
+                _skipFramesAfterFocusRegain--;
+                ClearButtonsOnly();
+                return;
+            }
+
             var kb = Keyboard.current;
             var gp = Gamepad.current;
+            float dt = Mathf.Min(Mathf.Max(0f, Time.unscaledDeltaTime), MaxDeltaStepSeconds);
 
-            bool shift = IsShiftHeld(kb);
-            bool ctrl = IsCtrlHeld(kb);
+            bool anyStuck = false;
+            bool shift = ReadModifierHeld(kb, Key.LeftShift, Key.RightShift, KeyCode.LeftShift, KeyCode.RightShift, VkShift, dt, ref _shiftUnverifiedHeldSeconds, ref anyStuck);
+            bool ctrl = ReadModifierHeld(kb, Key.LeftCtrl, Key.RightCtrl, KeyCode.LeftControl, KeyCode.RightControl, VkControl, dt, ref _ctrlUnverifiedHeldSeconds, ref anyStuck);
+            bool alt = ReadModifierHeld(kb, Key.LeftAlt, Key.RightAlt, KeyCode.LeftAlt, KeyCode.RightAlt, VkMenu, dt, ref _altUnverifiedHeldSeconds, ref anyStuck);
+
+            if (anyStuck)
+            {
+                ResetInputDevicesSafe();
+            }
+
+            if (_verifyModifiersAfterFocusRegain && !anyStuck)
+            {
+                _verifyModifiersAfterFocusRegain = false;
+            }
+
+            // Suppress OS shortcuts (Alt+Tab, Alt+Shift+Tab, Alt+Enter, Alt+F4, Alt+F1..F7)
+            // Preserve unverified modifier timers so even a stuck Alt key self-heals cleanly.
+            if (alt)
+            {
+                ClearButtonsOnly();
+                return;
+            }
 
             // Global F-keys & Ctrl
             bool f1 = WasPressed(kb, Key.F1, KeyCode.F1);
@@ -115,17 +345,21 @@ namespace MilkiDeliveryAccess.Demo.Input
             ShiftF1 = f1 && shift;
             HelpF1 = (f1 && !shift) || gpHelp;
             RepeatF2 = WasPressed(kb, Key.F2, KeyCode.F2);
-            HistoryF3 = WasPressed(kb, Key.F3, KeyCode.F3);
             LanguageF4 = WasPressed(kb, Key.F4, KeyCode.F4);
             ReconnectF5 = WasPressed(kb, Key.F5, KeyCode.F5);
             ModSettingsF6 = WasPressed(kb, Key.F6, KeyCode.F6);
             WorldScannerF7 = WasPressed(kb, Key.F7, KeyCode.F7);
+            bool f9 = WasPressed(kb, Key.F9, KeyCode.F9);
+            ShiftF9 = f9 && shift && !ctrl;
+            DebugF9 = f9 && !shift && !ctrl;
             StopSpeechCtrl = WasPressed(kb, Key.LeftCtrl, KeyCode.LeftControl) || WasPressed(kb, Key.RightCtrl, KeyCode.RightControl);
 
-            // Stick navigation with repeat
+            // Left & Right Stick navigation with independent X/Y repeat timers (prevents diagonal re-pulse)
             int stickX = 0;
             int stickY = 0;
             bool stickLeftPulse = false, stickRightPulse = false, stickUpPulse = false, stickDownPulse = false;
+            bool rLeftPulse = false, rRightPulse = false, rUpPulse = false, rDownPulse = false;
+            bool ltHeld = false;
             if (gp != null)
             {
                 Vector2 ls = gp.leftStick.ReadValue();
@@ -134,38 +368,32 @@ namespace MilkiDeliveryAccess.Demo.Input
                 if (ls.y >= StickDeadzone) stickY = 1;
                 else if (ls.y <= -StickDeadzone) stickY = -1;
 
-                if (stickX != _lastStickX || stickY != _lastStickY)
-                {
-                    stickLeftPulse = stickX < 0;
-                    stickRightPulse = stickX > 0;
-                    stickUpPulse = stickY > 0;
-                    stickDownPulse = stickY < 0;
-                    _stickNavTimer = RepeatInitialDelay;
-                }
-                else if (stickX != 0 || stickY != 0)
-                {
-                    _stickNavTimer -= Time.unscaledDeltaTime;
-                    if (_stickNavTimer <= 0f)
-                    {
-                        stickLeftPulse = stickX < 0;
-                        stickRightPulse = stickX > 0;
-                        stickUpPulse = stickY > 0;
-                        stickDownPulse = stickY < 0;
-                        _stickNavTimer = RepeatInterval;
-                    }
-                }
-                else
-                {
-                    _stickNavTimer = 0f;
-                }
-                _lastStickX = stickX;
-                _lastStickY = stickY;
+                StepStickAxis(stickX, ref _lastStickX, ref _stickNavTimerX, dt, out stickLeftPulse, out stickRightPulse);
+                StepStickAxis(stickY, ref _lastStickY, ref _stickNavTimerY, dt, out stickDownPulse, out stickUpPulse);
+
+                int rStickX = 0;
+                int rStickY = 0;
+                Vector2 rs = gp.rightStick.ReadValue();
+                if (rs.x <= -StickDeadzone) rStickX = -1;
+                else if (rs.x >= StickDeadzone) rStickX = 1;
+                if (rs.y >= StickDeadzone) rStickY = 1;
+                else if (rs.y <= -StickDeadzone) rStickY = -1;
+
+                StepStickAxis(rStickX, ref _lastRStickX, ref _rStickNavTimerX, dt, out rLeftPulse, out rRightPulse);
+                StepStickAxis(rStickY, ref _lastRStickY, ref _rStickNavTimerY, dt, out rDownPulse, out rUpPulse);
+
+                ltHeld = gp.leftTrigger.ReadValue() > 0.5f;
             }
             else
             {
                 _lastStickX = 0;
                 _lastStickY = 0;
-                _stickNavTimer = 0f;
+                _stickNavTimerX = 0f;
+                _stickNavTimerY = 0f;
+                _lastRStickX = 0;
+                _lastRStickY = 0;
+                _rStickNavTimerX = 0f;
+                _rStickNavTimerY = 0f;
             }
 
             bool dpadUp = gp != null && gp.dpad.up.wasPressedThisFrame;
@@ -200,14 +428,20 @@ namespace MilkiDeliveryAccess.Demo.Input
 
             bool lb = gp != null && gp.leftShoulder.wasPressedThisFrame;
             bool rb = gp != null && gp.rightShoulder.wasPressedThisFrame;
-            TabPrev = WasPressed(kb, Key.LeftBracket, KeyCode.LeftBracket) || lb;
-            TabNext = WasPressed(kb, Key.RightBracket, KeyCode.RightBracket) || rb || CtrlTab;
+            bool lBracketRaw = !ctrl && WasPressed(kb, Key.LeftBracket, KeyCode.LeftBracket);
+            bool rBracketRaw = !ctrl && WasPressed(kb, Key.RightBracket, KeyCode.RightBracket);
+            TabPrev = (lBracketRaw && !shift) || lb;
+            TabNext = (rBracketRaw && !shift) || rb || CtrlTab;
 
             // Contextual single-letter & punctuation keys (ignore when Ctrl held so OS/mod shortcuts don't misfire)
+            bool commaRaw = false;
+            bool periodRaw = false;
             if (!ctrl)
             {
-                Comma = WasPressed(kb, Key.Comma, KeyCode.Comma);
-                Period = WasPressed(kb, Key.Period, KeyCode.Period);
+                commaRaw = WasPressed(kb, Key.Comma, KeyCode.Comma);
+                periodRaw = WasPressed(kb, Key.Period, KeyCode.Period);
+                Comma = commaRaw && !shift;
+                Period = periodRaw && !shift;
                 KeyB = WasPressed(kb, Key.B, KeyCode.B);
                 KeyH = WasPressed(kb, Key.H, KeyCode.H);
                 KeyT = WasPressed(kb, Key.T, KeyCode.T);
@@ -235,6 +469,16 @@ namespace MilkiDeliveryAccess.Demo.Input
                 KeyDelete = Key1 = Key2 = Key3 = KeyPlus = KeyMinus = false;
             }
 
+            // Gameplay-only Message Buffer navigation (Keyboard ,/. & [/] + Shift; Gamepad Right Stick + LT)
+            BufferPrevMsg = (commaRaw && !shift) || (rUpPulse && !ltHeld);
+            BufferNextMsg = (periodRaw && !shift) || (rDownPulse && !ltHeld);
+            BufferFirstMsg = (commaRaw && shift) || (rUpPulse && ltHeld);
+            BufferLastMsg = (periodRaw && shift) || (rDownPulse && ltHeld);
+            BufferPrevCat = (lBracketRaw && !shift) || (rLeftPulse && !ltHeld);
+            BufferNextCat = (rBracketRaw && !shift) || (rRightPulse && !ltHeld);
+            BufferFirstCat = (lBracketRaw && shift) || (rLeftPulse && ltHeld);
+            BufferLastCat = (rBracketRaw && shift) || (rRightPulse && ltHeld);
+
             // Continuous bike ride axis (A / D or Left Stick X)
             float ride = 0f;
             if (!ctrl)
@@ -248,24 +492,133 @@ namespace MilkiDeliveryAccess.Demo.Input
                 if (Mathf.Abs(gx) > 0.25f) ride = gx;
             }
             BikeRideAxis = Mathf.Clamp(ride, -1f, 1f);
+
+            // Apply at most one queued synthetic debug input (only populated when EnableDebugCommands is active)
+            ApplyPendingSynthetic();
+            if (!enableShiftTabNavigation)
+            {
+                ShiftTab = false;
+            }
         }
 
-        private static bool IsShiftHeld(Keyboard? kb)
+        private static void StepStickAxis(int axis, ref int lastAxis, ref float timer, float dt, out bool negPulse, out bool posPulse)
         {
-            if (kb != null)
+            negPulse = false;
+            posPulse = false;
+
+            if (axis != lastAxis)
             {
-                return kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;
+                negPulse = axis < 0;
+                posPulse = axis > 0;
+                timer = axis != 0 ? RepeatInitialDelay : 0f;
+                lastAxis = axis;
             }
-            return UnityEngine.Input.GetKey(KeyCode.LeftShift) || UnityEngine.Input.GetKey(KeyCode.RightShift);
+            else if (axis != 0)
+            {
+                timer -= dt;
+                if (timer <= 0f)
+                {
+                    negPulse = axis < 0;
+                    posPulse = axis > 0;
+                    timer = RepeatInterval;
+                }
+            }
+            else
+            {
+                timer = 0f;
+            }
         }
 
-        private static bool IsCtrlHeld(Keyboard? kb)
+        private bool ReadModifierHeld(
+            Keyboard? kb,
+            Key leftKey,
+            Key rightKey,
+            KeyCode legacyLeft,
+            KeyCode legacyRight,
+            int virtualKey,
+            float dt,
+            ref float unverifiedHeldSeconds,
+            ref bool anyStuck)
         {
+            bool pressed;
+            bool pressedThisFrame = false;
+
             if (kb != null)
             {
-                return kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed;
+                var lc = kb[leftKey];
+                var rc = kb[rightKey];
+                pressed = (lc != null && lc.isPressed) || (rc != null && rc.isPressed);
+                pressedThisFrame = (lc != null && lc.wasPressedThisFrame) || (rc != null && rc.wasPressedThisFrame);
             }
-            return UnityEngine.Input.GetKey(KeyCode.LeftControl) || UnityEngine.Input.GetKey(KeyCode.RightControl);
+            else
+            {
+                pressed = UnityEngine.Input.GetKey(legacyLeft) || UnityEngine.Input.GetKey(legacyRight);
+                pressedThisFrame = UnityEngine.Input.GetKeyDown(legacyLeft) || UnityEngine.Input.GetKeyDown(legacyRight);
+            }
+
+            if (!pressed)
+            {
+                unverifiedHeldSeconds = 0f;
+                return false;
+            }
+
+            // Allow synthetic QueueStateEvent presses on their press frame (and below timeout) without OS rejection.
+            if (pressedThisFrame)
+            {
+                unverifiedHeldSeconds = 0f;
+                return true;
+            }
+
+            if (TryIsOsKeyDown(virtualKey, out bool osDown))
+            {
+                if (osDown)
+                {
+                    unverifiedHeldSeconds = 0f;
+                    return true;
+                }
+
+                // Immediately recover modifiers left stuck across Steam Overlay / Alt-Tab focus transitions.
+                if (_verifyModifiersAfterFocusRegain)
+                {
+                    unverifiedHeldSeconds = 0f;
+                    anyStuck = true;
+                    return false;
+                }
+
+                // Recover modifiers stuck by in-process overlays (e.g. Steam Overlay swallowing WM_KEYUP without losing focus).
+                unverifiedHeldSeconds += dt;
+                if (unverifiedHeldSeconds >= StuckModifierTimeoutSeconds)
+                {
+                    unverifiedHeldSeconds = 0f;
+                    anyStuck = true;
+                    return false;
+                }
+            }
+            else
+            {
+                unverifiedHeldSeconds = 0f;
+            }
+
+            return true;
+        }
+
+        private static bool TryIsOsKeyDown(int virtualKey, out bool isDown)
+        {
+            isDown = false;
+            if (!IsWindows)
+            {
+                return false;
+            }
+
+            try
+            {
+                isDown = (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static bool WasPressed(Keyboard? kb, Key newKey, KeyCode legacyKey)

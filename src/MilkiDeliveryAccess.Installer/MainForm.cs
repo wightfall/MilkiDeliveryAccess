@@ -21,12 +21,19 @@ namespace MilkiDeliveryAccess.Installer
         private readonly ISpeechBackend _speech;
         private readonly GitHubUpdateChecker _updateChecker;
         private readonly HttpClient _downloadClient;
+        private readonly CancellationTokenSource _lifetimeCts = new CancellationTokenSource();
+        private readonly bool _autoCheckUpdates;
+        private readonly bool _focusWhatsNewOnFreshInstall;
 
         private readonly List<DetectedGameInstall> _detectedInstalls = new List<DetectedGameInstall>();
         private GitHubReleaseInfo? _latestRelease;
+        private string? _lastUpdateError;
+        private bool _noPublishedRelease;
         private bool _isBusy;
         private bool _suppressSelectionEvents;
+        private bool _userHasInteracted;
         private int _lastSpokenMilestone = -1;
+        private string _initialStatusSummary = string.Empty;
 
         // Top bar
         private readonly Label _lblTitle;
@@ -41,7 +48,7 @@ namespace MilkiDeliveryAccess.Installer
         private readonly ComboBox _cmbDetected;
         private readonly Button _btnDetect;
         private readonly Label _lblFolder;
-        private readonly TextBox _txtFolder;
+        private readonly TextBox _txtGamePath;
         private readonly Button _btnBrowse;
 
         // Status group
@@ -49,6 +56,11 @@ namespace MilkiDeliveryAccess.Installer
         private readonly Label _lblInstalledVersion;
         private readonly Label _lblBepInExStatus;
         private readonly Label _lblLatestRelease;
+
+        // What's New & Update Status group
+        private readonly GroupBox _grpWhatsNew;
+        private readonly RichTextBox _txtWhatsNew;
+        private readonly Button _btnViewFullNotes;
 
         // Options group
         private readonly GroupBox _grpOptions;
@@ -72,10 +84,16 @@ namespace MilkiDeliveryAccess.Installer
 
         private readonly Control[] _interactiveControls;
 
-        public MainForm(LocalizationManager localization, ISpeechBackend speech)
+        public MainForm(
+            LocalizationManager localization,
+            ISpeechBackend speech,
+            bool autoCheckUpdates = false,
+            bool focusWhatsNewOnFreshInstall = false)
         {
             _ui = new InstallerUiText(localization ?? throw new ArgumentNullException(nameof(localization)));
             _speech = speech ?? throw new ArgumentNullException(nameof(speech));
+            _autoCheckUpdates = autoCheckUpdates;
+            _focusWhatsNewOnFreshInstall = focusWhatsNewOnFreshInstall;
             SyncSpeechLanguage();
             _ui.Manager.LanguageChanged += _ => SyncSpeechLanguage();
 
@@ -84,8 +102,8 @@ namespace MilkiDeliveryAccess.Installer
             _updateChecker = new GitHubUpdateChecker(ModInfo.GitHubOwner, ModInfo.GitHubRepo, _downloadClient);
 
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(760, 640);
-            MinimumSize = new Size(640, 560);
+            ClientSize = new Size(780, 740);
+            MinimumSize = new Size(660, 620);
             Font = new Font("Segoe UI", 10F, FontStyle.Regular);
             KeyPreview = true;
 
@@ -94,14 +112,15 @@ namespace MilkiDeliveryAccess.Installer
                 Dock = DockStyle.Fill,
                 Padding = new Padding(12),
                 ColumnCount = 1,
-                RowCount = 6
+                RowCount = 7
             };
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Top bar
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Game selection
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Status
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Options
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Actions
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F)); // Progress + Log
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // Row 0: Top bar
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // Row 1: Game selection
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // Row 2: Status
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 146F)); // Row 3: What's New & Update Status
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // Row 4: Options
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // Row 5: Actions
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));  // Row 6: Progress + Log
 
             // --- Row 0: Top Bar ---
             var topBar = new TableLayoutPanel
@@ -150,7 +169,11 @@ namespace MilkiDeliveryAccess.Installer
                 Anchor = AnchorStyles.Right,
                 TabIndex = 2
             };
-            _btnHelp.Click += (_, _) => ShowHelpDialog();
+            _btnHelp.Click += (_, _) =>
+            {
+                _userHasInteracted = true;
+                ShowHelpDialog();
+            };
 
             topBar.Controls.Add(_lblTitle, 0, 0);
             topBar.Controls.Add(_lblLanguage, 1, 0);
@@ -180,14 +203,22 @@ namespace MilkiDeliveryAccess.Installer
             _cmbDetected.SelectedIndexChanged += OnDetectedInstallChanged;
 
             _btnDetect = new Button { AutoSize = true, MinimumSize = new Size(140, 32), Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 0, 4), TabIndex = 7 };
-            _btnDetect.Click += (_, _) => DetectInstallations(announce: true);
+            _btnDetect.Click += (_, _) =>
+            {
+                _userHasInteracted = true;
+                DetectInstallations(announce: true, logStatus: true);
+            };
 
             _lblFolder = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 8, 0), TabIndex = 8 };
-            _txtFolder = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 8, 0), TabIndex = 9 };
-            _txtFolder.TextChanged += OnFolderTextChanged;
+            _txtGamePath = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 8, 0), TabIndex = 9 };
+            _txtGamePath.TextChanged += OnFolderTextChanged;
 
             _btnBrowse = new Button { AutoSize = true, MinimumSize = new Size(140, 32), Anchor = AnchorStyles.Right, Margin = new Padding(0), TabIndex = 10 };
-            _btnBrowse.Click += (_, _) => BrowseForGameFolder();
+            _btnBrowse.Click += (_, _) =>
+            {
+                _userHasInteracted = true;
+                BrowseForGameFolder();
+            };
 
             gamePanel.Controls.Add(_lblEdition, 0, 0);
             gamePanel.Controls.Add(_cmbEdition, 1, 0);
@@ -198,7 +229,7 @@ namespace MilkiDeliveryAccess.Installer
             gamePanel.Controls.Add(_btnDetect, 2, 1);
 
             gamePanel.Controls.Add(_lblFolder, 0, 2);
-            gamePanel.Controls.Add(_txtFolder, 1, 2);
+            gamePanel.Controls.Add(_txtGamePath, 1, 2);
             gamePanel.Controls.Add(_btnBrowse, 2, 2);
 
             root.Controls.Add(gamePanel, 0, 1);
@@ -228,14 +259,67 @@ namespace MilkiDeliveryAccess.Installer
             _grpStatus.Controls.Add(statusStack);
             root.Controls.Add(_grpStatus, 0, 2);
 
-            // --- Row 3: Options Group ---
+            // --- Row 3: What's New & Update Status Group ---
+            _grpWhatsNew = new GroupBox
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(10, 6, 10, 8),
+                Margin = new Padding(0, 0, 0, 8),
+                TabIndex = 11
+            };
+            var whatsNewLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 1
+            };
+            whatsNewLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            whatsNewLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            _txtWhatsNew = new RichTextBox
+            {
+                ReadOnly = true,
+                BorderStyle = BorderStyle.FixedSingle,
+                ScrollBars = RichTextBoxScrollBars.Vertical,
+                DetectUrls = false,
+                WordWrap = true,
+                ShortcutsEnabled = true,
+                Dock = DockStyle.Fill,
+                TabStop = true,
+                TabIndex = 12,
+                BackColor = SystemColors.Window,
+                ForeColor = SystemColors.ControlText,
+                Margin = new Padding(0, 0, 8, 0)
+            };
+
+            _btnViewFullNotes = new Button
+            {
+                AutoSize = true,
+                MinimumSize = new Size(155, 34),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Enabled = false,
+                TabIndex = 13,
+                Margin = new Padding(0)
+            };
+            _btnViewFullNotes.Click += (_, _) =>
+            {
+                _userHasInteracted = true;
+                ShowReleaseNotesDialog(_btnViewFullNotes);
+            };
+
+            whatsNewLayout.Controls.Add(_txtWhatsNew, 0, 0);
+            whatsNewLayout.Controls.Add(_btnViewFullNotes, 1, 0);
+            _grpWhatsNew.Controls.Add(whatsNewLayout);
+            root.Controls.Add(_grpWhatsNew, 0, 3);
+
+            // --- Row 4: Options Group ---
             _grpOptions = new GroupBox
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 Padding = new Padding(10, 6, 10, 8),
                 Margin = new Padding(0, 0, 0, 8),
-                TabIndex = 11
+                TabIndex = 14
             };
             var optPanel = new FlowLayoutPanel
             {
@@ -244,21 +328,23 @@ namespace MilkiDeliveryAccess.Installer
                 WrapContents = true,
                 AutoSize = true
             };
-            _chkKeepConfig = new CheckBox { AutoSize = true, Checked = true, Margin = new Padding(0, 2, 20, 2), TabIndex = 12 };
-            _chkRemoveBepInEx = new CheckBox { AutoSize = true, Checked = false, Margin = new Padding(0, 2, 8, 2), TabIndex = 13 };
+            _chkKeepConfig = new CheckBox { AutoSize = true, Checked = true, Margin = new Padding(0, 2, 20, 2), TabIndex = 15 };
+            _chkRemoveBepInEx = new CheckBox { AutoSize = true, Checked = false, Margin = new Padding(0, 2, 8, 2), TabIndex = 16 };
+            _chkKeepConfig.CheckedChanged += (_, _) => _userHasInteracted = true;
+            _chkRemoveBepInEx.CheckedChanged += (_, _) => _userHasInteracted = true;
             optPanel.Controls.Add(_chkKeepConfig);
             optPanel.Controls.Add(_chkRemoveBepInEx);
             _grpOptions.Controls.Add(optPanel);
-            root.Controls.Add(_grpOptions, 0, 3);
+            root.Controls.Add(_grpOptions, 0, 4);
 
-            // --- Row 4: Action Buttons ---
+            // --- Row 5: Action Buttons ---
             _grpActions = new GroupBox
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 Padding = new Padding(10, 6, 10, 8),
                 Margin = new Padding(0, 0, 0, 8),
-                TabIndex = 14
+                TabIndex = 17
             };
             var actionFlow = new FlowLayoutPanel
             {
@@ -268,33 +354,57 @@ namespace MilkiDeliveryAccess.Installer
                 AutoSize = true
             };
 
-            _btnCheckUpdates = CreateActionButton(15);
-            _btnCheckUpdates.Click += async (_, _) => await CheckForUpdatesAsync(announceWhenUpToDate: true);
+            _btnCheckUpdates = CreateActionButton(18);
+            _btnCheckUpdates.Click += async (_, _) =>
+            {
+                _userHasInteracted = true;
+                await CheckForUpdatesAsync(announceWhenUpToDate: true);
+            };
 
-            _btnInstall = CreateActionButton(16);
-            _btnInstall.Click += async (_, _) => await InstallOrUpdateFromGitHubAsync();
+            _btnInstall = CreateActionButton(19);
+            _btnInstall.Click += async (_, _) =>
+            {
+                _userHasInteracted = true;
+                await InstallOrUpdateFromGitHubAsync();
+            };
 
-            _btnInstallZip = CreateActionButton(17);
-            _btnInstallZip.Click += async (_, _) => await InstallFromLocalZipAsync();
+            _btnInstallZip = CreateActionButton(20);
+            _btnInstallZip.Click += async (_, _) =>
+            {
+                _userHasInteracted = true;
+                await InstallFromLocalZipAsync();
+            };
 
-            _btnReleaseNotes = CreateActionButton(18);
+            _btnReleaseNotes = CreateActionButton(21);
             _btnReleaseNotes.Enabled = false;
-            _btnReleaseNotes.Click += (_, _) => ShowReleaseNotesDialog();
+            _btnReleaseNotes.Click += (_, _) =>
+            {
+                _userHasInteracted = true;
+                ShowReleaseNotesDialog(_btnReleaseNotes);
+            };
 
-            _btnUninstall = CreateActionButton(19);
-            _btnUninstall.Click += async (_, _) => await UninstallModAsync();
+            _btnUninstall = CreateActionButton(22);
+            _btnUninstall.Click += async (_, _) =>
+            {
+                _userHasInteracted = true;
+                await UninstallModAsync();
+            };
 
-            _btnLaunch = CreateActionButton(20);
-            _btnLaunch.Click += (_, _) => LaunchGame();
+            _btnLaunch = CreateActionButton(23);
+            _btnLaunch.Click += (_, _) =>
+            {
+                _userHasInteracted = true;
+                LaunchGame();
+            };
 
             actionFlow.Controls.AddRange(new Control[]
             {
                 _btnCheckUpdates, _btnInstall, _btnInstallZip, _btnReleaseNotes, _btnUninstall, _btnLaunch
             });
             _grpActions.Controls.Add(actionFlow);
-            root.Controls.Add(_grpActions, 0, 4);
+            root.Controls.Add(_grpActions, 0, 5);
 
-            // --- Row 5: Progress Bar + Live Status + Navigable Log ---
+            // --- Row 6: Progress Bar + Live Status + Navigable Log ---
             var bottomPanel = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
@@ -327,7 +437,7 @@ namespace MilkiDeliveryAccess.Installer
             {
                 Dock = DockStyle.Fill,
                 Padding = new Padding(8, 4, 8, 8),
-                TabIndex = 21
+                TabIndex = 24
             };
             _txtLog = new TextBox
             {
@@ -336,7 +446,7 @@ namespace MilkiDeliveryAccess.Installer
                 ScrollBars = ScrollBars.Vertical,
                 Dock = DockStyle.Fill,
                 TabStop = true,
-                TabIndex = 22,
+                TabIndex = 25,
                 BackColor = SystemColors.Window
             };
             _grpLog.Controls.Add(_txtLog);
@@ -344,14 +454,15 @@ namespace MilkiDeliveryAccess.Installer
             bottomPanel.Controls.Add(_progressBar, 0, 0);
             bottomPanel.Controls.Add(_lblStatusLine, 0, 1);
             bottomPanel.Controls.Add(_grpLog, 0, 2);
-            root.Controls.Add(bottomPanel, 0, 5);
+            root.Controls.Add(bottomPanel, 0, 6);
 
             Controls.Add(root);
 
+            // Note: _txtWhatsNew and _txtLog stay read-only & navigable even during busy operations.
             _interactiveControls = new Control[]
             {
                 _cmbLanguage, _btnHelp, _cmbEdition, _cmbDetected, _btnDetect,
-                _txtFolder, _btnBrowse, _chkKeepConfig, _chkRemoveBepInEx,
+                _txtGamePath, _btnBrowse, _btnViewFullNotes, _chkKeepConfig, _chkRemoveBepInEx,
                 _btnCheckUpdates, _btnInstall, _btnInstallZip, _btnReleaseNotes,
                 _btnUninstall, _btnLaunch
             };
@@ -360,9 +471,27 @@ namespace MilkiDeliveryAccess.Installer
             PopulateEditionCombo();
             ApplyLocalizedText();
 
+            // Pre-populate detected Steam installs BEFORE the window is shown so startup lands straight on
+            // the Game Folder path textbox with zero focus jump and zero duplicate/cutoff speech announcements.
+            DetectInstallations(announce: false, logStatus: false);
+
+            _initialStatusSummary = _detectedInstalls.Count > 0
+                ? _ui.JoinSentences(_ui.T("installer.status.found_games", _detectedInstalls.Count), _lblInstalledVersion.Text)
+                : _ui.T("installer.status.no_games_found");
+            SetStatus(_initialStatusSummary, speak: false);
+
+            _txtGamePath.SelectionStart = 0;
+            _txtGamePath.SelectionLength = 0;
+            ActiveControl = _txtGamePath;
+
             KeyDown += OnMainFormKeyDown;
             Shown += OnMainFormShown;
-            FormClosed += (_, _) => _downloadClient.Dispose();
+            FormClosed += (_, _) =>
+            {
+                try { _lifetimeCts.Cancel(); } catch { }
+                _lifetimeCts.Dispose();
+                _downloadClient.Dispose();
+            };
         }
 
         private static Button CreateActionButton(int tabIndex)
@@ -443,10 +572,18 @@ namespace MilkiDeliveryAccess.Installer
             _btnDetect.Text = _ui.BtnDetect;
 
             _lblFolder.Text = _ui.GameFolderLabel;
-            _txtFolder.AccessibleName = _ui.T("installer.label.game_folder").TrimEnd(':');
+            _txtGamePath.AccessibleName = _ui.T("installer.label.game_folder").TrimEnd(':');
             _btnBrowse.Text = _ui.BtnBrowse;
 
             _grpStatus.Text = _ui.StatusGroupTitle;
+
+            _grpWhatsNew.Text = _ui.WhatsNewGroupTitle.Replace("&", "&&");
+            _grpWhatsNew.AccessibleName = _ui.WhatsNewGroupTitle;
+            _txtWhatsNew.AccessibleName = _ui.WhatsNewGroupTitle;
+            _txtWhatsNew.AccessibleDescription = _ui.WhatsNewSummaryLabel;
+            _btnViewFullNotes.Text = _ui.BtnViewFullNotes;
+            _btnViewFullNotes.AccessibleName = _ui.T("installer.btn.view_full_notes");
+
             _grpOptions.Text = _ui.OptionsGroupTitle;
             _chkKeepConfig.Text = _ui.ChkKeepConfig;
             _chkRemoveBepInEx.Text = _ui.ChkRemoveBepInEx;
@@ -464,6 +601,7 @@ namespace MilkiDeliveryAccess.Installer
             _progressBar.AccessibleName = _ui.Bi("Operation Progress", "ความคืบหน้าการทำงาน");
 
             RefreshStatusLabelsAndButtons();
+            RenderWhatsNewPanel();
         }
 
         private void OnMainFormShown(object? sender, EventArgs e)
@@ -473,22 +611,79 @@ namespace MilkiDeliveryAccess.Installer
             // without interrupting an already-active dedicated screen reader backend.
             _speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
 
-            DetectInstallations(announce: false);
+            // Do NOT fire interrupt: true speech on Shown when a dedicated screen reader is active;
+            // NVDA/JAWS/Narrator natively read the window title and initial focused Game Folder textbox.
+            // Speak non-interrupting status only for TTS fallback (OneCore / SAPI) users.
+            if (!_speech.IsScreenReaderBackend && !string.IsNullOrWhiteSpace(_initialStatusSummary))
+            {
+                string spoken = _ui.JoinSentences(_ui.WindowTitle, _initialStatusSummary);
+                _speech.Output(spoken, interrupt: false);
+            }
 
-            Control initialFocus = SteamGameLocator.IsValidGameDirectory(_txtFolder.Text)
-                ? (Control)_btnInstall
-                : _btnBrowse;
-            FocusGuard.RestoreFocusSafely(this, initialFocus, _txtLog);
+            if (_autoCheckUpdates)
+            {
+                _ = CheckForUpdatesInBackgroundAtStartupAsync();
+            }
+        }
 
-            string greeting = _detectedInstalls.Count > 0
-                ? _ui.JoinSentences(_ui.WindowTitle, _ui.T("installer.status.found_games", _detectedInstalls.Count), _lblInstalledVersion.Text)
-                : _ui.JoinSentences(_ui.WindowTitle, _ui.T("installer.status.no_games_found"));
+        private async Task CheckForUpdatesInBackgroundAtStartupAsync()
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
 
-            SetStatus(greeting, speak: true);
+            try
+            {
+                bool hasInstalled = TryGetInstalledSemVer(out SemVer installedVer);
+                var edition = SelectedEdition;
+                var result = await _updateChecker.CheckForUpdateAsync(
+                    installedVer,
+                    edition,
+                    includePreReleases: false,
+                    cancellationToken: timeoutCts.Token);
+
+                if (IsDisposed || _lifetimeCts.IsCancellationRequested || !result.Success || result.LatestRelease == null)
+                {
+                    // Offline/sandboxed or transient error: fail quietly without stealing focus from Game Folder.
+                    return;
+                }
+
+                _latestRelease = result.LatestRelease;
+                _lastUpdateError = null;
+                _noPublishedRelease = false;
+                RefreshStatusLabelsAndButtons();
+                RenderWhatsNewPanel();
+
+                bool shouldFocusWhatsNew = result.UpdateAvailable && (hasInstalled || _focusWhatsNewOnFreshInstall);
+                if (result.UpdateAvailable)
+                {
+                    string statusMsg = hasInstalled
+                        ? _ui.T("installer.status.update_available", _latestRelease.Version, installedVer)
+                        : _ui.T("installer.whats_new.header_not_installed", _latestRelease.Version).TrimEnd(':');
+
+                    if (shouldFocusWhatsNew && !_userHasInteracted && !_isBusy && Visible && ContainsFocus)
+                    {
+                        FocusGuard.RestoreFocusSafely(this, _txtWhatsNew, _txtGamePath);
+                        _txtWhatsNew.SelectionStart = 0;
+                        _txtWhatsNew.SelectionLength = 0;
+                    }
+
+                    SetStatus(statusMsg, speak: shouldFocusWhatsNew && !_speech.IsScreenReaderBackend, interrupt: false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Startup timeout or form closed — stay quiet and keep focus on Game Folder.
+            }
+            catch
+            {
+                // Keep offline/sandboxed startup fast and silent.
+            }
         }
 
         private void OnMainFormKeyDown(object? sender, KeyEventArgs e)
         {
+            _userHasInteracted = true;
+
             if (e.KeyCode == Keys.F1 && !e.Shift && !e.Control && !e.Alt)
             {
                 e.Handled = true;
@@ -510,23 +705,26 @@ namespace MilkiDeliveryAccess.Installer
         private void OnLanguageChanged(object? sender, EventArgs e)
         {
             if (_suppressSelectionEvents) return;
+            _userHasInteracted = true;
             if (_cmbLanguage.SelectedItem is LanguageInfo lang)
             {
                 Control? activeBefore = FocusGuard.GetDeepestActiveControl(this);
                 _ui.Manager.SetLanguage(lang.Code);
                 SyncSpeechLanguage();
                 ApplyLocalizedText();
-                SetStatus(_ui.T("lang.switched", lang.NativeName), speak: true);
+                // Restore focus FIRST so EVENT_OBJECT_FOCUS doesn't cut off the confirmation speech.
                 FocusGuard.RestoreFocusSafely(this, activeBefore, _cmbLanguage);
+                SetStatus(_ui.T("lang.switched", lang.NativeName), speak: true, interrupt: false);
             }
         }
 
         private void OnEditionChanged(object? sender, EventArgs e)
         {
             if (_suppressSelectionEvents) return;
+            _userHasInteracted = true;
             if (SelectedEdition == GameEdition.Full)
             {
-                SetStatus(_ui.FullEditionNotYetSupported, speak: true);
+                SetStatus(_ui.FullEditionNotYetSupported, speak: true, interrupt: false);
             }
             else
             {
@@ -538,6 +736,7 @@ namespace MilkiDeliveryAccess.Installer
         private void OnDetectedInstallChanged(object? sender, EventArgs e)
         {
             if (_suppressSelectionEvents) return;
+            _userHasInteracted = true;
             int idx = _cmbDetected.SelectedIndex;
             if (idx >= 0 && idx < _detectedInstalls.Count)
             {
@@ -545,7 +744,7 @@ namespace MilkiDeliveryAccess.Installer
                 _suppressSelectionEvents = true;
                 try
                 {
-                    _txtFolder.Text = install.GameDirectory;
+                    _txtGamePath.Text = install.GameDirectory;
                     _cmbEdition.SelectedIndex = install.Edition == GameEdition.Full ? 1 : 0;
                 }
                 finally
@@ -553,16 +752,22 @@ namespace MilkiDeliveryAccess.Installer
                     _suppressSelectionEvents = false;
                 }
                 RefreshStatusLabelsAndButtons();
+                RenderWhatsNewPanel();
             }
         }
 
         private void OnFolderTextChanged(object? sender, EventArgs e)
         {
             if (_suppressSelectionEvents) return;
+            _userHasInteracted = true;
             RefreshStatusLabelsAndButtons();
+            if (_latestRelease != null)
+            {
+                RenderWhatsNewPanel();
+            }
         }
 
-        private void DetectInstallations(bool announce)
+        private void DetectInstallations(bool announce, bool logStatus)
         {
             _detectedInstalls.Clear();
             var discovered = SteamGameLocator.DiscoverInstallations();
@@ -580,7 +785,7 @@ namespace MilkiDeliveryAccess.Installer
                 if (_detectedInstalls.Count > 0)
                 {
                     _cmbDetected.SelectedIndex = 0;
-                    _txtFolder.Text = _detectedInstalls[0].GameDirectory;
+                    _txtGamePath.Text = _detectedInstalls[0].GameDirectory;
                     _cmbEdition.SelectedIndex = _detectedInstalls[0].Edition == GameEdition.Full ? 1 : 0;
                 }
             }
@@ -590,11 +795,18 @@ namespace MilkiDeliveryAccess.Installer
             }
 
             RefreshStatusLabelsAndButtons();
+            if (_latestRelease != null)
+            {
+                RenderWhatsNewPanel();
+            }
 
-            string msg = _detectedInstalls.Count > 0
-                ? _ui.T("installer.status.found_games", _detectedInstalls.Count)
-                : _ui.T("installer.status.no_games_found");
-            SetStatus(msg, speak: announce);
+            if (logStatus || announce)
+            {
+                string msg = _detectedInstalls.Count > 0
+                    ? _ui.T("installer.status.found_games", _detectedInstalls.Count)
+                    : _ui.T("installer.status.no_games_found");
+                SetStatus(msg, speak: announce, interrupt: false);
+            }
         }
 
         private void BrowseForGameFolder()
@@ -603,7 +815,7 @@ namespace MilkiDeliveryAccess.Installer
             {
                 Description = _ui.T("installer.label.game_folder"),
                 UseDescriptionForTitle = true,
-                SelectedPath = Directory.Exists(_txtFolder.Text) ? _txtFolder.Text : string.Empty
+                SelectedPath = Directory.Exists(_txtGamePath.Text) ? _txtGamePath.Text : string.Empty
             };
 
             DialogResult result = FocusGuard.RunModalWithFocusRestore(
@@ -614,7 +826,7 @@ namespace MilkiDeliveryAccess.Installer
 
             if (result == DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.SelectedPath))
             {
-                _txtFolder.Text = dialog.SelectedPath;
+                _txtGamePath.Text = dialog.SelectedPath;
                 var detectedEdition = SteamGameLocator.DetectEdition(dialog.SelectedPath);
                 if (detectedEdition == GameEdition.Demo || detectedEdition == GameEdition.Full)
                 {
@@ -624,21 +836,22 @@ namespace MilkiDeliveryAccess.Installer
                 }
 
                 RefreshStatusLabelsAndButtons();
+                RenderWhatsNewPanel();
 
                 if (SteamGameLocator.IsValidGameDirectory(dialog.SelectedPath))
                 {
-                    SetStatus(_ui.NormalizeForSpeech($"{_ui.EditionLabel(SelectedEdition)}: {_lblInstalledVersion.Text}"), speak: true);
+                    SetStatus(_ui.NormalizeForSpeech($"{_ui.EditionLabel(SelectedEdition)}: {_lblInstalledVersion.Text}"), speak: true, interrupt: false);
                 }
                 else
                 {
-                    SetStatus(_ui.T("installer.status.invalid_folder"), speak: true);
+                    SetStatus(_ui.T("installer.status.invalid_folder"), speak: true, interrupt: false);
                 }
             }
         }
 
         private void RefreshStatusLabelsAndButtons()
         {
-            string gameDir = _txtFolder.Text.Trim();
+            string gameDir = _txtGamePath.Text.Trim();
             bool validDir = SteamGameLocator.IsValidGameDirectory(gameDir);
             bool hasBepInEx = validDir && File.Exists(Path.Combine(gameDir, "BepInEx", "core", "BepInEx.dll"));
             InstallManifest? manifest = validDir ? ModInstallerEngine.ReadInstallManifest(gameDir) : null;
@@ -656,9 +869,18 @@ namespace MilkiDeliveryAccess.Installer
                 _lblBepInExStatus.Text = _ui.BepInExStatus(hasBepInEx);
             }
 
-            _lblLatestRelease.Text = _latestRelease != null
-                ? _ui.LatestReleaseAvailable(_latestRelease.Version.ToString())
-                : _ui.LatestReleaseNotChecked;
+            if (_latestRelease != null)
+            {
+                _lblLatestRelease.Text = _ui.LatestReleaseAvailable(_latestRelease.Version.ToString());
+            }
+            else if (_noPublishedRelease)
+            {
+                _lblLatestRelease.Text = _ui.LatestReleaseNone;
+            }
+            else
+            {
+                _lblLatestRelease.Text = _ui.LatestReleaseNotChecked;
+            }
 
             if (!_isBusy)
             {
@@ -666,51 +888,136 @@ namespace MilkiDeliveryAccess.Installer
                 _btnInstall.Enabled = validDir && editionSupported;
                 _btnInstallZip.Enabled = validDir;
                 _btnReleaseNotes.Enabled = _latestRelease != null;
+                _btnViewFullNotes.Enabled = _latestRelease != null;
                 _btnUninstall.Enabled = validDir && (manifest != null || hasBepInEx ||
                     Directory.Exists(Path.Combine(gameDir, ModInstallerEngine.PluginRelativeFolder)));
                 _btnLaunch.Enabled = validDir;
             }
         }
 
+        private void RenderWhatsNewPanel(bool isLoading = false)
+        {
+            if (_txtWhatsNew == null || _txtWhatsNew.IsDisposed) return;
+
+            if (isLoading)
+            {
+                MarkdownRichTextRenderer.RenderPlainMessage(_txtWhatsNew, _ui.T("installer.whats_new.loading"), Font);
+                return;
+            }
+
+            if (_latestRelease != null)
+            {
+                bool hasInstalled = TryGetInstalledSemVer(out SemVer installedVer);
+                string header;
+                if (!hasInstalled)
+                {
+                    header = _ui.T("installer.whats_new.header_not_installed", _latestRelease.Version);
+                }
+                else if (_latestRelease.Version > installedVer)
+                {
+                    header = _ui.T("installer.whats_new.header_update", _latestRelease.Version, installedVer);
+                }
+                else
+                {
+                    header = _ui.T("installer.whats_new.header_current", _latestRelease.Version);
+                }
+
+                MarkdownRichTextRenderer.RenderSummary(
+                    _txtWhatsNew,
+                    header,
+                    _latestRelease.Body,
+                    _ui.T("installer.whats_new.empty", _latestRelease.Version),
+                    Font,
+                    maxLines: 18);
+                return;
+            }
+
+            if (_noPublishedRelease)
+            {
+                MarkdownRichTextRenderer.RenderPlainMessage(_txtWhatsNew, _ui.LatestReleaseNone, Font);
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_lastUpdateError))
+            {
+                MarkdownRichTextRenderer.RenderPlainMessage(_txtWhatsNew, _ui.T("installer.whats_new.failed", _lastUpdateError!), Font);
+                return;
+            }
+
+            MarkdownRichTextRenderer.RenderPlainMessage(_txtWhatsNew, _ui.T("installer.whats_new.not_checked"), Font);
+        }
+
         private async Task CheckForUpdatesAsync(bool announceWhenUpToDate)
         {
             if (_isBusy) return;
 
+            RenderWhatsNewPanel(isLoading: true);
             Control? returnTarget = BeginBusy(_ui.T("installer.status.checking_updates"));
+            bool updateAvailable = false;
+            string? finalStatus = null;
+            bool speakFinal = false;
+
             try
             {
                 SemVer installedVer = GetInstalledSemVerOrZero();
-                var result = await _updateChecker.CheckForUpdateAsync(installedVer, SelectedEdition, includePreReleases: false);
+                var result = await _updateChecker.CheckForUpdateAsync(
+                    installedVer,
+                    SelectedEdition,
+                    includePreReleases: false,
+                    cancellationToken: _lifetimeCts.Token);
 
                 if (!result.Success)
                 {
-                    SetStatus(_ui.T("installer.status.update_check_failed", result.ErrorMessage ?? "Unknown error"), speak: true);
+                    _lastUpdateError = result.ErrorMessage ?? "Unknown error";
+                    _noPublishedRelease = false;
+                    finalStatus = _ui.T("installer.status.update_check_failed", _lastUpdateError);
+                    speakFinal = true;
                     return;
                 }
 
+                _lastUpdateError = null;
                 _latestRelease = result.LatestRelease;
                 if (_latestRelease == null)
                 {
-                    _lblLatestRelease.Text = _ui.LatestReleaseNone;
-                    SetStatus(_ui.LatestReleaseNone, speak: true);
+                    _noPublishedRelease = true;
+                    finalStatus = _ui.LatestReleaseNone;
+                    speakFinal = true;
                     return;
                 }
 
-                if (result.UpdateAvailable)
+                _noPublishedRelease = false;
+                updateAvailable = result.UpdateAvailable;
+                if (updateAvailable)
                 {
-                    string msg = _ui.T("installer.status.update_available", _latestRelease.Version, installedVer);
-                    SetStatus(msg, speak: true);
+                    finalStatus = _ui.T("installer.status.update_available", _latestRelease.Version, installedVer);
+                    speakFinal = true;
                 }
                 else
                 {
-                    string msg = _ui.T("installer.status.up_to_date", _latestRelease.Version);
-                    SetStatus(msg, speak: announceWhenUpToDate);
+                    finalStatus = _ui.T("installer.status.up_to_date", _latestRelease.Version);
+                    speakFinal = announceWhenUpToDate;
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
             }
             finally
             {
-                Control preferred = _latestRelease != null && _btnInstall.Enabled ? _btnInstall : (returnTarget ?? _btnCheckUpdates);
-                EndBusy(preferred);
+                if (!IsDisposed)
+                {
+                    RenderWhatsNewPanel(isLoading: false);
+                    // Focus rule: when a newer update is detected, place focus straight into What's New!
+                    Control preferred = updateAvailable
+                        ? (Control)_txtWhatsNew
+                        : (returnTarget ?? _btnCheckUpdates);
+                    EndBusy(preferred, finalStatus, speakFinal);
+                    if (updateAvailable && ReferenceEquals(FocusGuard.GetDeepestActiveControl(this), _txtWhatsNew))
+                    {
+                        _txtWhatsNew.SelectionStart = 0;
+                        _txtWhatsNew.SelectionLength = 0;
+                    }
+                }
             }
         }
 
@@ -718,47 +1025,54 @@ namespace MilkiDeliveryAccess.Installer
         {
             if (_isBusy) return;
 
-            string gameDir = _txtFolder.Text.Trim();
+            string gameDir = _txtGamePath.Text.Trim();
             if (!SteamGameLocator.IsValidGameDirectory(gameDir))
             {
-                SetStatus(_ui.T("installer.status.invalid_folder"), speak: true);
                 FocusGuard.RestoreFocusSafely(this, _btnBrowse, _txtLog);
+                SetStatus(_ui.T("installer.status.invalid_folder"), speak: true, interrupt: false);
                 return;
             }
 
             if (SelectedEdition == GameEdition.Full)
             {
-                SetStatus(_ui.FullEditionNotYetSupported, speak: true);
+                SetStatus(_ui.FullEditionNotYetSupported, speak: true, interrupt: false);
                 return;
             }
 
             BeginBusy(_ui.T("installer.status.checking_updates"));
             string? tempZip = null;
+            string? finalStatus = null;
+            bool installSucceeded = false;
+
             try
             {
                 if (_latestRelease == null)
                 {
-                    var check = await _updateChecker.CheckForUpdateAsync(GetInstalledSemVerOrZero(), SelectedEdition);
+                    var check = await _updateChecker.CheckForUpdateAsync(GetInstalledSemVerOrZero(), SelectedEdition, cancellationToken: _lifetimeCts.Token);
                     if (!check.Success)
                     {
-                        SetStatus(_ui.T("installer.status.update_check_failed", check.ErrorMessage ?? "Unknown error"), speak: true);
+                        _lastUpdateError = check.ErrorMessage ?? "Unknown error";
+                        finalStatus = _ui.T("installer.status.update_check_failed", _lastUpdateError);
                         return;
                     }
+                    _lastUpdateError = null;
                     _latestRelease = check.LatestRelease;
+                    _noPublishedRelease = _latestRelease == null;
+                    RenderWhatsNewPanel();
                 }
 
                 var asset = _latestRelease?.FindAssetForEdition(SelectedEdition);
                 if (_latestRelease == null || asset == null)
                 {
-                    SetStatus(_ui.NoMatchingAssetForEdition(_ui.EditionLabel(SelectedEdition)), speak: true);
+                    finalStatus = _ui.NoMatchingAssetForEdition(_ui.EditionLabel(SelectedEdition));
                     return;
                 }
 
                 tempZip = Path.Combine(Path.GetTempPath(), $"MDAccess_{Guid.NewGuid():N}_{asset.Name}");
-                SetStatus(_ui.DownloadingRelease(asset.Name), speak: true);
+                SetStatus(_ui.DownloadingRelease(asset.Name), speak: true, interrupt: false);
                 _lastSpokenMilestone = 0;
 
-                await DownloadFileWithProgressAsync(asset.DownloadUrl, tempZip, asset.SizeBytes);
+                await DownloadFileWithProgressAsync(asset.DownloadUrl, tempZip, asset.SizeBytes, _lifetimeCts.Token);
 
                 bool keepConfig = _chkKeepConfig.Checked;
                 string versionStr = _latestRelease.Version.ToString();
@@ -771,21 +1085,30 @@ namespace MilkiDeliveryAccess.Installer
                 if (installResult.Success)
                 {
                     _progressBar.Value = 100;
-                    SetStatus(_ui.T("installer.status.install_success", versionStr, installResult.FilesWritten), speak: true);
+                    installSucceeded = true;
+                    finalStatus = _ui.T("installer.status.install_success", versionStr, installResult.FilesWritten);
                 }
                 else
                 {
-                    SetStatus(_ui.T("installer.status.install_failed", installResult.ErrorMessage ?? "Unknown error"), speak: true);
+                    finalStatus = _ui.T("installer.status.install_failed", installResult.ErrorMessage ?? "Unknown error");
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
             }
             catch (Exception ex)
             {
-                SetStatus(_ui.T("installer.status.install_failed", ex.Message), speak: true);
+                finalStatus = _ui.T("installer.status.install_failed", ex.Message);
             }
             finally
             {
                 TryDeleteTempFile(tempZip);
-                EndBusy(_btnLaunch);
+                if (!IsDisposed)
+                {
+                    RenderWhatsNewPanel();
+                    EndBusy(installSucceeded ? _btnLaunch : _btnInstall, finalStatus, speakFinalStatus: finalStatus != null);
+                }
             }
         }
 
@@ -793,11 +1116,11 @@ namespace MilkiDeliveryAccess.Installer
         {
             if (_isBusy) return;
 
-            string gameDir = _txtFolder.Text.Trim();
+            string gameDir = _txtGamePath.Text.Trim();
             if (!SteamGameLocator.IsValidGameDirectory(gameDir))
             {
-                SetStatus(_ui.T("installer.status.invalid_folder"), speak: true);
                 FocusGuard.RestoreFocusSafely(this, _btnBrowse, _txtLog);
+                SetStatus(_ui.T("installer.status.invalid_folder"), speak: true, interrupt: false);
                 return;
             }
 
@@ -825,6 +1148,8 @@ namespace MilkiDeliveryAccess.Installer
             var edition = SelectedEdition;
 
             BeginBusy(_ui.T("installer.stage.reading_archive"));
+            string? finalStatus = null;
+            bool installSucceeded = false;
             try
             {
                 var progress = new Progress<InstallProgress>(p => ReportInstallProgress(p.Percent, p));
@@ -834,20 +1159,25 @@ namespace MilkiDeliveryAccess.Installer
                 if (result.Success)
                 {
                     _progressBar.Value = 100;
-                    SetStatus(_ui.T("installer.status.install_success", version, result.FilesWritten), speak: true);
+                    installSucceeded = true;
+                    finalStatus = _ui.T("installer.status.install_success", version, result.FilesWritten);
                 }
                 else
                 {
-                    SetStatus(_ui.T("installer.status.install_failed", result.ErrorMessage ?? "Unknown error"), speak: true);
+                    finalStatus = _ui.T("installer.status.install_failed", result.ErrorMessage ?? "Unknown error");
                 }
             }
             catch (Exception ex)
             {
-                SetStatus(_ui.T("installer.status.install_failed", ex.Message), speak: true);
+                finalStatus = _ui.T("installer.status.install_failed", ex.Message);
             }
             finally
             {
-                EndBusy(_btnLaunch);
+                if (!IsDisposed)
+                {
+                    RenderWhatsNewPanel();
+                    EndBusy(installSucceeded ? _btnLaunch : _btnInstallZip, finalStatus, speakFinalStatus: finalStatus != null);
+                }
             }
         }
 
@@ -855,10 +1185,10 @@ namespace MilkiDeliveryAccess.Installer
         {
             if (_isBusy) return;
 
-            string gameDir = _txtFolder.Text.Trim();
+            string gameDir = _txtGamePath.Text.Trim();
             if (!SteamGameLocator.IsValidGameDirectory(gameDir))
             {
-                SetStatus(_ui.T("installer.status.invalid_folder"), speak: true);
+                SetStatus(_ui.T("installer.status.invalid_folder"), speak: true, interrupt: false);
                 return;
             }
 
@@ -883,6 +1213,7 @@ namespace MilkiDeliveryAccess.Installer
             }
 
             BeginBusy(_ui.T("installer.stage.uninstalling"));
+            string? finalStatus = null;
             try
             {
                 var progress = new Progress<InstallProgress>(p => ReportInstallProgress(p.Percent, p));
@@ -892,30 +1223,34 @@ namespace MilkiDeliveryAccess.Installer
                 if (result.Success)
                 {
                     _progressBar.Value = 100;
-                    SetStatus(_ui.T("installer.status.uninstall_success", result.FilesRemoved), speak: true);
+                    finalStatus = _ui.T("installer.status.uninstall_success", result.FilesRemoved);
                 }
                 else
                 {
-                    SetStatus(_ui.T("installer.status.uninstall_failed", result.ErrorMessage ?? "Unknown error"), speak: true);
+                    finalStatus = _ui.T("installer.status.uninstall_failed", result.ErrorMessage ?? "Unknown error");
                 }
             }
             catch (Exception ex)
             {
-                SetStatus(_ui.T("installer.status.uninstall_failed", ex.Message), speak: true);
+                finalStatus = _ui.T("installer.status.uninstall_failed", ex.Message);
             }
             finally
             {
-                EndBusy(_btnInstall);
+                if (!IsDisposed)
+                {
+                    RenderWhatsNewPanel();
+                    EndBusy(_btnInstall, finalStatus, speakFinalStatus: finalStatus != null);
+                }
             }
         }
 
         private void LaunchGame()
         {
-            string gameDir = _txtFolder.Text.Trim();
+            string gameDir = _txtGamePath.Text.Trim();
             string exePath = Path.Combine(gameDir, EditionMetadata.Demo.ExecutableName);
             if (!File.Exists(exePath))
             {
-                SetStatus(_ui.T("installer.status.invalid_folder"), speak: true);
+                SetStatus(_ui.T("installer.status.invalid_folder"), speak: true, interrupt: false);
                 return;
             }
 
@@ -927,11 +1262,11 @@ namespace MilkiDeliveryAccess.Installer
                     WorkingDirectory = gameDir,
                     UseShellExecute = true
                 });
-                SetStatus(_ui.LaunchingGame, speak: true);
+                SetStatus(_ui.LaunchingGame, speak: true, interrupt: false);
             }
             catch (Exception ex)
             {
-                SetStatus(_ui.LaunchFailed(ex.Message), speak: true);
+                SetStatus(_ui.LaunchFailed(ex.Message), speak: true, interrupt: false);
             }
         }
 
@@ -941,11 +1276,15 @@ namespace MilkiDeliveryAccess.Installer
             FocusGuard.RunModalWithFocusRestore(this, () => dlg.ShowDialog(this), fallback: _btnHelp);
         }
 
-        private void ShowReleaseNotesDialog()
+        private void ShowReleaseNotesDialog(Control? explicitReturnTarget = null)
         {
             if (_latestRelease == null) return;
             using var dlg = new ReleaseNotesDialog(_ui, _latestRelease, _speech);
-            FocusGuard.RunModalWithFocusRestore(this, () => dlg.ShowDialog(this), fallback: _btnReleaseNotes);
+            FocusGuard.RunModalWithFocusRestore(
+                this,
+                () => dlg.ShowDialog(this),
+                fallback: explicitReturnTarget ?? _btnReleaseNotes,
+                explicitReturnTarget: explicitReturnTarget);
         }
 
         private async Task DownloadFileWithProgressAsync(string url, string destinationPath, long expectedBytes, CancellationToken ct = default)
@@ -992,12 +1331,14 @@ namespace MilkiDeliveryAccess.Installer
         {
             _isBusy = true;
             _progressBar.Value = 0;
-            SetStatus(message, speak: true);
-            // Move focus to the navigable Activity Log BEFORE disabling action controls (zero stranded focus!)
-            return FocusGuard.MoveFocusBeforeDisable(this, _txtLog, _interactiveControls);
+            // Move focus to the navigable Activity Log FIRST before speaking/disabling so EVENT_OBJECT_FOCUS
+            // never cuts off the status announcement (zero stranded focus & zero speech cutoff).
+            Control? previous = FocusGuard.MoveFocusBeforeDisable(this, _txtLog, _interactiveControls);
+            SetStatus(message, speak: true, interrupt: false);
+            return previous;
         }
 
-        private void EndBusy(Control? preferredFocus)
+        private void EndBusy(Control? preferredFocus, string? finalStatusMessage = null, bool speakFinalStatus = false)
         {
             _isBusy = false;
             foreach (Control ctrl in _interactiveControls)
@@ -1009,7 +1350,13 @@ namespace MilkiDeliveryAccess.Installer
             }
 
             RefreshStatusLabelsAndButtons();
+            // Move focus FIRST, then speak non-disruptively so focus transitions never cut off status speech.
             FocusGuard.RestoreFocusSafely(this, preferredFocus, _txtLog);
+
+            if (!string.IsNullOrWhiteSpace(finalStatusMessage))
+            {
+                SetStatus(finalStatusMessage!, speak: speakFinalStatus, interrupt: false);
+            }
         }
 
         private void SyncSpeechLanguage()
@@ -1020,14 +1367,14 @@ namespace MilkiDeliveryAccess.Installer
             }
         }
 
-        private void SetStatus(string message, bool speak)
+        private void SetStatus(string message, bool speak, bool interrupt = false)
         {
             string normalized = _ui.NormalizeForSpeech(message);
             _lblStatusLine.Text = normalized;
             AppendLog(normalized);
             if (speak)
             {
-                _speech.Output(normalized, interrupt: true);
+                _speech.Output(normalized, interrupt: interrupt);
             }
         }
 
@@ -1038,17 +1385,24 @@ namespace MilkiDeliveryAccess.Installer
             _txtLog.AppendText(stamped);
         }
 
-        private SemVer GetInstalledSemVerOrZero()
+        private bool TryGetInstalledSemVer(out SemVer version)
         {
-            string gameDir = _txtFolder.Text.Trim();
+            string gameDir = _txtGamePath.Text.Trim();
             var manifest = SteamGameLocator.IsValidGameDirectory(gameDir)
                 ? ModInstallerEngine.ReadInstallManifest(gameDir)
                 : null;
             if (manifest != null && SemVer.TryParse(manifest.Version, out SemVer parsed))
             {
-                return parsed;
+                version = parsed;
+                return true;
             }
-            return new SemVer(0, 0, 0);
+            version = new SemVer(0, 0, 0);
+            return false;
+        }
+
+        private SemVer GetInstalledSemVerOrZero()
+        {
+            return TryGetInstalledSemVer(out SemVer parsed) ? parsed : new SemVer(0, 0, 0);
         }
 
         private static string InferVersionFromZipName(string fileNameWithoutExt)

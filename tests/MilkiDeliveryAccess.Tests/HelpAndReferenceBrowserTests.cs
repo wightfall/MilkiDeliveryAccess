@@ -176,16 +176,21 @@ namespace MilkiDeliveryAccess.Tests
             var wrapNextG = model.NextGroup(loc);
             Assert.True(wrapNextG.Moved);
             Assert.True(wrapNextG.ChangedGroup);
+            Assert.True(wrapNextG.Wrapped);
+            Assert.True(model.LastWrapped);
             Assert.Equal(0, model.CurrentGroupIndex);
             Assert.Equal(-1, model.CurrentEntryIndex);
             Assert.True(model.IsOnGroupHeading);
 
             // PageUp (PreviousGroup) from middle of group 0 wraps to last group heading (lastGroup, -1)
             model.MoveNext(); // 0
+            Assert.False(model.LastWrapped);
             model.MoveNext(); // 1
             var wrapPrevG = model.PreviousGroup(loc);
             Assert.True(wrapPrevG.Moved);
             Assert.True(wrapPrevG.ChangedGroup);
+            Assert.True(wrapPrevG.Wrapped);
+            Assert.True(model.LastWrapped);
             Assert.Equal(groupCount - 1, model.CurrentGroupIndex);
             Assert.Equal(-1, model.CurrentEntryIndex);
             Assert.True(model.IsOnGroupHeading);
@@ -241,6 +246,7 @@ namespace MilkiDeliveryAccess.Tests
             Assert.True(wrapEndToStart.Moved);
             Assert.True(wrapEndToStart.ChangedGroup);
             Assert.False(wrapEndToStart.HitBoundary);
+            Assert.True(wrapEndToStart.Wrapped);
             Assert.Equal(0, model.CurrentGroupIndex);
             Assert.Equal(-1, model.CurrentEntryIndex);
 
@@ -249,6 +255,7 @@ namespace MilkiDeliveryAccess.Tests
             Assert.True(wrapStartToEnd.Moved);
             Assert.True(wrapStartToEnd.ChangedGroup);
             Assert.False(wrapStartToEnd.HitBoundary);
+            Assert.True(wrapStartToEnd.Wrapped);
             Assert.Equal(groupCount - 1, model.CurrentGroupIndex);
             Assert.Equal(model.Groups[groupCount - 1].Entries.Count - 1, model.CurrentEntryIndex);
 
@@ -333,21 +340,31 @@ namespace MilkiDeliveryAccess.Tests
         [Theory]
         [InlineData("en")]
         [InlineData("th")]
-        public void ReferenceBrowserModel_FullWalk_All25GameAnd4ModCuesPlayable_SilentAndAnnounced_CleanPunctuation(string lang)
+        public void ReferenceBrowserModel_FullWalk_All25GameAnd7ModCuesPlayable_SilentAndAnnounced_CleanPunctuation(string lang)
         {
             var loc = new LocalizationManager();
             Assert.True(loc.SetLanguage(lang));
 
             var model = new ReferenceBrowserModel();
+            Assert.Equal(8, model.Groups[0].Entries.Count); // F3 removed
+            Assert.DoesNotContain(model.Groups[0].Entries, e => e.Id == "key.f3");
+            Assert.Contains(model.Groups[1].Entries, e => e.Id == "key.buffer_messages");
+            Assert.Contains(model.Groups[1].Entries, e => e.Id == "key.buffer_categories");
+            Assert.Contains(model.Groups[1].Entries, e => e.Id == "key.buffer_first_last");
+            // World cycle label no longer claims Comma / Period (reserved for Gameplay Message Buffer)
+            string worldCycleLabel = loc.T("key.world_cycle.label");
+            Assert.DoesNotContain("Comma", worldCycleLabel, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("คอมมา", worldCycleLabel, StringComparison.Ordinal);
+
             string openMsg = model.Open(loc);
             AssertCleanSpeech(openMsg, lang, "Open");
 
-            // Verify catalog counts up front: 25 game ESoundName cues + 4 mod audio cues = 29
-            Assert.Equal(29, SoundCueInfo.AllCues.Count);
+            // Verify catalog counts up front: 25 game ESoundName cues + 7 mod audio cues = 32
+            Assert.Equal(32, SoundCueInfo.AllCues.Count);
             Assert.Equal(25, SoundCueInfo.AllCues.Count(c => !c.IsModCue && c.SoundNameId > 0));
-            Assert.Equal(4, SoundCueInfo.AllCues.Count(c => c.IsModCue && c.SoundNameId == -1));
+            Assert.Equal(7, SoundCueInfo.AllCues.Count(c => c.IsModCue && c.SoundNameId == -1));
             Assert.Equal(25, SoundCueInfo.AllCues.Where(c => !c.IsModCue).Select(c => c.SoundNameId).Distinct().Count());
-            Assert.Equal(4, SoundCueInfo.AllCues.Where(c => c.IsModCue).Select(c => c.ModCue).Distinct().Count());
+            Assert.Equal(7, SoundCueInfo.AllCues.Where(c => c.IsModCue).Select(c => c.ModCue).Distinct().Count());
 
             var playedAnnounced = new List<SoundCueInfo>();
             var playedSilent = new List<SoundCueInfo>();
@@ -421,9 +438,9 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Equal(7, headingCount);
             Assert.True(keyEntryCount > 0);
 
-            // Every single one of the 25 game cues and 4 mod cues was reachable and played in both modes
-            Assert.Equal(29, playedAnnounced.Count);
-            Assert.Equal(29, playedSilent.Count);
+            // Every single one of the 25 game cues and 7 mod cues was reachable and played in both modes
+            Assert.Equal(32, playedAnnounced.Count);
+            Assert.Equal(32, playedSilent.Count);
             var expectedIds = new HashSet<string>(SoundCueInfo.AllCues.Select(c => c.Id), StringComparer.Ordinal);
             Assert.True(expectedIds.SetEquals(playedAnnounced.Select(c => c.Id)));
             Assert.True(expectedIds.SetEquals(playedSilent.Select(c => c.Id)));
@@ -432,6 +449,9 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Contains(playedAnnounced, c => c.ModCue == ModAudioCue.BeaconArrival);
             Assert.Contains(playedAnnounced, c => c.ModCue == ModAudioCue.UiBoundary);
             Assert.Contains(playedAnnounced, c => c.ModCue == ModAudioCue.NotificationPing);
+            Assert.Contains(playedAnnounced, c => c.ModCue == ModAudioCue.UiWrap);
+            Assert.Contains(playedAnnounced, c => c.ModCue == ModAudioCue.UiActivate);
+            Assert.Contains(playedAnnounced, c => c.ModCue == ModAudioCue.UiClose);
 
             string closeMsg = model.Close(loc);
             AssertCleanSpeech(closeMsg, lang, "Close");
@@ -446,6 +466,115 @@ namespace MilkiDeliveryAccess.Tests
             {
                 new ReferenceGroup("empty", "help.group.global", Array.Empty<ReferenceEntry>())
             }));
+        }
+
+        [Theory]
+        [InlineData("en")]
+        [InlineData("th")]
+        public void ReferenceBrowserModel_All8GranularToggleCombinations_AreCleanAndRespectFlags(string lang)
+        {
+            var loc = new LocalizationManager();
+            Assert.True(loc.SetLanguage(lang));
+            var model = new ReferenceBrowserModel();
+
+            for (int mask = 0; mask < 8; mask++)
+            {
+                bool showPos = (mask & 1) != 0;
+                bool showDesc = (mask & 2) != 0;
+                bool showHint = (mask & 4) != 0;
+                model.AnnouncePositions = showPos;
+                model.AnnounceDescriptions = showDesc;
+                model.AnnounceHints = showHint;
+
+                string openMsg = model.Open(loc);
+                AssertCleanSpeech(openMsg, lang, $"open mask={mask}");
+                if (!showHint) Assert.DoesNotContain("Page Down", openMsg);
+                if (!showPos) Assert.DoesNotContain(lang == "en" ? "group 1 of 7" : "หมวดหมู่ 1 จาก 7", openMsg);
+
+                int totalNodes = model.Groups.Count + model.Groups.Sum(g => g.Entries.Count);
+                for (int i = 0; i < totalNodes; i++)
+                {
+                    string ann = model.FormatCurrentAnnouncement(loc);
+                    Assert.False(string.IsNullOrWhiteSpace(ann));
+                    AssertCleanSpeech(ann, lang, $"node ({model.CurrentGroupIndex},{model.CurrentEntryIndex}) mask={mask}");
+
+                    if (model.IsOnGroupHeading)
+                    {
+                        string groupPosMarker = lang == "en" ? "group " : "หมวดหมู่ ";
+                        if (showPos) Assert.Contains(groupPosMarker, ann);
+                        else Assert.DoesNotContain(groupPosMarker, ann);
+
+                        string headingAct = model.Activate(loc);
+                        AssertCleanSpeech(headingAct, lang, $"headingAct mask={mask}");
+                        if (showHint) Assert.Contains(loc.T("help.browser.group_heading_hint"), headingAct);
+                        else Assert.DoesNotContain(loc.T("help.browser.group_heading_hint"), headingAct);
+                    }
+                    else
+                    {
+                        var entry = model.CurrentEntry!;
+                        string descText = loc.T(entry.DescriptionKey);
+                        if (showDesc) Assert.Contains(descText, ann);
+                        else Assert.DoesNotContain(descText, ann);
+
+                        string itemPosMarker = lang == "en" ? "Item " : "รายการที่ ";
+                        if (showPos) Assert.Contains(itemPosMarker, ann);
+                        else Assert.DoesNotContain(itemPosMarker, ann);
+
+                        if (entry.IsSoundCue)
+                        {
+                            string cueHint = loc.T("help.browser.cue_hint");
+                            if (showHint) Assert.Contains(cueHint, ann);
+                            else Assert.DoesNotContain(cueHint, ann);
+                        }
+                    }
+
+                    model.MoveNext();
+                }
+            }
+        }
+
+        [Fact]
+        public void ReferenceBrowserModel_SingleItemGroup_UsesSingularLabel()
+        {
+            var loc = new LocalizationManager();
+            var single = new ReferenceBrowserModel(new[]
+            {
+                new ReferenceGroup("one", "help.group.global", new[] { new ReferenceEntry("k1", "key.f1.label", "key.f1.desc") })
+            });
+            single.Open(loc);
+            string withPos = single.FormatCurrentGroupAnnouncement(loc);
+            Assert.Contains("1 item", withPos);
+            Assert.DoesNotContain("1 items", withPos);
+            Assert.Contains("group 1 of 1", withPos);
+
+            single.AnnouncePositions = false;
+            string noPos = single.FormatCurrentGroupAnnouncement(loc);
+            Assert.Contains("1 item", noPos);
+            Assert.DoesNotContain("group 1 of 1", noPos);
+        }
+
+        [Theory]
+        [InlineData("en")]
+        [InlineData("th")]
+        public void MenuScreens_ContextHelp_MentionHomeAndEnd(string lang)
+        {
+            var loc = new LocalizationManager();
+            Assert.True(loc.SetLanguage(lang));
+            ScreenId[] menuScreens =
+            {
+                ScreenId.MainMenu, ScreenId.Settings, ScreenId.SaveResetModal, ScreenId.Credits,
+                ScreenId.DemoLetters, ScreenId.Inventory, ScreenId.Map, ScreenId.Quests,
+                ScreenId.InGamePauseSettings, ScreenId.Upgrades, ScreenId.Shop, ScreenId.InteractionPopup,
+                ScreenId.FarmCow, ScreenId.HelpBrowser, ScreenId.ModSettings, ScreenId.WorldScanner
+            };
+
+            foreach (ScreenId screen in menuScreens)
+            {
+                string help = HelpRegistry.GetContextHelp(screen, loc);
+                Assert.Contains("Home", help);
+                Assert.Contains("End", help);
+                AssertCleanSpeech(help, lang, $"HomeEnd {screen}");
+            }
         }
 
         private static void AssertCleanSpeech(string text, string lang, string context)

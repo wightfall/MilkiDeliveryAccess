@@ -24,6 +24,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private readonly ModSettingsData _settings;
         private readonly WorldScannerModel _model;
         private readonly Action _onCategoryPersisted;
+        private readonly Action<GameObject?, bool>? _onRestoreFocus;
 
         private float _savedTimeScale = 1f;
         private GameObject? _savedSelectedObject;
@@ -36,20 +37,23 @@ namespace MilkiDeliveryAccess.Demo.Systems
             LocalizationManager loc,
             AudioBeaconSystem audio,
             ModSettingsData settings,
-            Action onCategoryPersisted)
+            Action onCategoryPersisted,
+            Action<GameObject?, bool>? onRestoreFocus = null)
         {
             _speech = speech ?? throw new ArgumentNullException(nameof(speech));
             _loc = loc ?? throw new ArgumentNullException(nameof(loc));
             _audio = audio ?? throw new ArgumentNullException(nameof(audio));
             _settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _onCategoryPersisted = onCategoryPersisted ?? throw new ArgumentNullException(nameof(onCategoryPersisted));
+            _onRestoreFocus = onRestoreFocus;
 
-            _model = new WorldScannerModel(_settings.ScannerCategory, _settings.WrapMenus);
+            _model = new WorldScannerModel(_settings.ScannerCategory, _settings.WrapMenus, _settings.EffectiveAnnouncePositions);
         }
 
         public void SyncSettings()
         {
             _model.WrapNavigation = _settings.WrapMenus;
+            _model.AnnouncePositions = _settings.EffectiveAnnouncePositions;
             if (_model.ActiveCategory != _settings.ScannerCategory)
             {
                 _model.SetCategory(_settings.ScannerCategory);
@@ -75,13 +79,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
             Time.timeScale = 0f;
             IsOpen = true;
 
-            bool includePos = _settings.AnnounceRolesAndPositions && !_settings.ConciseSpeech;
-            string summary = _model.FormatAreaSummary(_loc);
-            string current = _model.FilteredEntries.Count > 0
-                ? _model.FormatCurrentAnnouncement(_loc, includePosition: includePos)
-                : string.Empty;
-
-            string msg = _loc.JoinSentences(summary, current);
+            _audio.PlayModCue(ModAudioCue.UiActivate);
+            string msg = _model.FormatOpenAnnouncement(_loc);
             _speech.Enqueue(msg, SpeechPriority.Interrupt);
             MilkiDeliveryAccessPlugin.LogDebug($"WorldScanner opened: category={_model.ActiveCategory}, filtered={_model.FilteredEntries.Count}, total={_model.AllEntries.Count}.");
             return true;
@@ -94,16 +93,16 @@ namespace MilkiDeliveryAccess.Demo.Systems
             IsOpen = false;
             Time.timeScale = _savedTimeScale;
 
-            if (EventSystem.current != null && _savedSelectedObject != null && _savedSelectedObject.activeInHierarchy)
-            {
-                EventSystem.current.SetSelectedGameObject(_savedSelectedObject);
-            }
+            var saved = _savedSelectedObject;
             _savedSelectedObject = null;
 
             if (announce)
             {
+                _audio.PlayModCue(ModAudioCue.UiClose);
                 _speech.Enqueue(_loc.T("screen.GameplayStopped.name"), SpeechPriority.Interrupt);
             }
+
+            _onRestoreFocus?.Invoke(saved, false);
             MilkiDeliveryAccessPlugin.LogDebug("WorldScanner closed.");
         }
 
@@ -125,6 +124,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
 
             _model.WrapNavigation = _settings.WrapMenus;
+            _model.AnnouncePositions = _settings.EffectiveAnnouncePositions;
 
             if (input.Cancel || input.WorldScannerF7)
             {
@@ -148,14 +148,14 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return true;
             }
 
-            if (input.Down || input.Right || input.Tab || input.Period)
+            if (input.Down || input.Right || input.Tab)
             {
                 var res = _model.NextItem(_loc);
                 EmitResult(res, worldNav);
                 return true;
             }
 
-            if (input.Up || input.Left || input.ShiftTab || input.Comma)
+            if (input.Up || input.Left || input.ShiftTab)
             {
                 var res = _model.PreviousItem(_loc);
                 EmitResult(res, worldNav);
@@ -165,14 +165,14 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (input.Home)
             {
                 var res = _model.FirstItem(_loc);
-                EmitResult(res, worldNav);
+                EmitResult(res, worldNav, playBoundaryIfNotMoved: true);
                 return true;
             }
 
             if (input.End)
             {
                 var res = _model.LastItem(_loc);
-                EmitResult(res, worldNav);
+                EmitResult(res, worldNav, playBoundaryIfNotMoved: true);
                 return true;
             }
 
@@ -214,11 +214,21 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
         }
 
-        private void EmitResult(ScannerMoveResult res, WorldNavigationController worldNav)
+        private void EmitResult(ScannerMoveResult res, WorldNavigationController worldNav, bool playBoundaryIfNotMoved = false)
         {
-            if (res.HitBoundary)
+            bool atBoundary = res.HitBoundary || (playBoundaryIfNotMoved && !res.Moved);
+            if (res.Wrapped)
+            {
+                _audio.PlayModCue(ModAudioCue.UiWrap);
+            }
+            else if (atBoundary)
             {
                 _audio.PlayModCue(ModAudioCue.UiBoundary);
+            }
+
+            if (atBoundary && !res.Moved && _model.FilteredEntries.Count > 0)
+            {
+                return;
             }
 
             if (res.Entry != null)

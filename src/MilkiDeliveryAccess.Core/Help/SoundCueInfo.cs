@@ -9,7 +9,10 @@ namespace MilkiDeliveryAccess.Core.Help
         BeaconTarget = 1,
         BeaconArrival = 2,
         UiBoundary = 3,
-        NotificationPing = 4
+        NotificationPing = 4,
+        UiWrap = 5,
+        UiActivate = 6,
+        UiClose = 7
     }
 
     /// <summary>
@@ -47,7 +50,7 @@ namespace MilkiDeliveryAccess.Core.Help
         }
 
         /// <summary>
-        /// Complete verified catalog of all 25 playable ESoundName cues in Milki Delivery Demo plus 4 mod audio beacon cues.
+        /// Complete verified catalog of all 25 playable ESoundName cues in Milki Delivery Demo plus 7 mod audio cues (32 total).
         /// </summary>
         public static IReadOnlyList<SoundCueInfo> AllCues { get; } = new[]
         {
@@ -80,11 +83,14 @@ namespace MilkiDeliveryAccess.Core.Help
             new SoundCueInfo("EndOfDay", 201, ModAudioCue.None, "cue.EndOfDay.name", "cue.EndOfDay.desc", "help.group.cues_gameplay", "EndOfDay_Jingle"),
             new SoundCueInfo("SceneTransition", 202, ModAudioCue.None, "cue.SceneTransition.name", "cue.SceneTransition.desc", "help.group.cues_gameplay", "TransitionScreens"),
 
-            // Mod Audio Beacon & Feedback Cues (4)
+            // Mod Audio Beacon & UI Feedback Cues (7)
             new SoundCueInfo("ModBeaconTarget", -1, ModAudioCue.BeaconTarget, "cue.ModBeaconTarget.name", "cue.ModBeaconTarget.desc", "help.group.cues_mod", "Synthesized"),
             new SoundCueInfo("ModBeaconArrival", -1, ModAudioCue.BeaconArrival, "cue.ModBeaconArrival.name", "cue.ModBeaconArrival.desc", "help.group.cues_mod", "Synthesized"),
             new SoundCueInfo("ModUiBoundary", -1, ModAudioCue.UiBoundary, "cue.ModUiBoundary.name", "cue.ModUiBoundary.desc", "help.group.cues_mod", "Synthesized"),
-            new SoundCueInfo("ModNotificationPing", -1, ModAudioCue.NotificationPing, "cue.ModNotificationPing.name", "cue.ModNotificationPing.desc", "help.group.cues_mod", "Synthesized")
+            new SoundCueInfo("ModNotificationPing", -1, ModAudioCue.NotificationPing, "cue.ModNotificationPing.name", "cue.ModNotificationPing.desc", "help.group.cues_mod", "Synthesized"),
+            new SoundCueInfo("ModUiWrap", -1, ModAudioCue.UiWrap, "cue.ModUiWrap.name", "cue.ModUiWrap.desc", "help.group.cues_mod", "Synthesized"),
+            new SoundCueInfo("ModUiActivate", -1, ModAudioCue.UiActivate, "cue.ModUiActivate.name", "cue.ModUiActivate.desc", "help.group.cues_mod", "Synthesized"),
+            new SoundCueInfo("ModUiClose", -1, ModAudioCue.UiClose, "cue.ModUiClose.name", "cue.ModUiClose.desc", "help.group.cues_mod", "Synthesized")
         };
     }
 }

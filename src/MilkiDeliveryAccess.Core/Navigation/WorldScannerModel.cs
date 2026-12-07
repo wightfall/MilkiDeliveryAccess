@@ -67,19 +67,22 @@ namespace MilkiDeliveryAccess.Core.Navigation
         public ScannerCategory Category { get; }
         public bool Moved { get; }
         public bool HitBoundary { get; }
+        public bool Wrapped { get; }
 
         public ScannerMoveResult(
             string announcement,
             ScannerEntry? entry,
             ScannerCategory category,
             bool moved,
-            bool hitBoundary)
+            bool hitBoundary,
+            bool wrapped = false)
         {
             Announcement = announcement ?? string.Empty;
             Entry = entry;
             Category = category;
             Moved = moved;
             HitBoundary = hitBoundary;
+            Wrapped = wrapped;
         }
     }
 
@@ -105,7 +108,9 @@ namespace MilkiDeliveryAccess.Core.Navigation
 
         public ScannerCategory ActiveCategory { get; private set; } = ScannerCategory.All;
         public bool WrapNavigation { get; set; } = true;
+        public bool AnnouncePositions { get; set; } = true;
         public bool LastHitBoundary { get; private set; }
+        public bool LastWrapped { get; private set; }
         public int CurrentIndex => _currentIndex;
         public IReadOnlyList<ScannerEntry> AllEntries => _allEntries;
         public IReadOnlyList<ScannerEntry> FilteredEntries => _filteredEntries;
@@ -114,12 +119,16 @@ namespace MilkiDeliveryAccess.Core.Navigation
                 ? _filteredEntries[_currentIndex]
                 : null;
 
-        public WorldScannerModel(ScannerCategory initialCategory = ScannerCategory.All, bool wrapNavigation = true)
+        public WorldScannerModel(
+            ScannerCategory initialCategory = ScannerCategory.All,
+            bool wrapNavigation = true,
+            bool announcePositions = true)
         {
             ActiveCategory = Enum.IsDefined(typeof(ScannerCategory), initialCategory)
                 ? initialCategory
                 : ScannerCategory.All;
             WrapNavigation = wrapNavigation;
+            AnnouncePositions = announcePositions;
         }
 
         /// <summary>
@@ -152,6 +161,7 @@ namespace MilkiDeliveryAccess.Core.Navigation
                 ? category
                 : ScannerCategory.All;
             LastHitBoundary = false;
+            LastWrapped = false;
             RebuildFilteredList(preferredId: null);
         }
 
@@ -164,6 +174,7 @@ namespace MilkiDeliveryAccess.Core.Navigation
             bool changed = ActiveCategory != normalized;
             ActiveCategory = normalized;
             LastHitBoundary = false;
+            LastWrapped = false;
             RebuildFilteredList(preferredId: null);
 
             return new ScannerMoveResult(
@@ -201,6 +212,7 @@ namespace MilkiDeliveryAccess.Core.Navigation
         public ScannerMoveResult FirstItem(LocalizationManager loc)
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
+            LastWrapped = false;
             if (_filteredEntries.Count == 0)
             {
                 LastHitBoundary = true;
@@ -226,6 +238,7 @@ namespace MilkiDeliveryAccess.Core.Navigation
         public ScannerMoveResult LastItem(LocalizationManager loc)
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
+            LastWrapped = false;
             if (_filteredEntries.Count == 0)
             {
                 LastHitBoundary = true;
@@ -250,22 +263,72 @@ namespace MilkiDeliveryAccess.Core.Navigation
         }
 
         /// <summary>
-        /// Produces a concise localized summary of all objects in the active category, highlighting the nearest object.
+        /// Produces a concise localized summary of all objects in the active category.
+        /// Uses singular phrasing for 1 object without a redundant "Nearest:" prefix,
+        /// and highlights the nearest object when multiple objects are present.
         /// </summary>
         public string FormatAreaSummary(LocalizationManager loc)
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
 
             string categoryName = GetCategoryName(ActiveCategory, loc);
-            if (_filteredEntries.Count == 0)
+            int count = _filteredEntries.Count;
+            if (count == 0)
             {
                 return FormatEmptyCategory(loc);
             }
 
+            if (count == 1)
+            {
+                string singleHeader = loc.T("scanner.summary_header_single", categoryName);
+                string singleDetail = FormatEntryAnnouncement(_filteredEntries[0], loc, includePosition: false);
+                return TextSanitizer.JoinSentences(loc.CurrentLanguage, singleHeader, singleDetail);
+            }
+
             ScannerEntry nearest = FindNearestEntry(_filteredEntries);
-            string header = loc.T("scanner.summary_header", categoryName, _filteredEntries.Count);
+            string header = loc.T("scanner.summary_header", categoryName, count);
             string nearestDetail = loc.T("scanner.summary_nearest", FormatEntryAnnouncement(nearest, loc, includePosition: false));
             return TextSanitizer.JoinSentences(loc.CurrentLanguage, header, nearestDetail);
+        }
+
+        /// <summary>
+        /// Produces the full announcement when opening the F7 World Scanner without ever repeating
+        /// a single object (or a current item that is already the nearest object) twice.
+        /// Respects <see cref="AnnouncePositions"/>.
+        /// </summary>
+        public string FormatOpenAnnouncement(LocalizationManager loc)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
+
+            int count = _filteredEntries.Count;
+            if (count == 0)
+            {
+                return FormatEmptyCategory(loc);
+            }
+
+            string categoryName = GetCategoryName(ActiveCategory, loc);
+            if (count == 1)
+            {
+                string singleHeader = loc.T("scanner.summary_header_single", categoryName);
+                string current = FormatCurrentAnnouncement(loc, includePosition: AnnouncePositions);
+                return TextSanitizer.JoinSentences(loc.CurrentLanguage, singleHeader, current);
+            }
+
+            ScannerEntry nearest = FindNearestEntry(_filteredEntries);
+            ScannerEntry? selected = CurrentEntry;
+            if (selected != null && string.Equals(nearest.Id, selected.Id, StringComparison.Ordinal))
+            {
+                string header = loc.T("scanner.summary_header", categoryName, count);
+                string nearestCurrent = loc.T(
+                    "scanner.summary_nearest",
+                    FormatEntryAnnouncement(selected, loc, _currentIndex, count, includePosition: AnnouncePositions));
+                return TextSanitizer.JoinSentences(loc.CurrentLanguage, header, nearestCurrent);
+            }
+
+            return TextSanitizer.JoinSentences(
+                loc.CurrentLanguage,
+                FormatAreaSummary(loc),
+                FormatCurrentAnnouncement(loc, includePosition: AnnouncePositions));
         }
 
         public string FormatCurrentAnnouncement(LocalizationManager loc, bool includePosition = true)
@@ -276,7 +339,12 @@ namespace MilkiDeliveryAccess.Core.Navigation
                 return FormatEmptyCategory(loc);
             }
 
-            return FormatEntryAnnouncement(_filteredEntries[_currentIndex], loc, _currentIndex, _filteredEntries.Count, includePosition);
+            return FormatEntryAnnouncement(
+                _filteredEntries[_currentIndex],
+                loc,
+                _currentIndex,
+                _filteredEntries.Count,
+                includePosition && AnnouncePositions);
         }
 
         public string FormatEntryAnnouncement(
@@ -327,7 +395,7 @@ namespace MilkiDeliveryAccess.Core.Navigation
                 parts.Add(loc.T("scanner.tag.quest"));
             }
 
-            if (includePosition && index >= 0 && total > 0)
+            if (includePosition && AnnouncePositions && index >= 0 && total > 0)
             {
                 parts.Add(loc.T("scanner.item_position", index + 1, total));
             }
@@ -365,11 +433,13 @@ namespace MilkiDeliveryAccess.Core.Navigation
             }
 
             int nextIdx = idx + delta;
+            bool wrapped = false;
             if (nextIdx < 0 || nextIdx >= count)
             {
                 if (!WrapNavigation)
                 {
                     LastHitBoundary = true;
+                    LastWrapped = false;
                     return new ScannerMoveResult(
                         FormatCategorySwitchedAnnouncement(loc),
                         CurrentEntry,
@@ -379,10 +449,12 @@ namespace MilkiDeliveryAccess.Core.Navigation
                 }
 
                 nextIdx = ((nextIdx % count) + count) % count;
+                wrapped = count > 1;
             }
 
             ActiveCategory = AllCategories[nextIdx];
             LastHitBoundary = false;
+            LastWrapped = wrapped;
             RebuildFilteredList(preferredId: null);
 
             return new ScannerMoveResult(
@@ -390,7 +462,8 @@ namespace MilkiDeliveryAccess.Core.Navigation
                 CurrentEntry,
                 ActiveCategory,
                 moved: true,
-                hitBoundary: false);
+                hitBoundary: false,
+                wrapped: wrapped);
         }
 
         private ScannerMoveResult StepItem(int delta, LocalizationManager loc)
@@ -399,6 +472,7 @@ namespace MilkiDeliveryAccess.Core.Navigation
             if (count == 0)
             {
                 LastHitBoundary = true;
+                LastWrapped = false;
                 return new ScannerMoveResult(
                     FormatEmptyCategory(loc),
                     null,
@@ -411,6 +485,7 @@ namespace MilkiDeliveryAccess.Core.Navigation
             {
                 _currentIndex = delta >= 0 ? 0 : count - 1;
                 LastHitBoundary = false;
+                LastWrapped = false;
                 return new ScannerMoveResult(
                     FormatCurrentAnnouncement(loc),
                     CurrentEntry,
@@ -420,11 +495,13 @@ namespace MilkiDeliveryAccess.Core.Navigation
             }
 
             int nextIdx = _currentIndex + delta;
+            bool wrapped = false;
             if (nextIdx < 0 || nextIdx >= count)
             {
                 if (!WrapNavigation)
                 {
                     LastHitBoundary = true;
+                    LastWrapped = false;
                     return new ScannerMoveResult(
                         FormatCurrentAnnouncement(loc),
                         CurrentEntry,
@@ -434,16 +511,19 @@ namespace MilkiDeliveryAccess.Core.Navigation
                 }
 
                 nextIdx = ((nextIdx % count) + count) % count;
+                wrapped = count > 1;
             }
 
             _currentIndex = nextIdx;
             LastHitBoundary = false;
+            LastWrapped = wrapped;
             return new ScannerMoveResult(
                 FormatCurrentAnnouncement(loc),
                 CurrentEntry,
                 ActiveCategory,
                 moved: true,
-                hitBoundary: false);
+                hitBoundary: false,
+                wrapped: wrapped);
         }
 
         private void RebuildFilteredList(string? preferredId)
@@ -482,16 +562,19 @@ namespace MilkiDeliveryAccess.Core.Navigation
         private string FormatCategorySwitchedAnnouncement(LocalizationManager loc)
         {
             string categoryName = GetCategoryName(ActiveCategory, loc);
-            if (_filteredEntries.Count == 0)
+            int count = _filteredEntries.Count;
+            if (count == 0)
             {
                 return FormatEmptyCategory(loc);
             }
 
-            string header = loc.T("scanner.category_header", categoryName, _filteredEntries.Count);
+            string header = count == 1
+                ? loc.T("scanner.category_header_single", categoryName)
+                : loc.T("scanner.category_header", categoryName, count);
             return TextSanitizer.JoinSentences(
                 loc.CurrentLanguage,
                 header,
-                FormatCurrentAnnouncement(loc, includePosition: true));
+                FormatCurrentAnnouncement(loc, includePosition: AnnouncePositions));
         }
 
         private string FormatEmptyCategory(LocalizationManager loc)

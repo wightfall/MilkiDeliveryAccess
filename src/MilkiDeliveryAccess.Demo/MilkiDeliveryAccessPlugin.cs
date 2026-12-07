@@ -16,6 +16,7 @@ using MilkiDeliveryAccess.Demo.Input;
 using MilkiDeliveryAccess.Demo.Patches;
 using MilkiDeliveryAccess.Demo.Systems;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 
 namespace MilkiDeliveryAccess.Demo
@@ -31,6 +32,7 @@ namespace MilkiDeliveryAccess.Demo
         internal ModSettingsData Settings { get; private set; } = null!;
         internal AudioBeaconSystem? Audio { get; private set; }
         internal FocusManager? FocusManager { get; private set; }
+        internal MessageBufferController? MessageBuffer { get; private set; }
 
         private Harmony? _harmony;
         private ModConfigStore _configStore = null!;
@@ -43,6 +45,7 @@ namespace MilkiDeliveryAccess.Demo
         private MapNavigator _mapNav = null!;
         private FarmShopInventoryController _fsi = null!;
         private MenuAccessibilityController _menuCtrl = null!;
+        private DebugCommandRunner _debugRunner = null!;
 
         private ScreenId _lastScreen = ScreenId.Unknown;
         private int _lastGameLanguageIndex = -1;
@@ -76,7 +79,7 @@ namespace MilkiDeliveryAccess.Demo
             Instance = this;
             Log = Logger;
 
-            // 1. Bind & load all 27 ModSettingsData entries from BepInEx config
+            // 1. Bind & load all 39 ModSettingsData entries from BepInEx config
             _configStore = new ModConfigStore(Config);
             Settings = _configStore.Load();
 
@@ -99,12 +102,13 @@ namespace MilkiDeliveryAccess.Demo
             Settings.Language = Loc.CurrentLanguage;
             Speech.LanguageCode = Loc.CurrentLanguage;
             Loc.LanguageChanged += OnLanguageChanged;
-            Logger.LogInfo($"Localization ready: current='{Loc.CurrentLanguage}', externalFiles={loadedLocales}, gameCatalogCount={Loc.GetGameCatalogCount(Loc.CurrentLanguage)}.");
+            Logger.LogInfo($"Localization ready: current='{Loc.CurrentLanguage}', externalFiles={loadedLocales}, activeGameTranslations={Loc.GetGameCatalogCount(Loc.CurrentLanguage)}.");
 
             // 4. Audio Beacon + Accessibility Controllers
             Audio = new AudioBeaconSystem(gameObject, Settings);
             _input = new ModInput();
             _screenDetector = new ScreenDetector();
+            FocusManager = new FocusManager(Speech, Loc, Audio, Settings);
 
             _helpBrowser = new HelpBrowserController(
                 Speech,
@@ -115,23 +119,24 @@ namespace MilkiDeliveryAccess.Demo
                 {
                     Settings.Language = code;
                     _configStore.Save(Settings);
-                });
+                },
+                HandleOverlayClosedFocus);
 
             _modSettings = new ModSettingsController(
                 Speech,
                 Loc,
                 Audio,
                 Settings,
-                OnSettingsChangedFromMenu);
+                OnSettingsChangedFromMenu,
+                HandleOverlayClosedFocus);
 
             _worldScanner = new WorldScannerController(
                 Speech,
                 Loc,
                 Audio,
                 Settings,
-                () => _configStore.Save(Settings));
-
-            FocusManager = new FocusManager(Speech, Loc, Audio, Settings);
+                () => _configStore.Save(Settings),
+                HandleOverlayClosedFocus);
 
             _worldNav = new WorldNavigationController(
                 Speech,
@@ -143,6 +148,8 @@ namespace MilkiDeliveryAccess.Demo
             _mapNav = new MapNavigator(Speech, Loc, Audio, Settings);
             _fsi = new FarmShopInventoryController(Speech, Loc, Audio, Settings);
             _menuCtrl = new MenuAccessibilityController(Speech, Loc, Audio, Settings, _mapNav, _fsi);
+            MessageBuffer = new MessageBufferController(Speech, Loc, Audio, Settings);
+            _debugRunner = new DebugCommandRunner(this, pluginDir);
 
             // 5. Apply Harmony patch groups with isolated try/catch guards
             _harmony = new Harmony(ModInfo.DemoPluginGuid);
@@ -185,15 +192,27 @@ namespace MilkiDeliveryAccess.Demo
             LogDebug($"LanguageChanged -> '{newCode}'");
         }
 
-        private void OnSettingsChangedFromMenu(ModSettingsData settings)
+        private void HandleOverlayClosedFocus(GameObject? savedSelection, bool announce)
+        {
+            if (IsAnyModOverlayOpen)
+            {
+                return;
+            }
+
+            ScreenId underlying = _screenDetector.Detect(false, false, false);
+            FocusManager?.RestoreAfterOverlayClose(savedSelection, underlying, announce);
+        }
+
+        private void OnSettingsChangedFromMenu(ModSettingsData settings, string? changedId, string? changedValue)
         {
             if (Speech != null)
             {
                 Speech.LanguageCode = Loc.CurrentLanguage;
             }
-            _configStore.Save(settings);
+
             _helpBrowser?.SyncSettings();
             _worldScanner?.SyncSettings();
+            MessageBuffer?.SyncSettings();
 
             if (settings.AutoEnableAutoClickAnimals && SaveManager.IsSaveLoaded && !SettingsData.IsAutoClickAnimals)
             {
@@ -201,7 +220,14 @@ namespace MilkiDeliveryAccess.Demo
                 SaveManager.SaveSettings();
             }
 
-            LogDebug($"ModSettings saved (Lang='{settings.Language}', Wrap={settings.WrapMenus}, ShiftTab={settings.EnableShiftTabNavigation}, MasterVol={ModSettingsData.ToPercent(settings.MasterCueVolume)}%, Debug={settings.DebugLogging}).");
+            bool isReset = string.Equals(changedId, "reset_defaults", StringComparison.Ordinal);
+            bool saved = _configStore.Save(settings);
+            if (saved || isReset)
+            {
+                string label = !string.IsNullOrEmpty(changedId) ? changedId! : "settings";
+                string val = changedValue ?? (isReset ? "defaults" : string.Empty);
+                LogDebug($"ModSettings saved: {label} = {val}");
+            }
         }
 
         private void ApplyPatchGroup(Type patchType, string groupName)
@@ -223,7 +249,14 @@ namespace MilkiDeliveryAccess.Demo
             ScreenDetector.IsSaveResetOpen = false;
             ScreenDetector.IsFarmResultsOpen = false;
             ScreenDetector.IsFarmResultsClosing = false;
+            _modSettings?.Close(announce: false);
+            _helpBrowser?.CloseIfOpen(announce: false);
             _worldScanner?.Close(announce: false);
+            if (scene.name == SceneTransitionManager.SCENE_MENU_MAIN)
+            {
+                MessageBuffer?.Clear(resetActiveCategory: true);
+                GameplayPatches.ResetSessionFlags();
+            }
             FocusManager?.OnSceneReset();
             _lastScreen = ScreenId.Unknown;
 
@@ -264,18 +297,26 @@ namespace MilkiDeliveryAccess.Demo
 
         private void OnApplicationFocus(bool hasFocus)
         {
+            _input?.OnFocusChanged(hasFocus);
+
             if (!hasFocus)
             {
-                _input?.Clear();
                 Audio?.StopAll();
                 LogDebug("Application lost focus (Alt-Tab / Steam Overlay) — paused mod input and beacon.");
             }
             else
             {
-                _input?.Clear();
                 // Upgrade fallback speech engine to UIA/NVDA as soon as Unity's HWND gains focus
                 // so the very first spoken popup never starts on OneCore and gets cut off later.
                 Speech?.RefreshBackend(onlyIfUnavailableOrFallback: true);
+                if (EventSystem.current != null)
+                {
+                    EventSystem.current.sendNavigationEvents = false;
+                }
+                if (!IsAnyModOverlayOpen && _screenDetector != null)
+                {
+                    FocusManager?.HealCurrentScreenFocus(_screenDetector.Detect(false, false, false));
+                }
                 LogDebug("Application regained focus.");
             }
         }
@@ -326,6 +367,10 @@ namespace MilkiDeliveryAccess.Demo
             if (!Application.isFocused)
             {
                 _input.Clear();
+                if (Settings.EnableDebugCommands && _debugRunner != null)
+                {
+                    _debugRunner.Update(_screenDetector.Detect(IsHelpBrowserOpen, IsModSettingsOpen, IsWorldScannerOpen));
+                }
                 return;
             }
 
@@ -340,8 +385,9 @@ namespace MilkiDeliveryAccess.Demo
             _input.Poll(Settings.EnableShiftTabNavigation);
 
             ScreenId currentScreen = _screenDetector.Detect(IsHelpBrowserOpen, IsModSettingsOpen, IsWorldScannerOpen);
+            _debugRunner.Update(currentScreen);
 
-            // 1. Global screen-reader hotkeys (Ctrl, F4, F5, F2, F3, Shift+F1, F1)
+            // 1. Global screen-reader hotkeys (Ctrl, F4, F5, F2, Shift+F1, F1)
             if (_helpBrowser.HandleGlobalHotkeys(
                 _input,
                 currentScreen,
@@ -387,6 +433,12 @@ namespace MilkiDeliveryAccess.Demo
                 }
             }
 
+            // 3b. Opt-in debug hotkeys (F9 status, Shift+F9 audit_cues; strictly disabled unless EnableDebugCommands == true)
+            if (_debugRunner.TryHandleHotkey(_input, currentScreen))
+            {
+                return;
+            }
+
             // 4. Active mod overlay modal input routing
             if (_helpBrowser.HandleBrowserInput(_input))
             {
@@ -401,15 +453,18 @@ namespace MilkiDeliveryAccess.Demo
                 return;
             }
 
-            // Re-detect in case an overlay just closed
-            currentScreen = _screenDetector.Detect(IsHelpBrowserOpen, IsModSettingsOpen, IsWorldScannerOpen);
-
             // 5. Screen transition announcements & focus setup
             if (currentScreen != _lastScreen)
             {
                 ScreenId prev = _lastScreen;
                 _lastScreen = currentScreen;
                 OnScreenTransition(prev, currentScreen);
+            }
+
+            // 5b. Gameplay-only categorized message buffer review (, / . / [ / ] + Shift + Controller Right Stick)
+            if (MessageBuffer != null && MessageBuffer.HandleInput(_input, currentScreen))
+            {
+                return;
             }
 
             // 6. Route input to active game screen controller
@@ -493,6 +548,53 @@ namespace MilkiDeliveryAccess.Demo
                 _menuCtrl.OnScreenChanged(current);
                 FocusManager?.OnScreenChanged(current);
             }
+        }
+
+        internal void RecordGameplayMessage(BufferCategory category, string? text)
+        {
+            MessageBuffer?.Record(category, text);
+        }
+
+        internal void SimulateFocusForDebug(bool hasFocus)
+        {
+            OnApplicationFocus(hasFocus);
+        }
+
+        internal void CloseAllModOverlaysForDebug()
+        {
+            _helpBrowser?.CloseIfOpen(announce: false);
+            _modSettings?.Close(announce: false);
+            _worldScanner?.Close(announce: false);
+        }
+
+        internal void ApplyExternalSettingChangeForDebug(string settingId, string value)
+        {
+            if (Speech != null)
+            {
+                Speech.LanguageCode = Loc.CurrentLanguage;
+            }
+            _helpBrowser?.SyncSettings();
+            _worldScanner?.SyncSettings();
+            MessageBuffer?.SyncSettings();
+
+            if (Settings.AutoEnableAutoClickAnimals && SaveManager.IsSaveLoaded && !SettingsData.IsAutoClickAnimals)
+            {
+                SettingsData.SetIsAutoClickAnimals(true);
+                SaveManager.SaveSettings();
+            }
+
+            _configStore.Save(Settings);
+            LogDebug($"ModSettings saved: {settingId} = {value}");
+        }
+
+        internal bool QueueSyntheticKeyForDebug(string keyName)
+        {
+            return _input != null && _input.QueueSyntheticKey(keyName);
+        }
+
+        internal bool QueueSyntheticPadForDebug(string actionName)
+        {
+            return _input != null && _input.QueueSyntheticPad(actionName);
         }
 
         internal void SpeakModKey(string key, SpeechPriority priority = SpeechPriority.Interrupt, params object[] args)

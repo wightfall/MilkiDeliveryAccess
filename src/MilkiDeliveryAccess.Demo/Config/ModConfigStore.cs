@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using BepInEx.Configuration;
 using MilkiDeliveryAccess.Core.Navigation;
 using MilkiDeliveryAccess.Core.Settings;
+using UnityEngine;
 
 namespace MilkiDeliveryAccess.Demo.Config
 {
@@ -12,7 +15,13 @@ namespace MilkiDeliveryAccess.Demo.Config
     {
         public static int StepIndex(int current, int delta, int count, bool wrap, out bool hitBoundary)
         {
+            return StepIndex(current, delta, count, wrap, out hitBoundary, out _);
+        }
+
+        public static int StepIndex(int current, int delta, int count, bool wrap, out bool hitBoundary, out bool wrapped)
+        {
             hitBoundary = false;
+            wrapped = false;
             if (count <= 0)
             {
                 hitBoundary = true;
@@ -26,21 +35,31 @@ namespace MilkiDeliveryAccess.Demo.Config
 
             if (count == 1)
             {
-                hitBoundary = true;
+                hitBoundary = !wrap;
                 return 0;
             }
 
             int next = current + delta;
             if (next < 0)
             {
+                if (wrap)
+                {
+                    wrapped = true;
+                    return count - 1;
+                }
                 hitBoundary = true;
-                return wrap ? count - 1 : 0;
+                return 0;
             }
 
             if (next >= count)
             {
+                if (wrap)
+                {
+                    wrapped = true;
+                    return 0;
+                }
                 hitBoundary = true;
-                return wrap ? 0 : count - 1;
+                return count - 1;
             }
 
             return next;
@@ -48,34 +67,40 @@ namespace MilkiDeliveryAccess.Demo.Config
     }
 
     /// <summary>
-    /// Binds all 27 <see cref="ModSettingsData"/> properties to BepInEx <see cref="ConfigFile"/>
-    /// with instant persistence on any change or reset-to-defaults.
+    /// Binds all 39 <see cref="ModSettingsData"/> properties to BepInEx <see cref="ConfigFile"/>
+    /// with single-write dirty-checked persistence and automatic legacy key migration.
     /// </summary>
     internal sealed class ModConfigStore
     {
         private readonly ConfigFile _config;
 
-        // Group 1 — General & Speech
+        // Group 1 — General & Speech (17 entries)
         private readonly ConfigEntry<string> _language;
         private readonly ConfigEntry<bool> _interruptOnNavigation;
         private readonly ConfigEntry<bool> _announceSoundCuePreview;
         private readonly ConfigEntry<bool> _autoReadTooltips;
         private readonly ConfigEntry<bool> _autoReadScreenTransitions;
-        private readonly ConfigEntry<bool> _announceRolesAndPositions;
+        private readonly ConfigEntry<bool> _announceRoles;
+        private readonly ConfigEntry<bool> _announcePositions;
+        private readonly ConfigEntry<bool> _announceModDescriptions;
+        private readonly ConfigEntry<bool> _announceModHints;
+        private readonly ConfigEntry<bool> _announceGameDescriptions;
         private readonly ConfigEntry<bool> _announceTravelMilestones;
         private readonly ConfigEntry<int> _travelMilestoneMeters;
         private readonly ConfigEntry<bool> _autoEnableAutoClickAnimals;
         private readonly ConfigEntry<bool> _conciseSpeech;
         private readonly ConfigEntry<bool> _enableShiftTabNavigation;
         private readonly ConfigEntry<bool> _debugLogging;
+        private readonly ConfigEntry<bool> _enableDebugCommands;
 
-        // Group 2 — Menus, Wrapping & World Scanner
+        // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (5 entries)
         private readonly ConfigEntry<bool> _wrapMenus;
         private readonly ConfigEntry<bool> _scannerEnabled;
         private readonly ConfigEntry<string> _scannerCategory;
         private readonly ConfigEntry<bool> _autoAnnouncePassingObjects;
+        private readonly ConfigEntry<bool> _bufferEnabled;
 
-        // Group 3 — Audio & Sound Cue Volumes
+        // Group 3 — Audio & Sound Cue Volumes (17 entries)
         private readonly ConfigEntry<float> _masterCueVolume;
         private readonly ConfigEntry<bool> _beaconEnabled;
         private readonly ConfigEntry<bool> _beaconTargetEnabled;
@@ -84,6 +109,12 @@ namespace MilkiDeliveryAccess.Demo.Config
         private readonly ConfigEntry<float> _beaconArrivalVolume;
         private readonly ConfigEntry<bool> _uiBoundaryEnabled;
         private readonly ConfigEntry<float> _uiBoundaryVolume;
+        private readonly ConfigEntry<bool> _uiWrapEnabled;
+        private readonly ConfigEntry<float> _uiWrapVolume;
+        private readonly ConfigEntry<bool> _uiActivateEnabled;
+        private readonly ConfigEntry<float> _uiActivateVolume;
+        private readonly ConfigEntry<bool> _uiCloseEnabled;
+        private readonly ConfigEntry<float> _uiCloseVolume;
         private readonly ConfigEntry<bool> _notificationPingEnabled;
         private readonly ConfigEntry<float> _notificationPingVolume;
         private readonly ConfigEntry<float> _gameCuePreviewVolume;
@@ -94,38 +125,79 @@ namespace MilkiDeliveryAccess.Demo.Config
             var defaults = ModSettingsData.CreateDefaults();
             var volRange = new AcceptableValueRange<float>(0f, 1f);
 
-            // Group 1 — General & Speech
-            _language = config.Bind("General", "Language", defaults.Language, "Mod and screen reader language code (en, th, or external locale code).");
-            _interruptOnNavigation = config.Bind("Speech", "InterruptOnNavigation", defaults.InterruptOnNavigation, "Interrupt previous speech immediately when navigating menus or targets.");
-            _announceSoundCuePreview = config.Bind("Speech", "AnnounceSoundCuePreview", defaults.AnnounceSoundCuePreview, "Announce 'Playing sound cue' when previewing cues in Shift+F1 (turn off to hear only the sound).");
-            _autoReadTooltips = config.Bind("Speech", "AutoReadTooltips", defaults.AutoReadTooltips, "Automatically speak hover tooltips when activated.");
-            _autoReadScreenTransitions = config.Bind("Speech", "AutoReadScreenTransitions", defaults.AutoReadScreenTransitions, "Automatically announce screen titles on screen transitions.");
-            _announceRolesAndPositions = config.Bind("Speech", "AnnounceRolesAndPositions", defaults.AnnounceRolesAndPositions, "Include control roles and list positions (e.g. '1 of 5') in announcements.");
-            _announceTravelMilestones = config.Bind("Gameplay", "AnnounceTravelMilestones", defaults.AnnounceTravelMilestones, "Announce remaining distance periodically while biking.");
-            _travelMilestoneMeters = config.Bind("Gameplay", "TravelMilestoneMeters", defaults.TravelMilestoneMeters, new ConfigDescription("Distance interval in meters for travel progress announcements (25, 50, or 100).", new AcceptableValueList<int>(25, 50, 100)));
-            _autoEnableAutoClickAnimals = config.Bind("Gameplay", "AutoEnableAutoClickAnimals", defaults.AutoEnableAutoClickAnimals, "Automatically enable the game's built-in Auto Click Animals accessibility toggle if off.");
-            _conciseSpeech = config.Bind("Speech", "ConciseSpeech", defaults.ConciseSpeech, "Shorten menu announcements by omitting extra descriptions and hints.");
-            _enableShiftTabNavigation = config.Bind("Input", "EnableShiftTabNavigation", defaults.EnableShiftTabNavigation, "Allow Shift+Tab for backward focus cycling. Off by default to avoid conflicting with Steam Overlay.");
-            _debugLogging = config.Bind("Diagnostics", "DebugLogging", defaults.DebugLogging, "Write verbose runtime tracing into BepInEx/LogOutput.log for troubleshooting.");
+            bool? legacyRolesAndPos = TryReadLegacyRolesAndPositions(
+                config.ConfigFilePath,
+                out bool hasRolesKey,
+                out bool hasPositionsKey);
 
-            // Group 2 — Menus, Wrapping & World Scanner
-            _wrapMenus = config.Bind("Navigation", "WrapMenus", defaults.WrapMenus, "Wrap from the end back to the start in menus, lists, tabs, Help Browser, Mod Settings, and World Scanner.");
-            _scannerEnabled = config.Bind("Scanner", "ScannerEnabled", defaults.ScannerEnabled, "Enable the F7 World Scanner and quick target cycling.");
-            _scannerCategory = config.Bind("Scanner", "ScannerCategory", defaults.ScannerCategory.ToString(), "Default category filter for the World Scanner (All, NpcAndDelivery, Resources, ShopAndStations, TravelAndExits).");
-            _autoAnnouncePassingObjects = config.Bind("Scanner", "AutoAnnouncePassingObjects", defaults.AutoAnnouncePassingObjects, "Automatically announce passing objects while riding manually.");
+            bool prevSaveOnSet = config.SaveOnConfigSet;
+            config.SaveOnConfigSet = false;
+            try
+            {
+                // Group 1 — General & Speech (16 entries)
+                _language = config.Bind("General", "Language", defaults.Language, "Mod and screen reader language code (en, th, or external locale code).");
+                _interruptOnNavigation = config.Bind("Speech", "InterruptOnNavigation", defaults.InterruptOnNavigation, "Interrupt previous speech immediately when navigating menus or targets.");
+                _announceSoundCuePreview = config.Bind("Speech", "AnnounceSoundCuePreview", defaults.AnnounceSoundCuePreview, "Announce 'Playing sound cue' when previewing cues in Shift+F1 (turn off to hear only the sound).");
+                _autoReadTooltips = config.Bind("Speech", "AutoReadTooltips", defaults.AutoReadTooltips, "Automatically speak hover tooltips when activated.");
+                _autoReadScreenTransitions = config.Bind("Speech", "AutoReadScreenTransitions", defaults.AutoReadScreenTransitions, "Automatically announce screen titles on screen transitions.");
+                _announceRoles = config.Bind("Speech", "AnnounceRoles", defaults.AnnounceRoles, "Include control role words (e.g. 'button', 'toggle', 'dropdown', 'tab') in announcements.");
+                _announcePositions = config.Bind("Speech", "AnnouncePositions", defaults.AnnouncePositions, "Include list positions and counts (e.g. '1 of 5', 'Target 1 of 4') in announcements.");
+                _announceModDescriptions = config.Bind("Speech", "AnnounceModDescriptions", defaults.AnnounceModDescriptions, "Include mod setting and key/cue descriptions inside F6 Mod Settings and Shift+F1 Help Browser.");
+                _announceModHints = config.Bind("Speech", "AnnounceModHints", defaults.AnnounceModHints, "Include extra navigation and usage hints inside F6 Mod Settings and Shift+F1 Help Browser.");
+                _announceGameDescriptions = config.Bind("Speech", "AnnounceGameDescriptions", defaults.AnnounceGameDescriptions, "Include in-game item, upgrade, shop, quest, cow food, and interaction descriptions.");
+                _announceTravelMilestones = config.Bind("Gameplay", "AnnounceTravelMilestones", defaults.AnnounceTravelMilestones, "Announce remaining distance periodically while biking.");
+                _travelMilestoneMeters = config.Bind("Gameplay", "TravelMilestoneMeters", defaults.TravelMilestoneMeters, new ConfigDescription("Distance interval in meters for travel progress announcements (25, 50, or 100).", new AcceptableValueList<int>(25, 50, 100)));
+                _autoEnableAutoClickAnimals = config.Bind("Gameplay", "AutoEnableAutoClickAnimals", defaults.AutoEnableAutoClickAnimals, "Automatically enable the game's built-in Auto Click Animals accessibility toggle if off.");
+                _conciseSpeech = config.Bind("Speech", "ConciseSpeech", defaults.ConciseSpeech, "Shorten menu announcements by omitting extra descriptions and hints.");
+                _enableShiftTabNavigation = config.Bind("Input", "EnableShiftTabNavigation", defaults.EnableShiftTabNavigation, "Allow Shift+Tab for backward focus cycling. Off by default to avoid conflicting with Steam Overlay.");
+                _debugLogging = config.Bind("Diagnostics", "DebugLogging", defaults.DebugLogging, "Write verbose runtime tracing into BepInEx/LogOutput.log for troubleshooting.");
+                _enableDebugCommands = config.Bind("Diagnostics", "EnableDebugCommands", defaults.EnableDebugCommands, "Enable opt-in debug test commands (F9 status, Shift+F9 cue audit, and debug_commands.txt runner).");
 
-            // Group 3 — Audio & Sound Cue Volumes
-            _masterCueVolume = config.Bind("AudioBeacon", "MasterCueVolume", defaults.MasterCueVolume, new ConfigDescription("Master volume multiplier for all mod sound cues (0.0 to 1.0).", volRange));
-            _beaconEnabled = config.Bind("AudioBeacon", "BeaconEnabled", defaults.BeaconEnabled, "Enable procedural stereo audio beacon pulses and arrival chimes.");
-            _beaconTargetEnabled = config.Bind("AudioBeacon", "BeaconTargetEnabled", defaults.BeaconTargetEnabled, "Enable directional stereo audio beacon pulses.");
-            _beaconTargetVolume = config.Bind("AudioBeacon", "BeaconTargetVolume", defaults.BeaconTargetVolume, new ConfigDescription("Volume for directional stereo audio beacon pulses (0.0 to 1.0).", volRange));
-            _beaconArrivalEnabled = config.Bind("AudioBeacon", "BeaconArrivalEnabled", defaults.BeaconArrivalEnabled, "Enable arrival chime when reaching the selected target.");
-            _beaconArrivalVolume = config.Bind("AudioBeacon", "BeaconArrivalVolume", defaults.BeaconArrivalVolume, new ConfigDescription("Volume for target arrival chime (0.0 to 1.0).", volRange));
-            _uiBoundaryEnabled = config.Bind("AudioBeacon", "UiBoundaryEnabled", defaults.UiBoundaryEnabled, "Enable subtle tick sound when hitting the start or end of a list.");
-            _uiBoundaryVolume = config.Bind("AudioBeacon", "UiBoundaryVolume", defaults.UiBoundaryVolume, new ConfigDescription("Volume for list boundary tick cue (0.0 to 1.0).", volRange));
-            _notificationPingEnabled = config.Bind("AudioBeacon", "NotificationPingEnabled", defaults.NotificationPingEnabled, "Enable gentle notification ping for quests and alerts.");
-            _notificationPingVolume = config.Bind("AudioBeacon", "NotificationPingVolume", defaults.NotificationPingVolume, new ConfigDescription("Volume for notification ping cue (0.0 to 1.0).", volRange));
-            _gameCuePreviewVolume = config.Bind("AudioBeacon", "GameCuePreviewVolume", defaults.GameCuePreviewVolume, new ConfigDescription("Volume for previewing game sound cues in Shift+F1 (0.0 to 1.0).", volRange));
+                // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (5 entries)
+                _wrapMenus = config.Bind("Navigation", "WrapMenus", defaults.WrapMenus, "Wrap from the end back to the start in menus, lists, tabs, Help Browser, Mod Settings, and World Scanner.");
+                _scannerEnabled = config.Bind("Scanner", "ScannerEnabled", defaults.ScannerEnabled, "Enable the F7 World Scanner and quick target cycling.");
+                _scannerCategory = config.Bind("Scanner", "ScannerCategory", defaults.ScannerCategory.ToString(), "Default category filter for the World Scanner (All, NpcAndDelivery, Resources, ShopAndStations, TravelAndExits).");
+                _autoAnnouncePassingObjects = config.Bind("Scanner", "AutoAnnouncePassingObjects", defaults.AutoAnnouncePassingObjects, "Automatically announce passing objects while riding manually.");
+                _bufferEnabled = config.Bind("Buffer", "BufferEnabled", defaults.BufferEnabled, "Enable the gameplay-only categorized Message Buffer and its review hotkeys.");
+
+                // Group 3 — Audio & Sound Cue Volumes (17 entries)
+                _masterCueVolume = config.Bind("AudioBeacon", "MasterCueVolume", defaults.MasterCueVolume, new ConfigDescription("Master volume multiplier for all mod sound cues (0.0 to 1.0).", volRange));
+                _beaconEnabled = config.Bind("AudioBeacon", "BeaconEnabled", defaults.BeaconEnabled, "Enable procedural stereo audio beacon pulses and arrival chimes.");
+                _beaconTargetEnabled = config.Bind("AudioBeacon", "BeaconTargetEnabled", defaults.BeaconTargetEnabled, "Enable directional stereo audio beacon pulses.");
+                _beaconTargetVolume = config.Bind("AudioBeacon", "BeaconTargetVolume", defaults.BeaconTargetVolume, new ConfigDescription("Volume for directional stereo audio beacon pulses (0.0 to 1.0).", volRange));
+                _beaconArrivalEnabled = config.Bind("AudioBeacon", "BeaconArrivalEnabled", defaults.BeaconArrivalEnabled, "Enable arrival chime when reaching the selected target.");
+                _beaconArrivalVolume = config.Bind("AudioBeacon", "BeaconArrivalVolume", defaults.BeaconArrivalVolume, new ConfigDescription("Volume for target arrival chime (0.0 to 1.0).", volRange));
+                _uiBoundaryEnabled = config.Bind("AudioBeacon", "UiBoundaryEnabled", defaults.UiBoundaryEnabled, "Enable tick sound when hitting the start or end of a non-wrapping list.");
+                _uiBoundaryVolume = config.Bind("AudioBeacon", "UiBoundaryVolume", defaults.UiBoundaryVolume, new ConfigDescription("Volume for list boundary tick cue (0.0 to 1.0).", volRange));
+                _uiWrapEnabled = config.Bind("AudioBeacon", "UiWrapEnabled", defaults.UiWrapEnabled, "Enable loop chime when wrapping from end to start or start to end of a list.");
+                _uiWrapVolume = config.Bind("AudioBeacon", "UiWrapVolume", defaults.UiWrapVolume, new ConfigDescription("Volume for list wrap chime cue (0.0 to 1.0).", volRange));
+                _uiActivateEnabled = config.Bind("AudioBeacon", "UiActivateEnabled", defaults.UiActivateEnabled, "Enable fallback confirmation chirp when activating a control with no game SFX.");
+                _uiActivateVolume = config.Bind("AudioBeacon", "UiActivateVolume", defaults.UiActivateVolume, new ConfigDescription("Volume for UI activate chirp cue (0.0 to 1.0).", volRange));
+                _uiCloseEnabled = config.Bind("AudioBeacon", "UiCloseEnabled", defaults.UiCloseEnabled, "Enable fallback close chime when closing a menu or overlay with no game SFX.");
+                _uiCloseVolume = config.Bind("AudioBeacon", "UiCloseVolume", defaults.UiCloseVolume, new ConfigDescription("Volume for UI close chime cue (0.0 to 1.0).", volRange));
+                _notificationPingEnabled = config.Bind("AudioBeacon", "NotificationPingEnabled", defaults.NotificationPingEnabled, "Enable gentle notification ping for quests and alerts.");
+                _notificationPingVolume = config.Bind("AudioBeacon", "NotificationPingVolume", defaults.NotificationPingVolume, new ConfigDescription("Volume for notification ping cue (0.0 to 1.0).", volRange));
+                _gameCuePreviewVolume = config.Bind("AudioBeacon", "GameCuePreviewVolume", defaults.GameCuePreviewVolume, new ConfigDescription("Volume for previewing game sound cues in Shift+F1 (0.0 to 1.0).", volRange));
+
+                // Migrate legacy v1.1 AnnounceRolesAndPositions setting if present on disk and new split keys were absent.
+                if (legacyRolesAndPos.HasValue)
+                {
+                    if (!hasRolesKey)
+                    {
+                        _announceRoles.Value = legacyRolesAndPos.Value;
+                    }
+                    if (!hasPositionsKey)
+                    {
+                        _announcePositions.Value = legacyRolesAndPos.Value;
+                    }
+                }
+
+                config.Save();
+            }
+            finally
+            {
+                config.SaveOnConfigSet = prevSaveOnSet;
+            }
         }
 
         public ModSettingsData Load()
@@ -136,13 +208,18 @@ namespace MilkiDeliveryAccess.Demo.Config
             data.AnnounceSoundCuePreview = _announceSoundCuePreview.Value;
             data.AutoReadTooltips = _autoReadTooltips.Value;
             data.AutoReadScreenTransitions = _autoReadScreenTransitions.Value;
-            data.AnnounceRolesAndPositions = _announceRolesAndPositions.Value;
+            data.AnnounceRoles = _announceRoles.Value;
+            data.AnnouncePositions = _announcePositions.Value;
+            data.AnnounceModDescriptions = _announceModDescriptions.Value;
+            data.AnnounceModHints = _announceModHints.Value;
+            data.AnnounceGameDescriptions = _announceGameDescriptions.Value;
             data.AnnounceTravelMilestones = _announceTravelMilestones.Value;
             data.TravelMilestoneMeters = _travelMilestoneMeters.Value;
             data.AutoEnableAutoClickAnimals = _autoEnableAutoClickAnimals.Value;
             data.ConciseSpeech = _conciseSpeech.Value;
             data.EnableShiftTabNavigation = _enableShiftTabNavigation.Value;
             data.DebugLogging = _debugLogging.Value;
+            data.EnableDebugCommands = _enableDebugCommands.Value;
 
             data.WrapMenus = _wrapMenus.Value;
             data.ScannerEnabled = _scannerEnabled.Value;
@@ -151,6 +228,7 @@ namespace MilkiDeliveryAccess.Demo.Config
                 data.ScannerCategory = parsedCat;
             }
             data.AutoAnnouncePassingObjects = _autoAnnouncePassingObjects.Value;
+            data.BufferEnabled = _bufferEnabled.Value;
 
             data.MasterCueVolume = _masterCueVolume.Value;
             data.BeaconEnabled = _beaconEnabled.Value;
@@ -160,6 +238,12 @@ namespace MilkiDeliveryAccess.Demo.Config
             data.BeaconArrivalVolume = _beaconArrivalVolume.Value;
             data.UiBoundaryEnabled = _uiBoundaryEnabled.Value;
             data.UiBoundaryVolume = _uiBoundaryVolume.Value;
+            data.UiWrapEnabled = _uiWrapEnabled.Value;
+            data.UiWrapVolume = _uiWrapVolume.Value;
+            data.UiActivateEnabled = _uiActivateEnabled.Value;
+            data.UiActivateVolume = _uiActivateVolume.Value;
+            data.UiCloseEnabled = _uiCloseEnabled.Value;
+            data.UiCloseVolume = _uiCloseVolume.Value;
             data.NotificationPingEnabled = _notificationPingEnabled.Value;
             data.NotificationPingVolume = _notificationPingVolume.Value;
             data.GameCuePreviewVolume = _gameCuePreviewVolume.Value;
@@ -168,42 +252,168 @@ namespace MilkiDeliveryAccess.Demo.Config
             return data;
         }
 
-        public void Save(ModSettingsData data)
+        /// <summary>
+        /// Persists changed settings in a single disk write by temporarily disabling BepInEx's per-entry SaveOnConfigSet.
+        /// Returns true if at least one entry changed and <see cref="ConfigFile.Save"/> ran.
+        /// </summary>
+        public bool Save(ModSettingsData data)
         {
-            if (data == null) return;
+            if (data == null) return false;
             data.Normalize();
 
-            _language.Value = data.Language;
-            _interruptOnNavigation.Value = data.InterruptOnNavigation;
-            _announceSoundCuePreview.Value = data.AnnounceSoundCuePreview;
-            _autoReadTooltips.Value = data.AutoReadTooltips;
-            _autoReadScreenTransitions.Value = data.AutoReadScreenTransitions;
-            _announceRolesAndPositions.Value = data.AnnounceRolesAndPositions;
-            _announceTravelMilestones.Value = data.AnnounceTravelMilestones;
-            _travelMilestoneMeters.Value = data.TravelMilestoneMeters;
-            _autoEnableAutoClickAnimals.Value = data.AutoEnableAutoClickAnimals;
-            _conciseSpeech.Value = data.ConciseSpeech;
-            _enableShiftTabNavigation.Value = data.EnableShiftTabNavigation;
-            _debugLogging.Value = data.DebugLogging;
+            bool dirty = false;
+            bool prevSaveOnSet = _config.SaveOnConfigSet;
+            _config.SaveOnConfigSet = false;
+            try
+            {
+                SetStringIfChanged(_language, data.Language, ref dirty);
+                SetIfChanged(_interruptOnNavigation, data.InterruptOnNavigation, ref dirty);
+                SetIfChanged(_announceSoundCuePreview, data.AnnounceSoundCuePreview, ref dirty);
+                SetIfChanged(_autoReadTooltips, data.AutoReadTooltips, ref dirty);
+                SetIfChanged(_autoReadScreenTransitions, data.AutoReadScreenTransitions, ref dirty);
+                SetIfChanged(_announceRoles, data.AnnounceRoles, ref dirty);
+                SetIfChanged(_announcePositions, data.AnnouncePositions, ref dirty);
+                SetIfChanged(_announceModDescriptions, data.AnnounceModDescriptions, ref dirty);
+                SetIfChanged(_announceModHints, data.AnnounceModHints, ref dirty);
+                SetIfChanged(_announceGameDescriptions, data.AnnounceGameDescriptions, ref dirty);
+                SetIfChanged(_announceTravelMilestones, data.AnnounceTravelMilestones, ref dirty);
+                SetIfChanged(_travelMilestoneMeters, data.TravelMilestoneMeters, ref dirty);
+                SetIfChanged(_autoEnableAutoClickAnimals, data.AutoEnableAutoClickAnimals, ref dirty);
+                SetIfChanged(_conciseSpeech, data.ConciseSpeech, ref dirty);
+                SetIfChanged(_enableShiftTabNavigation, data.EnableShiftTabNavigation, ref dirty);
+                SetIfChanged(_debugLogging, data.DebugLogging, ref dirty);
+                SetIfChanged(_enableDebugCommands, data.EnableDebugCommands, ref dirty);
 
-            _wrapMenus.Value = data.WrapMenus;
-            _scannerEnabled.Value = data.ScannerEnabled;
-            _scannerCategory.Value = data.ScannerCategory.ToString();
-            _autoAnnouncePassingObjects.Value = data.AutoAnnouncePassingObjects;
+                SetIfChanged(_wrapMenus, data.WrapMenus, ref dirty);
+                SetIfChanged(_scannerEnabled, data.ScannerEnabled, ref dirty);
+                SetStringIfChanged(_scannerCategory, data.ScannerCategory.ToString(), ref dirty);
+                SetIfChanged(_autoAnnouncePassingObjects, data.AutoAnnouncePassingObjects, ref dirty);
+                SetIfChanged(_bufferEnabled, data.BufferEnabled, ref dirty);
 
-            _masterCueVolume.Value = data.MasterCueVolume;
-            _beaconEnabled.Value = data.BeaconEnabled;
-            _beaconTargetEnabled.Value = data.BeaconTargetEnabled;
-            _beaconTargetVolume.Value = data.BeaconTargetVolume;
-            _beaconArrivalEnabled.Value = data.BeaconArrivalEnabled;
-            _beaconArrivalVolume.Value = data.BeaconArrivalVolume;
-            _uiBoundaryEnabled.Value = data.UiBoundaryEnabled;
-            _uiBoundaryVolume.Value = data.UiBoundaryVolume;
-            _notificationPingEnabled.Value = data.NotificationPingEnabled;
-            _notificationPingVolume.Value = data.NotificationPingVolume;
-            _gameCuePreviewVolume.Value = data.GameCuePreviewVolume;
+                SetFloatIfChanged(_masterCueVolume, data.MasterCueVolume, ref dirty);
+                SetIfChanged(_beaconEnabled, data.BeaconEnabled, ref dirty);
+                SetIfChanged(_beaconTargetEnabled, data.BeaconTargetEnabled, ref dirty);
+                SetFloatIfChanged(_beaconTargetVolume, data.BeaconTargetVolume, ref dirty);
+                SetIfChanged(_beaconArrivalEnabled, data.BeaconArrivalEnabled, ref dirty);
+                SetFloatIfChanged(_beaconArrivalVolume, data.BeaconArrivalVolume, ref dirty);
+                SetIfChanged(_uiBoundaryEnabled, data.UiBoundaryEnabled, ref dirty);
+                SetFloatIfChanged(_uiBoundaryVolume, data.UiBoundaryVolume, ref dirty);
+                SetIfChanged(_uiWrapEnabled, data.UiWrapEnabled, ref dirty);
+                SetFloatIfChanged(_uiWrapVolume, data.UiWrapVolume, ref dirty);
+                SetIfChanged(_uiActivateEnabled, data.UiActivateEnabled, ref dirty);
+                SetFloatIfChanged(_uiActivateVolume, data.UiActivateVolume, ref dirty);
+                SetIfChanged(_uiCloseEnabled, data.UiCloseEnabled, ref dirty);
+                SetFloatIfChanged(_uiCloseVolume, data.UiCloseVolume, ref dirty);
+                SetIfChanged(_notificationPingEnabled, data.NotificationPingEnabled, ref dirty);
+                SetFloatIfChanged(_notificationPingVolume, data.NotificationPingVolume, ref dirty);
+                SetFloatIfChanged(_gameCuePreviewVolume, data.GameCuePreviewVolume, ref dirty);
 
-            _config.Save();
+                if (dirty)
+                {
+                    _config.Save();
+                }
+            }
+            finally
+            {
+                _config.SaveOnConfigSet = prevSaveOnSet;
+            }
+
+            return dirty;
+        }
+
+        private static void SetIfChanged<T>(ConfigEntry<T> entry, T value, ref bool dirty)
+        {
+            if (!EqualityComparer<T>.Default.Equals(entry.Value, value))
+            {
+                entry.Value = value;
+                dirty = true;
+            }
+        }
+
+        private static void SetStringIfChanged(ConfigEntry<string> entry, string value, ref bool dirty)
+        {
+            if (!string.Equals(entry.Value, value, StringComparison.Ordinal))
+            {
+                entry.Value = value;
+                dirty = true;
+            }
+        }
+
+        private static void SetFloatIfChanged(ConfigEntry<float> entry, float value, ref bool dirty)
+        {
+            if (Mathf.Abs(entry.Value - value) > 0.0001f)
+            {
+                entry.Value = value;
+                dirty = true;
+            }
+        }
+
+        private static bool? TryReadLegacyRolesAndPositions(string? configPath, out bool hasRolesKey, out bool hasPositionsKey)
+        {
+            hasRolesKey = false;
+            hasPositionsKey = false;
+            if (string.IsNullOrWhiteSpace(configPath))
+            {
+                return null;
+            }
+
+            bool? legacyVal = null;
+            try
+            {
+                if (!File.Exists(configPath))
+                {
+                    return null;
+                }
+
+                string section = string.Empty;
+                foreach (string rawLine in File.ReadLines(configPath))
+                {
+                    string line = rawLine.Trim();
+                    if (line.Length == 0 || line[0] == '#' || line[0] == ';')
+                    {
+                        continue;
+                    }
+
+                    if (line[0] == '[' && line[line.Length - 1] == ']')
+                    {
+                        section = line.Substring(1, line.Length - 2).Trim();
+                        continue;
+                    }
+
+                    if (!string.Equals(section, "Speech", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0)
+                    {
+                        continue;
+                    }
+
+                    string key = line.Substring(0, eq).Trim();
+                    string val = line.Substring(eq + 1).Trim();
+                    if (string.Equals(key, "AnnounceRoles", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasRolesKey = true;
+                    }
+                    else if (string.Equals(key, "AnnouncePositions", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasPositionsKey = true;
+                    }
+                    else if (string.Equals(key, "AnnounceRolesAndPositions", StringComparison.OrdinalIgnoreCase)
+                             && bool.TryParse(val, out bool parsed))
+                    {
+                        legacyVal = parsed;
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore read issues during optional legacy migration
+            }
+
+            return legacyVal;
         }
     }
 }

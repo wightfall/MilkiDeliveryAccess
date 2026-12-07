@@ -147,6 +147,15 @@ namespace MilkiDeliveryAccess.Demo.Reflection
         internal static readonly FieldInfo? SoundsManager_SoundsDict = AccessTools.Field(typeof(SoundsManager), "_soundsDict");
         internal static readonly FieldInfo? SoundsManager_SoundsPlayedThisFrame = AccessTools.Field(typeof(SoundsManager), "_soundsPlayedThisFrame");
 
+        // HUD / Tutorials / Debug Command Helpers
+        internal static readonly FieldInfo? SpeedButtons_TutoBubble = AccessTools.Field(typeof(SpeedButtonsController), "_tutoBubble");
+        internal static readonly FieldInfo? ActionsManager_CurrentActionData = AccessTools.Field(typeof(ActionsManager), "_currentActionData");
+        internal static readonly MethodInfo? RoadEvents_SpawnRandomAnimal = AccessTools.Method(typeof(RoadEventsManager), "SpawnRandomAnimal");
+        internal static readonly MethodInfo? RoadEvents_SpawnRandomInteractable = AccessTools.Method(typeof(RoadEventsManager), "SpawnRandomInteractable");
+        internal static readonly MethodInfo? RoadEvents_SpawnDog = AccessTools.Method(typeof(RoadEventsManager), "SpawnDog");
+        internal static readonly MethodInfo? DayNight_ChangeDayState = AccessTools.Method(typeof(DayNightManager), "ChangeDayState");
+        internal static readonly MethodInfo? TripManager_BuildAndTravel = AccessTools.Method(typeof(TripManager), "BuildAndTravel");
+
         internal static TField? GetField<TField>(FieldInfo? field, object? instance)
         {
             if (field == null) return default;

@@ -1,3 +1,4 @@
+using System;
 using MilkiDeliveryAccess.Core.Help;
 using MilkiDeliveryAccess.Core.Localization;
 using MilkiDeliveryAccess.Core.Settings;
@@ -121,21 +122,36 @@ namespace MilkiDeliveryAccess.Demo.Systems
             int idx = System.Array.IndexOf(WoodTabs, current);
             if (idx < 0) return;
 
-            int nextIdx = NavigationHelper.StepIndex(idx, delta, WoodTabs.Length, _settings.WrapMenus, out bool hitBoundary);
-            if (hitBoundary)
+            int nextIdx = NavigationHelper.StepIndex(idx, delta, WoodTabs.Length, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+            if (hitBoundary && nextIdx == idx)
             {
                 _audio.PlayModCue(ModAudioCue.UiBoundary);
-            }
-
-            if (nextIdx == idx)
-            {
-                _speech.Enqueue(
-                    _loc.T("mod.ui.tab_switched", HelpRegistry.GetScreenName(current, _loc)),
-                    _settings.InterruptOnNavigation ? SpeechPriority.Interrupt : SpeechPriority.Queued);
                 return;
             }
 
             ScreenId target = WoodTabs[nextIdx];
+            if (target == ScreenId.Quests)
+            {
+                var visibleQuests = QuestsManager.GetVisibleQuests();
+                if (visibleQuests == null || visibleQuests.Count == 0)
+                {
+                    MilkiDeliveryAccessPlugin.Log?.LogWarning("MenuAccessibilityController.SwitchWoodTab: skipped empty Quests tab.");
+                    nextIdx = NavigationHelper.StepIndex(nextIdx, delta, WoodTabs.Length, _settings.WrapMenus, out hitBoundary, out bool wrappedSkip);
+                    wrapped = wrapped || wrappedSkip;
+                    if (hitBoundary && nextIdx == idx)
+                    {
+                        _audio.PlayModCue(ModAudioCue.UiBoundary);
+                        return;
+                    }
+                    target = WoodTabs[nextIdx];
+                }
+            }
+
+            if (wrapped)
+            {
+                _audio.PlayModCue(ModAudioCue.UiWrap);
+            }
+
             switch (target)
             {
                 case ScreenId.Inventory:
@@ -145,15 +161,35 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     UIManager.OpenMap(false);
                     break;
                 case ScreenId.Quests:
-                    UIManager.OpenQuests();
+                {
+                    var visibleQuests = QuestsManager.GetVisibleQuests();
+                    if (visibleQuests == null || visibleQuests.Count == 0)
+                    {
+                        MilkiDeliveryAccessPlugin.Log?.LogWarning("MenuAccessibilityController.SwitchWoodTab: skipped OpenQuests (no visible quests).");
+                        return;
+                    }
+                    try
+                    {
+                        UIManager.OpenQuests();
+                    }
+                    catch (Exception ex)
+                    {
+                        MilkiDeliveryAccessPlugin.Log?.LogWarning($"MenuAccessibilityController.SwitchWoodTab: UIManager.OpenQuests failed: {ex.Message}");
+                        return;
+                    }
                     break;
+                }
                 case ScreenId.InGamePauseSettings:
                     UIManager.OpenSettings();
                     break;
             }
 
+            string screenName = HelpRegistry.GetScreenName(target, _loc);
+            string announcement = _settings.EffectiveAnnounceRoles
+                ? _loc.T("mod.ui.tab_switched", screenName)
+                : screenName;
             _speech.Enqueue(
-                _loc.T("mod.ui.tab_switched", HelpRegistry.GetScreenName(target, _loc)),
+                announcement,
                 _settings.InterruptOnNavigation ? SpeechPriority.Interrupt : SpeechPriority.Queued);
         }
     }

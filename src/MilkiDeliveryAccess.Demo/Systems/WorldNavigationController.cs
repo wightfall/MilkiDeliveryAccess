@@ -14,7 +14,7 @@ using UnityEngine;
 namespace MilkiDeliveryAccess.Demo.Systems
 {
     /// <summary>
-    /// Full keyboard and gamepad world exploration, Steam-Overlay-safe target cycling (Left/Right, Tab, Comma/Period),
+    /// Full keyboard and gamepad world exploration, Steam-Overlay-safe target cycling (Left/Right, Tab, Home/End, optional Shift+Tab),
     /// World Scanner integration (5 categories), stereo audio beacon guidance, manual bike riding along location roads,
     /// HUD/location readouts, travel speed controls, configurable travel distance milestones (25/50/100m),
     /// and road animal catching.
@@ -61,7 +61,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (locId != _lastLocationId && locId != ELocationId.None)
             {
                 _lastLocationId = locId;
-                AnnounceLocationBrief(SpeechPriority.Queued);
+                AnnounceLocationBrief(SpeechPriority.Queued, recordInBuffer: true);
             }
         }
 
@@ -69,7 +69,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         {
             _lastTravelMilestone = -1;
             _audio.ResetTargetTracking();
-            AnnounceTravelStatus(SpeechPriority.Queued);
+            AnnounceTravelStatus(SpeechPriority.Queued, recordInBuffer: true);
         }
 
         public List<ScannerEntry> BuildScannerEntries()
@@ -164,7 +164,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             // Direct HUD menu shortcuts (Quests Q, Tent N, Signpost G; I/M/Esc are handled by game too)
             if (input.KeyQ)
             {
-                UIManager.OpenQuests();
+                TryOpenQuestsSafe();
                 return;
             }
             if (input.KeyN)
@@ -192,13 +192,25 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return;
             }
 
-            // Cycle nearby world interactables left-to-right (Left/Right, Tab, Comma/Period, LB/RB, optional Shift+Tab)
-            if (input.Tab || input.Right || input.Period || input.TabNext)
+            // Jump to leftmost / rightmost world interactable (Home / End)
+            if (input.Home)
+            {
+                JumpToTarget(0);
+                return;
+            }
+            if (input.End)
+            {
+                JumpToTarget(_targets.Count - 1);
+                return;
+            }
+
+            // Cycle nearby world interactables left-to-right (Left/Right, Tab, Home/End, optional Shift+Tab; ,/. and [/] reserved for gameplay Message Buffer)
+            if (input.Tab || input.Right)
             {
                 CycleTarget(+1);
                 return;
             }
-            if (input.ShiftTab || input.Left || input.Comma || input.TabPrev)
+            if (input.ShiftTab || input.Left)
             {
                 CycleTarget(-1);
                 return;
@@ -242,7 +254,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.KeyQ)
             {
-                UIManager.OpenQuests();
+                TryOpenQuestsSafe();
                 return;
             }
 
@@ -289,7 +301,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 else if (bucket < _lastTravelMilestone && meters > 10)
                 {
                     _lastTravelMilestone = bucket;
-                    _speech.Enqueue(_loc.T("pattern.meters", (bucket + 1) * step), SpeechPriority.Queued);
+                    string milestoneMsg = _loc.T("pattern.meters", (bucket + 1) * step);
+                    _speech.Enqueue(milestoneMsg, SpeechPriority.Queued);
+                    MilkiDeliveryAccessPlugin.Instance?.RecordGameplayMessage(BufferCategory.Travel, milestoneMsg);
                 }
             }
         }
@@ -358,6 +372,26 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
         }
 
+        private void JumpToTarget(int targetIndex)
+        {
+            if (_targets.Count == 0)
+            {
+                _speech.Enqueue(_loc.T("mod.target_none"), SpeechPriority.Interrupt);
+                return;
+            }
+
+            int clamped = Mathf.Clamp(targetIndex, 0, _targets.Count - 1);
+            if (_selectedIndex == clamped)
+            {
+                _audio.PlayModCue(ModAudioCue.UiBoundary);
+                return;
+            }
+
+            _selectedIndex = clamped;
+            _audio.ResetTargetTracking();
+            AnnounceSelectedTarget();
+        }
+
         private void CycleTarget(int delta)
         {
             if (_targets.Count == 0)
@@ -366,14 +400,38 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return;
             }
 
-            _selectedIndex = NavigationHelper.StepIndex(_selectedIndex, delta, _targets.Count, _settings.WrapMenus, out bool hitBoundary);
-            if (hitBoundary)
+            int next = NavigationHelper.StepIndex(_selectedIndex, delta, _targets.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+            if (hitBoundary && next == _selectedIndex)
             {
                 _audio.PlayModCue(ModAudioCue.UiBoundary);
+                return;
+            }
+            if (wrapped)
+            {
+                _audio.PlayModCue(ModAudioCue.UiWrap);
             }
 
+            _selectedIndex = next;
             _audio.ResetTargetTracking();
             AnnounceSelectedTarget();
+        }
+
+        private static void TryOpenQuestsSafe()
+        {
+            var visible = QuestsManager.GetVisibleQuests();
+            if (visible == null || visible.Count == 0)
+            {
+                MilkiDeliveryAccessPlugin.Log?.LogWarning("WorldNavigationController: skipped OpenQuests (no visible quests).");
+                return;
+            }
+            try
+            {
+                UIManager.OpenQuests();
+            }
+            catch (Exception ex)
+            {
+                MilkiDeliveryAccessPlugin.Log?.LogWarning($"WorldNavigationController: UIManager.OpenQuests failed: {ex.Message}");
+            }
         }
 
         private void AnnounceSelectedTarget()
@@ -389,9 +447,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
             float playerX = Singleton<Bike>.HasInstance ? Bike.Position.x : 0f;
             string dirText = FormatDirection(playerX, target.InteractionBikeX);
 
-            string msg = (_settings.AnnounceRolesAndPositions && !_settings.ConciseSpeech)
+            string msg = _settings.EffectiveAnnouncePositions
                 ? _loc.T("mod.target_announce", name, dirText, _selectedIndex + 1, _targets.Count)
-                : $"{name}, {dirText}";
+                : _loc.T("mod.target_announce_no_pos", name, dirText);
 
             _speech.Enqueue(msg, _settings.InterruptOnNavigation ? SpeechPriority.Interrupt : SpeechPriority.Queued);
         }
@@ -414,7 +472,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             string name = DescribeInteractable(target);
             _speech.Enqueue(_loc.T("mod.target_interacting", name), SpeechPriority.Interrupt);
             MilkiDeliveryAccessPlugin.LogDebug($"World interact -> '{target.gameObject.name}' ({name})");
-            target.OnClicked();
+            _audio.RunWithCueFallback(() => target.OnClicked(), ModAudioCue.UiActivate);
         }
 
         private void RideToSignpost()
@@ -486,7 +544,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     {
                         _lastPassedInteractable = inter;
                         _selectedIndex = i;
-                        _speech.Enqueue(_loc.T("scanner.passing_object", DescribeInteractable(inter)), SpeechPriority.Interrupt);
+                        string passMsg = _loc.T("scanner.passing_object", DescribeInteractable(inter));
+                        _speech.Enqueue(passMsg, SpeechPriority.Interrupt);
+                        MilkiDeliveryAccessPlugin.Instance?.RecordGameplayMessage(BufferCategory.Travel, passMsg);
                     }
                     return;
                 }
@@ -504,8 +564,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 bool clicked = GameReflection.GetBool(GameReflection.RoadAnimal_IsClicked, animal, false);
                 if (!clicked)
                 {
-                    GameReflection.RoadAnimal_OnClicked?.Invoke(animal, null);
-                    _speech.Enqueue(_loc.T("mod.animal_caught"), SpeechPriority.Interrupt);
+                    _audio.RunWithCueFallback(() => GameReflection.RoadAnimal_OnClicked?.Invoke(animal, null), ModAudioCue.UiActivate);
+                    string caughtMsg = _loc.T("mod.animal_caught");
+                    _speech.Enqueue(caughtMsg, SpeechPriority.Interrupt);
+                    MilkiDeliveryAccessPlugin.Instance?.RecordGameplayMessage(BufferCategory.Travel, caughtMsg);
                     return;
                 }
             }
@@ -517,12 +579,13 @@ namespace MilkiDeliveryAccess.Demo.Systems
             string time = _loc.TranslateGameText($"{PlayerData.GetDisplayedTimeOfDay()} {PlayerData.GetDisplayedAmPm().ToUpperInvariant()}");
             string locName = GetCurrentLocationName();
             int milk = PlayerData.Inventory != null ? PlayerData.Inventory.GetMilkCount() : 0;
-            _speech.Enqueue(
-                _loc.T("mod.hud_summary", PlayerData.Day, time, locName, PlayerData.Energy, PlayerData.MaxEnergy, PlayerData.Money, milk),
-                SpeechPriority.Interrupt);
+            string baseHud = _loc.T("mod.hud_summary", PlayerData.Day, time, locName, PlayerData.Energy, PlayerData.MaxEnergy, PlayerData.Money, milk);
+            string unreadQuests = QuestsManager.IsAnyQuestUnread() ? _loc.T("mod.hud.unread_quests") : string.Empty;
+            string newItems = (PlayerData.Inventory != null && PlayerData.Inventory.IsAnyItemNew()) ? _loc.T("mod.hud.new_items") : string.Empty;
+            _speech.Enqueue(_loc.JoinSentences(baseHud, unreadQuests, newItems), SpeechPriority.Interrupt);
         }
 
-        public void AnnounceLocationBrief(SpeechPriority priority)
+        public void AnnounceLocationBrief(SpeechPriority priority, bool recordInBuffer = false)
         {
             string locName = GetCurrentLocationName();
             string time = _loc.TranslateGameText($"{PlayerData.GetDisplayedTimeOfDay()} {PlayerData.GetDisplayedAmPm().ToUpperInvariant()}");
@@ -535,13 +598,20 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 float playerX = Singleton<Bike>.HasInstance ? Bike.Position.x : 0f;
                 string first = DescribeInteractable(_targets[_selectedIndex]);
                 string dir = FormatDirection(playerX, _targets[_selectedIndex].InteractionBikeX);
-                targetSummary = _loc.T("mod.target_announce", first, dir, _selectedIndex + 1, _targets.Count);
+                targetSummary = _settings.EffectiveAnnouncePositions
+                    ? _loc.T("mod.target_announce", first, dir, _selectedIndex + 1, _targets.Count)
+                    : _loc.T("mod.target_announce_no_pos", first, dir);
             }
 
-            _speech.Enqueue(_loc.JoinSentences(header, targetSummary), priority);
+            string msg = _loc.JoinSentences(header, targetSummary);
+            _speech.Enqueue(msg, priority);
+            if (recordInBuffer)
+            {
+                MilkiDeliveryAccessPlugin.Instance?.RecordGameplayMessage(BufferCategory.Travel, header);
+            }
         }
 
-        public void AnnounceTravelStatus(SpeechPriority priority)
+        public void AnnounceTravelStatus(SpeechPriority priority, bool recordInBuffer = false)
         {
             string destName = GetLocationName(TripManager.EndLocationId);
             string speed = GetLocalizedSpeedName(TimeManager.GetCurrentTravelSpeedName());
@@ -551,6 +621,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 _loc.T("mod.travel_summary", destName, speed, PlayerData.Energy, PlayerData.MaxEnergy, PlayerData.Money),
                 distText);
             _speech.Enqueue(msg, priority);
+            if (recordInBuffer)
+            {
+                MilkiDeliveryAccessPlugin.Instance?.RecordGameplayMessage(BufferCategory.Travel, msg);
+            }
         }
 
         private ScannerCategory ClassifyInteractable(Interactable inter, out string typeLabel, out bool hasQuest, out bool hasDelivery)
@@ -645,6 +719,20 @@ namespace MilkiDeliveryAccess.Demo.Systems
         };
 
         private string DescribeInteractable(Interactable inter)
+        {
+            string label = DescribeInteractableCore(inter);
+            if (DayNightManager.DayState == EDayState.Night &&
+                GameReflection.GetBool(GameReflection.Interactable_IsUnusableAtNight, inter, false))
+            {
+                string nightTag = _loc.T("mod.unusable_at_night");
+                label = label.EndsWith(")", StringComparison.Ordinal)
+                    ? $"{label}, {nightTag}"
+                    : $"{label} ({nightTag})";
+            }
+            return label;
+        }
+
+        private string DescribeInteractableCore(Interactable inter)
         {
             var character = inter.GetComponent<Character>();
             if (character != null && character.Data != null)

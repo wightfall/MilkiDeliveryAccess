@@ -136,6 +136,8 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Equal(ScannerCategory.All, wrappedCat.Category);
             Assert.True(wrappedCat.Moved);
             Assert.False(wrappedCat.HitBoundary);
+            Assert.True(wrappedCat.Wrapped);
+            Assert.True(scanner.LastWrapped);
             Assert.False(scanner.LastHitBoundary);
 
             // Wrap = true: PreviousCategory wraps from All -> TravelAndExits
@@ -143,6 +145,7 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Equal(ScannerCategory.TravelAndExits, wrappedPrevCat.Category);
             Assert.True(wrappedPrevCat.Moved);
             Assert.False(wrappedPrevCat.HitBoundary);
+            Assert.True(wrappedPrevCat.Wrapped);
 
             // Switch to NpcAndDelivery (2 items: npc_baba, npc_pipo)
             var setSame = scanner.SetCategory(ScannerCategory.NpcAndDelivery, loc);
@@ -154,11 +157,13 @@ namespace MilkiDeliveryAccess.Tests
             var prevWrap = scanner.PreviousItem(loc);
             Assert.True(prevWrap.Moved);
             Assert.False(prevWrap.HitBoundary);
+            Assert.True(prevWrap.Wrapped);
             Assert.Equal("npc_pipo", prevWrap.Entry!.Id);
 
             var nextWrap = scanner.NextItem(loc);
             Assert.True(nextWrap.Moved);
             Assert.False(nextWrap.HitBoundary);
+            Assert.True(nextWrap.Wrapped);
             Assert.Equal("npc_baba", nextWrap.Entry!.Id);
 
             // FirstItem / LastItem
@@ -180,6 +185,8 @@ namespace MilkiDeliveryAccess.Tests
             var hitStart = scanner.PreviousItem(loc);
             Assert.False(hitStart.Moved);
             Assert.True(hitStart.HitBoundary);
+            Assert.False(hitStart.Wrapped);
+            Assert.False(scanner.LastWrapped);
             Assert.True(scanner.LastHitBoundary);
             Assert.Equal("npc_baba", scanner.CurrentEntry!.Id);
 
@@ -323,6 +330,69 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Contains("Mailbox", typeOnlyAnn);
             Assert.Contains("6", typeOnlyAnn);
             AssertCleanSpeech(typeOnlyAnn, lang, "type only");
+        }
+
+        [Theory]
+        [InlineData("en")]
+        [InlineData("th")]
+        public void SingleObjectAndAnnouncePositionsFalse_UseSingularAvoidDuplicateAndOmitTargetPositions(string lang)
+        {
+            var loc = new LocalizationManager();
+            Assert.True(loc.SetLanguage(lang));
+
+            var scanner = new WorldScannerModel();
+            scanner.UpdateEntries(new[]
+            {
+                new ScannerEntry("cow_milki", "Milki", "Cow", ScannerCategory.NpcAndDelivery, 2f, 4f, RelativeDirection.Right)
+            });
+
+            string summary = scanner.FormatAreaSummary(loc);
+            string openAnn = scanner.FormatOpenAnnouncement(loc);
+            var catSwitch = scanner.SetCategory(ScannerCategory.NpcAndDelivery, loc);
+
+            AssertCleanSpeech(summary, lang, "single summary");
+            AssertCleanSpeech(openAnn, lang, "single open");
+            AssertCleanSpeech(catSwitch.Announcement, lang, "single catSwitch");
+
+            // Never repeats the single object twice
+            Assert.Single(Regex.Matches(summary, "Milki"));
+            Assert.Single(Regex.Matches(openAnn, "Milki"));
+
+            if (lang == "en")
+            {
+                Assert.Contains("1 object", summary);
+                Assert.DoesNotContain("1 objects", summary);
+                Assert.DoesNotContain("Nearest:", summary);
+                Assert.Contains("1 object", openAnn);
+                Assert.DoesNotContain("1 objects", openAnn);
+                Assert.Contains("Target 1 of 1", openAnn);
+                Assert.Contains("1 object", catSwitch.Announcement);
+                Assert.DoesNotContain("1 objects", catSwitch.Announcement);
+            }
+
+            // AnnouncePositions = false omits Target X of Y everywhere
+            scanner.AnnouncePositions = false;
+            string posMarker = lang == "en" ? "Target " : "เป้าหมายที่ ";
+            Assert.DoesNotContain(posMarker, scanner.FormatOpenAnnouncement(loc));
+            Assert.DoesNotContain(posMarker, scanner.FormatCurrentAnnouncement(loc));
+            Assert.DoesNotContain(posMarker, scanner.SetCategory(ScannerCategory.All, loc).Announcement);
+            Assert.DoesNotContain(posMarker, scanner.NextItem(loc).Announcement);
+
+            // Multi-object case where selected leftmost item IS also the nearest -> FormatOpenAnnouncement avoids repeating it twice
+            scanner.AnnouncePositions = true;
+            scanner.UpdateEntries(new[]
+            {
+                new ScannerEntry("near_left", "Baba", "Villager", ScannerCategory.NpcAndDelivery, -1f, 2f, RelativeDirection.Left),
+                new ScannerEntry("far_right", "Pipo", "Villager", ScannerCategory.NpcAndDelivery, 20f, 40f, RelativeDirection.Right)
+            });
+            string openNearestIsSelected = scanner.FormatOpenAnnouncement(loc);
+            AssertCleanSpeech(openNearestIsSelected, lang, "nearest == selected");
+            Assert.Single(Regex.Matches(openNearestIsSelected, "Baba"));
+            if (lang == "en")
+            {
+                Assert.Contains("2 objects", openNearestIsSelected);
+                Assert.Contains("Target 1 of 2", openNearestIsSelected);
+            }
         }
 
         private static void AssertCleanSpeech(string text, string lang, string context)

@@ -119,9 +119,12 @@ namespace MilkiDeliveryAccess.Installer
             "  Alt+C             Check GitHub for the latest mod release.\r\n" +
             "  Alt+I             Download and install/update the mod from GitHub.\r\n" +
             "  Alt+Z             Install or repair from a local release .zip file.\r\n" +
-            "  Alt+N             View release notes for the latest GitHub release.\r\n" +
+            "  Alt+N             View full formatted release notes & detected links.\r\n" +
             "  Alt+U             Uninstall the mod safely (preserves game saves).\r\n" +
             "  Alt+G             Launch Milki Delivery.\r\n\r\n" +
+            "Startup Focus & What's New:\r\n" +
+            "  - Opens directly in the Game Folder textbox so you can verify or edit your path.\r\n" +
+            "  - When a newer update is detected, focus moves automatically into the What's New panel.\r\n\r\n" +
             "Editions:\r\n" +
             "  - Milki Delivery Demo (Steam AppID 4694360): Supported.\r\n" +
             "  - Milki Delivery Full (Steam AppID 4259360): Ready for future release.\r\n\r\n" +
@@ -146,9 +149,12 @@ namespace MilkiDeliveryAccess.Installer
             "  Alt+C             ตรวจสอบอัปเดตล่าสุดจาก GitHub\r\n" +
             "  Alt+I             ดาวน์โหลดและติดตั้งหรืออัปเดตม็อดจาก GitHub\r\n" +
             "  Alt+Z             ติดตั้งหรือซ่อมแซมจากไฟล์ .zip ในเครื่อง\r\n" +
-            "  Alt+N             อ่านรายละเอียดเวอร์ชันล่าสุด\r\n" +
+            "  Alt+N             อ่านรายละเอียดเวอร์ชันแบบจัดรูปแบบและลิงก์ที่ตรวจพบ\r\n" +
             "  Alt+U             ถอนการติดตั้งม็อดอย่างปลอดภัย (ไม่ลบไฟล์เซฟเกม)\r\n" +
             "  Alt+G             เปิดเกม Milki Delivery\r\n\r\n" +
+            "โฟกัสเริ่มต้นและแผงมีอะไรใหม่:\r\n" +
+            "  - เมื่อเปิดโปรแกรม โฟกัสจะอยู่ที่ช่องโฟลเดอร์เกมทันทีเพื่อตรวจสอบหรือแก้ไขได้สะดวก\r\n" +
+            "  - เมื่อตรวจพบอัปเดตเวอร์ชันใหม่ โฟกัสจะเลื่อนไปยังแผงมีอะไรใหม่ให้อัตโนมัติ\r\n\r\n" +
             "เวอร์ชันที่รองรับ:\r\n" +
             "  - Milki Delivery Demo (Steam AppID 4694360): รองรับแล้ว\r\n" +
             "  - Milki Delivery เวอร์ชันเต็ม (Steam AppID 4259360): เตรียมพร้อมสำหรับรุ่นถัดไป\r\n\r\n" +
@@ -156,7 +162,12 @@ namespace MilkiDeliveryAccess.Installer
             "  ใช้ไฟล์ข้อความธรรมดา UTF-8 ในโฟลเดอร์ locales\\ (mod_en.txt, mod_th.txt, game_th.txt)\r\n" +
             "  สามารถเพิ่มภาษาอื่นได้โดยวางไฟล์ mod_<รหัส>.txt และ game_<รหัส>.txt ในโฟลเดอร์ดังกล่าว\r\n");
 
-        public string ReleaseNotesTitle => Bi("GitHub Release Notes", "รายละเอียดเวอร์ชันบน GitHub");
+        public string WhatsNewGroupTitle => T("installer.group.whats_new");
+        public string WhatsNewSummaryLabel => T("installer.label.whats_new_summary").TrimEnd(':');
+        public string BtnViewFullNotes => Bi("&View Full Release Notes", "ดูรายละเอียดเวอร์ชันทั้งหมด (&V)");
+        public string ReleaseNotesTitle => T("installer.notes.title");
         public string BtnOpenGitHub => Bi("&Open Release Page in Browser", "เปิดหน้า Release ในเบราว์เซอร์ (&O)");
+        public string BtnOpenSelectedLink => Bi("Open Selected &Link", "เปิดลิงก์ที่เลือก (&L)");
+        public string BtnCopySelectedLink => Bi("&Copy Selected Link", "คัดลอกลิงก์ที่เลือก (&C)");
     }
 }

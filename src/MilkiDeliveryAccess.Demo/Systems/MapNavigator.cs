@@ -74,32 +74,53 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Down || input.Right || input.Tab)
             {
-                _index = NavigationHelper.StepIndex(_index, +1, _points.Count, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int next = NavigationHelper.StepIndex(_index, +1, _points.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && next == _index)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _index = next;
                 SelectAndAnnounce();
                 return;
             }
 
             if (input.Up || input.Left || input.ShiftTab)
             {
-                _index = NavigationHelper.StepIndex(_index, -1, _points.Count, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int prev = NavigationHelper.StepIndex(_index, -1, _points.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && prev == _index)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _index = prev;
                 SelectAndAnnounce();
                 return;
             }
 
             if (input.Home)
             {
+                if (_index == 0)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
                 _index = 0;
-                _audio.PlayModCue(ModAudioCue.UiBoundary);
                 SelectAndAnnounce();
                 return;
             }
 
             if (input.End)
             {
-                _index = _points.Count - 1;
-                _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int last = _points.Count - 1;
+                if (_index == last)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _index = last;
                 SelectAndAnnounce();
                 return;
             }
@@ -185,8 +206,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     string reqState = roadInfo.IsRequirementsMet()
                         ? _loc.T("mod.ui.map_connected")
                         : _loc.T("mod.ui.map_locked_tires");
-                    string roadDetail = $"{_loc.TranslateGameText(roadInfo.DisplayedName)}, {_loc.T("mod.ui.cost_energy", path.DataObject.EnergyCost)}";
-                    if (PlayerData.Energy < path.DataObject.EnergyCost)
+                    bool isSlow = PlayerData.Energy < path.DataObject.EnergyCost;
+                    int minutes = isSlow ? Mathf.RoundToInt(12f / TripParams.NoEnergyMoveSpeedRatio) : 12;
+                    string roadDetail = $"{_loc.TranslateGameText(roadInfo.DisplayedName)}, {_loc.T("mod.ui.cost_energy", path.DataObject.EnergyCost)}, {_loc.T("mod.map.travel_time", minutes)}";
+                    if (isSlow)
                     {
                         roadDetail = $"{roadDetail}, {_loc.TranslateGameText("Slow")}";
                     }
@@ -249,7 +272,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 }
             }
 
-            if (_settings.AnnounceRolesAndPositions && !_settings.ConciseSpeech)
+            if (_settings.EffectiveAnnouncePositions)
             {
                 parts.Add(_loc.T("pattern.ratio", _index + 1, _points.Count));
             }
@@ -288,7 +311,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
 
             UIManager.Map.SelectDestination(pt.LocationId);
-            UIManager.Map.ConfirmDestination();
+            _audio.RunWithCueFallback(() => UIManager.Map.ConfirmDestination(), ModAudioCue.UiActivate);
         }
     }
 }

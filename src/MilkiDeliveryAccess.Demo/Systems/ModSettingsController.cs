@@ -22,25 +22,29 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private readonly LocalizationManager _loc;
         private readonly AudioBeaconSystem _audio;
         private readonly ModSettingsMenuModel _model;
-        private readonly Action<ModSettingsData> _onSettingsChanged;
+        private readonly Action<ModSettingsData, string?, string?> _onSettingsChanged;
+        private readonly Action<GameObject?, bool>? _onRestoreFocus;
 
         private float _savedTimeScale = 1f;
         private GameObject? _savedSelectedObject;
 
         public bool IsOpen => _model.IsOpen;
         public ModSettingsData Settings => _model.Settings;
+        public ModSettingsMenuModel Model => _model;
 
         public ModSettingsController(
             PrismSpeechService speech,
             LocalizationManager loc,
             AudioBeaconSystem audio,
             ModSettingsData settings,
-            Action<ModSettingsData> onSettingsChanged)
+            Action<ModSettingsData, string?, string?> onSettingsChanged,
+            Action<GameObject?, bool>? onRestoreFocus = null)
         {
             _speech = speech ?? throw new ArgumentNullException(nameof(speech));
             _loc = loc ?? throw new ArgumentNullException(nameof(loc));
             _audio = audio ?? throw new ArgumentNullException(nameof(audio));
             _onSettingsChanged = onSettingsChanged ?? throw new ArgumentNullException(nameof(onSettingsChanged));
+            _onRestoreFocus = onRestoreFocus;
 
             _model = new ModSettingsMenuModel(settings);
             _model.SettingsChanged += HandleSettingsChanged;
@@ -54,6 +58,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _savedSelectedObject = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
             Time.timeScale = 0f;
 
+            _audio.PlayModCue(ModAudioCue.UiActivate);
             string msg = _model.Open(_loc);
             _speech.Enqueue(msg, SpeechPriority.Interrupt);
             MilkiDeliveryAccessPlugin.LogDebug("ModSettings opened.");
@@ -67,16 +72,16 @@ namespace MilkiDeliveryAccess.Demo.Systems
             string msg = _model.Close(_loc);
             Time.timeScale = _savedTimeScale;
 
-            if (EventSystem.current != null && _savedSelectedObject != null && _savedSelectedObject.activeInHierarchy)
-            {
-                EventSystem.current.SetSelectedGameObject(_savedSelectedObject);
-            }
+            var saved = _savedSelectedObject;
             _savedSelectedObject = null;
 
             if (announce)
             {
+                _audio.PlayModCue(ModAudioCue.UiClose);
                 _speech.Enqueue(msg, SpeechPriority.Interrupt);
             }
+
+            _onRestoreFocus?.Invoke(saved, announce);
             MilkiDeliveryAccessPlugin.LogDebug("ModSettings closed.");
         }
 
@@ -122,14 +127,14 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (input.Home)
             {
                 result = _model.First(_loc);
-                EmitResult(result);
+                EmitResult(result, playBoundaryIfNotMoved: true);
                 return true;
             }
 
             if (input.End)
             {
                 result = _model.Last(_loc);
-                EmitResult(result);
+                EmitResult(result, playBoundaryIfNotMoved: true);
                 return true;
             }
 
@@ -171,9 +176,14 @@ namespace MilkiDeliveryAccess.Demo.Systems
             return true;
         }
 
-        private void EmitResult(SettingsActionResult result, bool forceInterrupt = false)
+        private void EmitResult(SettingsActionResult result, bool forceInterrupt = false, bool playBoundaryIfNotMoved = false)
         {
-            if (result.HitBoundary)
+            bool atBoundary = result.HitBoundary || (playBoundaryIfNotMoved && !result.Moved);
+            if (result.Wrapped)
+            {
+                _audio.PlayModCue(ModAudioCue.UiWrap);
+            }
+            else if (atBoundary)
             {
                 _audio.PlayModCue(ModAudioCue.UiBoundary);
             }
@@ -191,6 +201,16 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     _audio.PlayModCue(result.PreviewCue.Value, pan, ignoreDisabledToggle: true);
                 }
             }
+            else if (result.Changed && !result.Wrapped)
+            {
+                _audio.PlayModCue(ModAudioCue.UiActivate);
+            }
+
+            // Avoid repeating the same item announcement when navigation hits a non-wrapping boundary or Home/End is already there.
+            if (atBoundary && !result.Moved && !result.Changed && !forceInterrupt)
+            {
+                return;
+            }
 
             if (!string.IsNullOrEmpty(result.Announcement))
             {
@@ -201,7 +221,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         private void HandleSettingsChanged(ModSettingsData settings)
         {
-            _onSettingsChanged(settings);
+            if (!_model.LastValueChanged)
+            {
+                return;
+            }
+
+            _onSettingsChanged(settings, _model.LastChangedSettingId, _model.LastChangedSettingValue);
         }
     }
 }

@@ -15,6 +15,11 @@ namespace MilkiDeliveryAccess.Demo.Patches
     {
         private static string _lastSpeaker = string.Empty;
 
+        internal static void ResetLastSpeaker()
+        {
+            _lastSpeaker = string.Empty;
+        }
+
         [HarmonyPatch(typeof(DialogueBubble), nameof(DialogueBubble.StartLine))]
         [HarmonyPostfix]
         private static void DialogueBubble_StartLine_Postfix(DialogueLine line)
@@ -26,24 +31,49 @@ namespace MilkiDeliveryAccess.Demo.Patches
             if (string.IsNullOrEmpty(rawText)) return;
 
             string translatedText = plugin.Loc.TranslateGameText(line.Dialogue);
+            string msg;
             if (!string.IsNullOrEmpty(line.Name))
             {
                 _lastSpeaker = plugin.Loc.TranslateGameText(line.Name);
-                plugin.Speech.Enqueue(plugin.Loc.T("mod.ui.dialogue_speaker", _lastSpeaker, translatedText), SpeechPriority.Interrupt);
+                msg = plugin.Loc.T("mod.ui.dialogue_speaker", _lastSpeaker, translatedText);
             }
             else if (!string.IsNullOrEmpty(_lastSpeaker))
             {
-                plugin.Speech.Enqueue(plugin.Loc.T("mod.ui.dialogue_speaker", _lastSpeaker, translatedText), SpeechPriority.Interrupt);
+                msg = plugin.Loc.T("mod.ui.dialogue_speaker", _lastSpeaker, translatedText);
             }
             else
             {
-                plugin.Speech.Enqueue(translatedText, SpeechPriority.Interrupt);
+                msg = translatedText;
             }
+
+            plugin.Speech.Enqueue(msg, SpeechPriority.Interrupt);
+            plugin.RecordGameplayMessage(BufferCategory.Dialogue, msg);
         }
 
         [HarmonyPatch(typeof(DialogueUI), nameof(DialogueUI.Open))]
         [HarmonyPrefix]
         private static void DialogueUI_Open_Prefix()
+        {
+            _lastSpeaker = string.Empty;
+        }
+
+        [HarmonyPatch(typeof(DialogueUI), "EndDialogue")]
+        [HarmonyPostfix]
+        private static void DialogueUI_EndDialogue_Postfix()
+        {
+            _lastSpeaker = string.Empty;
+        }
+
+        [HarmonyPatch(typeof(DialogueUI), nameof(DialogueUI.OnDialogueUIAnimatorCloseEnd))]
+        [HarmonyPostfix]
+        private static void DialogueUI_CloseEnd_Postfix()
+        {
+            _lastSpeaker = string.Empty;
+        }
+
+        [HarmonyPatch(typeof(ShopUI), nameof(ShopUI.Close))]
+        [HarmonyPostfix]
+        private static void ShopUI_Close_Postfix()
         {
             _lastSpeaker = string.Empty;
         }
@@ -55,7 +85,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
             var plugin = MilkiDeliveryAccessPlugin.Instance;
             if (plugin == null || !plugin.CanSpeakGameEvent()) return;
 
-            string prompt = plugin.Loc.TranslateGameText(interaction.Info.DialogueLine);
+            string rawPrompt = plugin.Loc.TranslateGameText(interaction.Info.DialogueLine);
             string choice = plugin.Loc.TranslateGameText(interaction.Info.MainChoice.ContentText);
             string costs = plugin.FormatCosts(interaction.Info.MainChoice.CostEffects);
             if (!string.IsNullOrEmpty(costs) && !string.IsNullOrEmpty(choice))
@@ -66,6 +96,11 @@ namespace MilkiDeliveryAccess.Demo.Patches
             {
                 choice = costs;
             }
+
+            // Always fall back to prompt if choice is empty so the popup is never silent.
+            string prompt = (plugin.Settings.EffectiveAnnounceGameDescriptions || string.IsNullOrEmpty(choice))
+                ? rawPrompt
+                : string.Empty;
 
             string unavailable = !EffectsHelper.IsInteractionChoicePossible(interaction.Info.MainChoice)
                 ? plugin.Loc.T("mod.ui.disabled")
@@ -83,22 +118,25 @@ namespace MilkiDeliveryAccess.Demo.Patches
             if (plugin == null || !plugin.CanSpeakGameEvent()) return;
 
             var info = deliveryActionData.DeliveryInfo;
-            plugin.Speech.Enqueue(
-                plugin.Loc.T("mod.ui.delivery_receipt", info.MilkCount, info.PricePerBottle, info.Money),
-                SpeechPriority.Interrupt);
+            string msg = plugin.Loc.T("mod.ui.delivery_receipt", info.MilkCount, info.PricePerBottle, info.Money);
+            plugin.Speech.Enqueue(msg, SpeechPriority.Interrupt);
+            plugin.RecordGameplayMessage(BufferCategory.Deliveries, msg);
         }
 
         [HarmonyPatch(typeof(NightPanel), nameof(NightPanel.Setup))]
         [HarmonyPostfix]
-        private static void NightPanel_Setup_Postfix()
+        private static void NightPanel_Setup_Postfix(bool isPassedOut)
         {
             var plugin = MilkiDeliveryAccessPlugin.Instance;
             if (plugin == null || !plugin.CanSpeakGameEvent()) return;
 
             string dist = plugin.Loc.T("pattern.meters", PlayerData.DailyDistance);
-            plugin.Speech.Enqueue(
-                plugin.Loc.T("mod.ui.night_summary", PlayerData.Day, PlayerData.DailyMilk, PlayerData.DailyMoney, PlayerData.Money, dist),
-                SpeechPriority.Interrupt);
+            string summary = plugin.Loc.T("mod.ui.night_summary", PlayerData.Day, PlayerData.DailyMilk, PlayerData.DailyMoney, PlayerData.Money, dist);
+            string msg = isPassedOut
+                ? plugin.Loc.JoinSentences(plugin.Loc.T("mod.night.passed_out"), summary)
+                : summary;
+            plugin.Speech.Enqueue(msg, SpeechPriority.Interrupt);
+            plugin.RecordGameplayMessage(BufferCategory.TimeAndStatus, msg);
         }
 
         [HarmonyPatch(typeof(FarmPanelResults), nameof(FarmPanelResults.Open))]
@@ -121,7 +159,9 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 }
             }
             string summary = parts.Count > 0 ? string.Join(", ", parts) : "0";
-            plugin.Speech.Enqueue(plugin.Loc.T("mod.ui.cow_milk_results", summary), SpeechPriority.Interrupt);
+            string msg = plugin.Loc.T("mod.ui.cow_milk_results", summary);
+            plugin.Speech.Enqueue(msg, SpeechPriority.Interrupt);
+            plugin.RecordGameplayMessage(BufferCategory.Deliveries, msg);
         }
 
         [HarmonyPatch(typeof(FarmPanelResults), nameof(FarmPanelResults.OnResultsAnimatorClosed))]
@@ -141,9 +181,9 @@ namespace MilkiDeliveryAccess.Demo.Patches
 
             int lvl = FarmCowManager.HappinessLevelResult + 1;
             int nextReq = FarmCowManager.HappinessLevelInfo.HappinessToNextLevel;
-            plugin.Speech.Enqueue(
-                plugin.Loc.T("mod.ui.cow_happiness", lvl, FarmCowManager.HappinessValueResult, nextReq),
-                SpeechPriority.Queued);
+            string msg = plugin.Loc.T("mod.ui.cow_happiness", lvl, FarmCowManager.HappinessValueResult, nextReq);
+            plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+            plugin.RecordGameplayMessage(BufferCategory.Deliveries, msg);
         }
 
         [HarmonyPatch(typeof(TooltipManager), nameof(TooltipManager.ActivateTooltip))]

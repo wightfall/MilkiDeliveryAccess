@@ -13,7 +13,7 @@ namespace MilkiDeliveryAccess.Tests
 {
     public sealed class LocalizationTests
     {
-        private const int ExpectedModKeyCount = 388;
+        private const int ExpectedModKeyCount = 495;
         private const int ExpectedGameThKeyCount = 944;
 
         private static readonly Regex FormatPlaceholderRegex = new Regex(@"\{(\d+)(?:[^}]*)\}", RegexOptions.Compiled);
@@ -47,7 +47,7 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
-        public void EmbeddedModLocales_EnAndTh_Have388IdenticalKeysMatchingPlaceholdersAndCleanPunctuation()
+        public void EmbeddedModLocales_EnAndTh_Have495IdenticalKeysMatchingPlaceholdersAndCleanPunctuation()
         {
             var en = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_en.txt");
             var th = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_th.txt");
@@ -75,6 +75,12 @@ namespace MilkiDeliveryAccess.Tests
 
                 // Zero stray sentence-ending ASCII periods in mod_th.txt (preserves น., MilkiDelivery.exe, ...)
                 Assert.False(StrayThaiPeriodRegex.IsMatch(thVal), $"Stray ASCII '.' in mod_th.txt key '{key}': '{thVal}'");
+
+                // Zero leftover F3 30-message speech history keys or mentions
+                Assert.False(key.StartsWith("key.f3", StringComparison.Ordinal), $"Legacy F3 key still present: '{key}'");
+                Assert.False(key.StartsWith("mod.history", StringComparison.Ordinal), $"Legacy history key still present: '{key}'");
+                Assert.DoesNotMatch(@"\bF3\b", enVal);
+                Assert.DoesNotMatch(@"\bF3\b", thVal);
 
                 var enPlaceholders = ExtractPlaceholderIndices(enVal);
                 var thPlaceholders = ExtractPlaceholderIndices(thVal);

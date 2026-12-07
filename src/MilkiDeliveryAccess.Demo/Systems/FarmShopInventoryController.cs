@@ -69,15 +69,37 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.PageDown)
             {
+                int beforePage = bag.CurrentPage;
+                int beforeSfx = Patches.GameplayPatches.GameSoundPlayCount;
                 bag.OnBagArrowRightClicked();
-                _inventoryIndex = bag.CurrentPage * bag.ItemsPerPage;
+                if (bag.CurrentPage == beforePage)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (Patches.GameplayPatches.GameSoundPlayCount == beforeSfx)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiActivate);
+                }
+                _inventoryIndex = Mathf.Clamp(bag.CurrentPage * bag.ItemsPerPage, 0, Mathf.Max(0, items.Count - 1));
                 AnnounceInventoryPage(bag, items.Count);
                 return;
             }
             if (input.PageUp)
             {
+                int beforePage = bag.CurrentPage;
+                int beforeSfx = Patches.GameplayPatches.GameSoundPlayCount;
                 bag.OnBagArrowLeftClicked();
-                _inventoryIndex = bag.CurrentPage * bag.ItemsPerPage;
+                if (bag.CurrentPage == beforePage)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (Patches.GameplayPatches.GameSoundPlayCount == beforeSfx)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiActivate);
+                }
+                _inventoryIndex = Mathf.Clamp(bag.CurrentPage * bag.ItemsPerPage, 0, Mathf.Max(0, items.Count - 1));
                 AnnounceInventoryPage(bag, items.Count);
                 return;
             }
@@ -97,18 +119,55 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return;
             }
 
+            if (input.Home)
+            {
+                if (_inventoryIndex == 0)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _inventoryIndex = 0;
+                SyncInventorySelection();
+                AnnounceInventoryItem();
+                return;
+            }
+            if (input.End)
+            {
+                int last = items.Count - 1;
+                if (_inventoryIndex == last)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _inventoryIndex = last;
+                SyncInventorySelection();
+                AnnounceInventoryItem();
+                return;
+            }
             if (input.Down || input.Right || input.Tab)
             {
-                _inventoryIndex = NavigationHelper.StepIndex(_inventoryIndex, +1, items.Count, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int next = NavigationHelper.StepIndex(_inventoryIndex, +1, items.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && next == _inventoryIndex)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _inventoryIndex = next;
                 SyncInventorySelection();
                 AnnounceInventoryItem();
                 return;
             }
             if (input.Up || input.Left || input.ShiftTab)
             {
-                _inventoryIndex = NavigationHelper.StepIndex(_inventoryIndex, -1, items.Count, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int prev = NavigationHelper.StepIndex(_inventoryIndex, -1, items.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && prev == _inventoryIndex)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _inventoryIndex = prev;
                 SyncInventorySelection();
                 AnnounceInventoryItem();
                 return;
@@ -122,7 +181,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     var item = items[_inventoryIndex];
                     if (item.DataObject.CanUse)
                     {
-                        desc.OnUseButtonClicked();
+                        _audio.RunWithCueFallback(() => desc.OnUseButtonClicked(), ModAudioCue.UiActivate);
                         if (_inventoryIndex >= PlayerData.Inventory.Items.Count)
                         {
                             _inventoryIndex = Mathf.Max(0, PlayerData.Inventory.Items.Count - 1);
@@ -141,7 +200,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 if (_inventoryIndex >= 0 && _inventoryIndex < items.Count && items[_inventoryIndex].DataObject.CanDiscard)
                 {
-                    desc.OnDiscardButtonClicked();
+                    _audio.RunWithCueFallback(() => desc.OnDiscardButtonClicked(), ModAudioCue.UiActivate);
                     if (_inventoryIndex >= PlayerData.Inventory.Items.Count)
                     {
                         _inventoryIndex = Mathf.Max(0, PlayerData.Inventory.Items.Count - 1);
@@ -160,8 +219,15 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         private void AnnounceInventoryPage(InventoryPanelBag bag, int itemCount)
         {
-            int maxPages = Mathf.Max(1, (itemCount - 1) / Mathf.Max(1, bag.ItemsPerPage) + 1);
-            _speech.Enqueue(_loc.T("mod.ui.page", bag.CurrentPage + 1, maxPages), SpeechPriority.Interrupt);
+            if (_settings.EffectiveAnnouncePositions)
+            {
+                int maxPages = Mathf.Max(1, (itemCount - 1) / Mathf.Max(1, bag.ItemsPerPage) + 1);
+                _speech.Enqueue(_loc.T("mod.ui.page", bag.CurrentPage + 1, maxPages), SpeechPriority.Interrupt);
+            }
+            else
+            {
+                AnnounceInventoryItem(SpeechPriority.Interrupt);
+            }
         }
 
         private void AnnounceInventoryItem(SpeechPriority? priorityOverride = null)
@@ -183,11 +249,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 $"{_loc.TranslateGameText(dobj.DisplayName)}, {_loc.T("pattern.quantity", item.Amount)}"
             };
 
-            if (!string.IsNullOrEmpty(dobj.DescriptionEffect))
+            if (_settings.EffectiveAnnounceGameDescriptions && !string.IsNullOrEmpty(dobj.DescriptionEffect))
             {
                 parts.Add(_loc.TranslateGameText(dobj.DescriptionEffect));
             }
-            if (!_settings.ConciseSpeech && !string.IsNullOrEmpty(dobj.DescriptionFlavor))
+            if (_settings.EffectiveAnnounceGameDescriptions && !string.IsNullOrEmpty(dobj.DescriptionFlavor))
             {
                 parts.Add(_loc.TranslateGameText(dobj.DescriptionFlavor));
             }
@@ -199,7 +265,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 parts.Add(_loc.TranslateGameText("Discard item"));
             }
-            if (_settings.AnnounceRolesAndPositions && !_settings.ConciseSpeech)
+            if (_settings.EffectiveAnnouncePositions)
             {
                 parts.Add(_loc.T("pattern.ratio", _inventoryIndex + 1, items.Count));
             }
@@ -230,7 +296,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.KeyQ)
             {
-                UIManager.CloseMainMenus(shouldCloseWoodPanel: true);
+                _audio.RunWithCueFallback(() => UIManager.CloseMainMenus(shouldCloseWoodPanel: true), ModAudioCue.UiClose);
                 return;
             }
 
@@ -240,36 +306,93 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return;
             }
 
+            var quests = GetSortedVisibleQuests();
             var book = GameReflection.GetField<QuestsBookPanel>(GameReflection.QuestsUI_BookPanel, UIManager.Quests);
-            if (input.PageDown && book != null)
+            if ((input.PageDown || input.PageUp) && book != null)
             {
-                book.OnRightPageButtonClicked();
-                int curPage = GameReflection.GetInt(GameReflection.QuestsBook_CurrentPage, book, 0);
-                _speech.Enqueue(_loc.T("mod.ui.page", curPage + 1, curPage + 1), SpeechPriority.Interrupt);
-                return;
-            }
-            if (input.PageUp && book != null)
-            {
-                book.OnLeftPageButtonClicked();
-                int curPage = GameReflection.GetInt(GameReflection.QuestsBook_CurrentPage, book, 0);
-                _speech.Enqueue(_loc.T("mod.ui.page", curPage + 1, curPage + 1), SpeechPriority.Interrupt);
+                if (quests.Count == 0)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                var displays = GameReflection.GetField<QuestNameDisplay[]>(GameReflection.QuestsBook_QuestDisplays, book);
+                int perPage = (displays != null && displays.Length > 0) ? displays.Length : 1;
+                int maxPages = Mathf.Max(1, (quests.Count - 1) / perPage + 1);
+                int beforePage = GameReflection.GetInt(GameReflection.QuestsBook_CurrentPage, book, 0);
+                int beforeSfx = Patches.GameplayPatches.GameSoundPlayCount;
+                if (input.PageDown) book.OnRightPageButtonClicked();
+                else book.OnLeftPageButtonClicked();
+                int afterPage = GameReflection.GetInt(GameReflection.QuestsBook_CurrentPage, book, 0);
+                if (afterPage == beforePage)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (Patches.GameplayPatches.GameSoundPlayCount == beforeSfx)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiActivate);
+                }
+                _questIndex = Mathf.Clamp(afterPage * perPage, 0, quests.Count - 1);
+                if (_settings.EffectiveAnnouncePositions)
+                {
+                    _speech.Enqueue(_loc.T("mod.ui.page", afterPage + 1, maxPages), SpeechPriority.Interrupt);
+                    AnnounceSelectedQuest(SpeechPriority.Queued);
+                }
+                else
+                {
+                    AnnounceSelectedQuest(SpeechPriority.Interrupt);
+                }
                 return;
             }
 
-            var quests = GetSortedVisibleQuests();
             if (quests.Count == 0) return;
 
+            if (input.Home)
+            {
+                if (_questIndex == 0)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _questIndex = 0;
+                AnnounceSelectedQuest();
+                return;
+            }
+            if (input.End)
+            {
+                int last = quests.Count - 1;
+                if (_questIndex == last)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _questIndex = last;
+                AnnounceSelectedQuest();
+                return;
+            }
             if (input.Down || input.Right || input.Tab)
             {
-                _questIndex = NavigationHelper.StepIndex(_questIndex, +1, quests.Count, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int next = NavigationHelper.StepIndex(_questIndex, +1, quests.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && next == _questIndex)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _questIndex = next;
                 AnnounceSelectedQuest();
                 return;
             }
             if (input.Up || input.Left || input.ShiftTab)
             {
-                _questIndex = NavigationHelper.StepIndex(_questIndex, -1, quests.Count, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int prev = NavigationHelper.StepIndex(_questIndex, -1, quests.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && prev == _questIndex)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _questIndex = prev;
                 AnnounceSelectedQuest();
                 return;
             }
@@ -300,7 +423,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 $"{_loc.TranslateGameText(q.DisplayedName)}, {(q.Status == EQuestStatus.Completed ? _loc.T("mod.ui.toggle_on") : _loc.TranslateGameText("Has an ongoing quest"))}"
             };
 
-            if (!_settings.ConciseSpeech && !string.IsNullOrEmpty(q.QuestDescription))
+            if (_settings.EffectiveAnnounceGameDescriptions && !string.IsNullOrEmpty(q.QuestDescription))
             {
                 parts.Add(_loc.TranslateGameText(q.QuestDescription));
             }
@@ -312,7 +435,16 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 parts.Add($"{_loc.TranslateGameText(objectives[i].Text)} ({status})");
             }
 
-            if (_settings.AnnounceRolesAndPositions && !_settings.ConciseSpeech)
+            if (q.Rewards.ResourceChanges != null && q.Rewards.ResourceChanges.Length > 0)
+            {
+                string rewardText = FormatCosts(q.Rewards.ResourceChanges);
+                if (!string.IsNullOrEmpty(rewardText))
+                {
+                    parts.Add(_loc.T("mod.quest.reward", rewardText));
+                }
+            }
+
+            if (_settings.EffectiveAnnouncePositions)
             {
                 parts.Add(_loc.T("pattern.ratio", _questIndex + 1, quests.Count));
             }
@@ -358,15 +490,32 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if ((input.TabNext || input.TabPrev) && tree != null)
             {
                 int curCat = _upgradeCategoryFarm ? 1 : 0;
-                int nextCat = NavigationHelper.StepIndex(curCat, input.TabNext ? +1 : -1, 2, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int nextCat = NavigationHelper.StepIndex(curCat, input.TabNext ? +1 : -1, 2, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && nextCat == curCat)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
 
                 _upgradeCategoryFarm = nextCat == 1;
-                if (_upgradeCategoryFarm) tree.OnToggleCategoryFarm(true);
-                else tree.OnToggleCategoryBike(true);
+                if (wrapped)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiWrap);
+                    if (_upgradeCategoryFarm) tree.OnToggleCategoryFarm(true);
+                    else tree.OnToggleCategoryBike(true);
+                }
+                else
+                {
+                    _audio.RunWithCueFallback(() =>
+                    {
+                        if (_upgradeCategoryFarm) tree.OnToggleCategoryFarm(true);
+                        else tree.OnToggleCategoryBike(true);
+                    }, ModAudioCue.UiActivate);
+                }
                 _upgradeIndex = 0;
                 string catName = _upgradeCategoryFarm ? _loc.TranslateGameText("Farm") : _loc.TranslateGameText("Bike");
-                _speech.Enqueue(_loc.T("mod.ui.tab_switched", catName), SpeechPriority.Interrupt);
+                string catMsg = _settings.EffectiveAnnounceRoles ? _loc.T("mod.ui.tab_switched", catName) : catName;
+                _speech.Enqueue(catMsg, SpeechPriority.Interrupt);
                 AnnounceSelectedUpgrade(SpeechPriority.Queued);
                 return;
             }
@@ -374,17 +523,52 @@ namespace MilkiDeliveryAccess.Demo.Systems
             var nodes = GetVisibleUpgradeNodes(tree);
             if (nodes.Count == 0) return;
 
+            if (input.Home)
+            {
+                if (_upgradeIndex == 0)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _upgradeIndex = 0;
+                AnnounceSelectedUpgrade();
+                return;
+            }
+            if (input.End)
+            {
+                int last = nodes.Count - 1;
+                if (_upgradeIndex == last)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _upgradeIndex = last;
+                AnnounceSelectedUpgrade();
+                return;
+            }
             if (input.Down || input.Right || input.Tab)
             {
-                _upgradeIndex = NavigationHelper.StepIndex(_upgradeIndex, +1, nodes.Count, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int next = NavigationHelper.StepIndex(_upgradeIndex, +1, nodes.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && next == _upgradeIndex)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _upgradeIndex = next;
                 AnnounceSelectedUpgrade();
                 return;
             }
             if (input.Up || input.Left || input.ShiftTab)
             {
-                _upgradeIndex = NavigationHelper.StepIndex(_upgradeIndex, -1, nodes.Count, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int prev = NavigationHelper.StepIndex(_upgradeIndex, -1, nodes.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && prev == _upgradeIndex)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _upgradeIndex = prev;
                 AnnounceSelectedUpgrade();
                 return;
             }
@@ -395,7 +579,13 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 var upg = GameReflection.GetField<UpgradeDataObject>(GameReflection.UpgradeNode_Upgrade, nodes[_upgradeIndex]);
                 if (upg != null && desc != null && upg.CanPayCosts() && !upg.IsMaxLevel && upg.HasRequiredUpgrade)
                 {
-                    desc.OnUpgradeBuyButtonClicked();
+                    string boughtName = _loc.TranslateGameText(upg.DisplayName);
+                    string costText = (upg.CurrentLevelCosts != null && upg.CurrentLevelCosts.Length > 0)
+                        ? FormatCosts(upg.CurrentLevelCosts)
+                        : string.Empty;
+                    _audio.RunWithCueFallback(() => desc.OnUpgradeBuyButtonClicked(), ModAudioCue.UiActivate);
+                    string recordMsg = !string.IsNullOrEmpty(costText) ? $"{boughtName} ({costText})" : boughtName;
+                    MilkiDeliveryAccessPlugin.Instance?.RecordGameplayMessage(BufferCategory.Deliveries, recordMsg);
                     AnnounceSelectedUpgrade(SpeechPriority.Interrupt);
                 }
                 else
@@ -447,7 +637,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
 
             var parts = new List<string>(4) { string.Join(", ", header) };
-            if (!string.IsNullOrEmpty(upg.DescriptionEffect))
+            if (_settings.EffectiveAnnounceGameDescriptions && !string.IsNullOrEmpty(upg.DescriptionEffect))
             {
                 parts.Add(_loc.TranslateGameText(upg.DescriptionEffect));
             }
@@ -455,7 +645,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 parts.Add(FormatCosts(upg.CurrentLevelCosts));
             }
-            if (_settings.AnnounceRolesAndPositions && !_settings.ConciseSpeech)
+            if (_settings.EffectiveAnnouncePositions)
             {
                 parts.Add(_loc.T("pattern.ratio", _upgradeIndex + 1, nodes.Count));
             }
@@ -478,17 +668,52 @@ namespace MilkiDeliveryAccess.Demo.Systems
             var items = GameReflection.GetField<InventoryItemDataObject[]>(GameReflection.ShopUI_ItemsAvailable, UIManager.Shop);
             if (items == null || items.Length == 0) return;
 
+            if (input.Home)
+            {
+                if (_shopIndex == 0)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _shopIndex = 0;
+                AnnounceSelectedShopItem();
+                return;
+            }
+            if (input.End)
+            {
+                int last = items.Length - 1;
+                if (_shopIndex == last)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _shopIndex = last;
+                AnnounceSelectedShopItem();
+                return;
+            }
             if (input.Down || input.Right || input.Tab)
             {
-                _shopIndex = NavigationHelper.StepIndex(_shopIndex, +1, items.Length, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int next = NavigationHelper.StepIndex(_shopIndex, +1, items.Length, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && next == _shopIndex)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _shopIndex = next;
                 AnnounceSelectedShopItem();
                 return;
             }
             if (input.Up || input.Left || input.ShiftTab)
             {
-                _shopIndex = NavigationHelper.StepIndex(_shopIndex, -1, items.Length, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int prev = NavigationHelper.StepIndex(_shopIndex, -1, items.Length, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && prev == _shopIndex)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _shopIndex = prev;
                 AnnounceSelectedShopItem();
                 return;
             }
@@ -499,7 +724,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 var desc = GameReflection.GetField<ItemDescriptionPanel>(GameReflection.ShopUI_DescriptionPanel, UIManager.Shop);
                 if (item != null && desc != null && item.Cost <= PlayerData.Money)
                 {
-                    desc.OnShopItemBuyButtonClicked();
+                    _audio.RunWithCueFallback(() => desc.OnShopItemBuyButtonClicked(), ModAudioCue.UiActivate);
+                    MilkiDeliveryAccessPlugin.Instance?.RecordGameplayMessage(
+                        BufferCategory.Deliveries,
+                        $"{_loc.TranslateGameText(item.DisplayName)}, {_loc.T("mod.ui.cost_money", item.Cost)}");
                     AnnounceSelectedShopItem(SpeechPriority.Queued);
                 }
                 else
@@ -528,7 +756,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 $"{_loc.TranslateGameText(item.DisplayName)}, {_loc.T("mod.ui.cost_money", item.Cost)}, {_loc.TranslateGameText("Owned")}: {owned}"
             };
 
-            if (!string.IsNullOrEmpty(item.DescriptionEffect))
+            if (_settings.EffectiveAnnounceGameDescriptions && !string.IsNullOrEmpty(item.DescriptionEffect))
             {
                 parts.Add(_loc.TranslateGameText(item.DescriptionEffect));
             }
@@ -536,7 +764,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 parts.Add(_loc.T("mod.ui.disabled"));
             }
-            if (_settings.AnnounceRolesAndPositions && !_settings.ConciseSpeech)
+            if (_settings.EffectiveAnnouncePositions)
             {
                 parts.Add(_loc.T("pattern.ratio", _shopIndex + 1, items.Length));
             }
@@ -566,7 +794,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 {
                     ScreenDetector.IsFarmResultsClosing = true;
                     var results = GameReflection.GetField<FarmPanelResults>(GameReflection.FarmCowUI_Results, UIManager.FarmCow);
-                    results?.OnCloseButtonClicked();
+                    if (results != null)
+                    {
+                        _audio.RunWithCueFallback(() => results.OnCloseButtonClicked(), ModAudioCue.UiClose);
+                    }
                 }
                 return;
             }
@@ -593,17 +824,52 @@ namespace MilkiDeliveryAccess.Demo.Systems
             // Main Cow Nook rows: [0] Pet Milki, [1..unlockedSlots] Food Slots, [unlockedSlots + 1] Feed button
             int totalRows = unlockedSlots + 2;
 
+            if (input.Home)
+            {
+                if (_cowRowIndex == 0)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _cowRowIndex = 0;
+                AnnounceCowRow();
+                return;
+            }
+            if (input.End)
+            {
+                int last = totalRows - 1;
+                if (_cowRowIndex == last)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _cowRowIndex = last;
+                AnnounceCowRow();
+                return;
+            }
             if (input.Down || input.Tab)
             {
-                _cowRowIndex = NavigationHelper.StepIndex(_cowRowIndex, +1, totalRows, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int next = NavigationHelper.StepIndex(_cowRowIndex, +1, totalRows, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && next == _cowRowIndex)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _cowRowIndex = next;
                 AnnounceCowRow();
                 return;
             }
             if (input.Up || input.ShiftTab)
             {
-                _cowRowIndex = NavigationHelper.StepIndex(_cowRowIndex, -1, totalRows, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int prev = NavigationHelper.StepIndex(_cowRowIndex, -1, totalRows, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && prev == _cowRowIndex)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _cowRowIndex = prev;
                 AnnounceCowRow();
                 return;
             }
@@ -622,13 +888,35 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
                 if ((input.Right || input.KeyPlus) && curItem != null)
                 {
+                    int beforeAmt = curItem.Amount;
+                    int beforeSfx = Patches.GameplayPatches.GameSoundPlayCount;
                     slot.OnButtonFoodPlusClicked();
+                    var afterItem = FarmCowManager.FoodItems[slotIdx];
+                    if (afterItem != null && afterItem.Amount == beforeAmt)
+                    {
+                        _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    }
+                    else if (Patches.GameplayPatches.GameSoundPlayCount == beforeSfx)
+                    {
+                        _audio.PlayModCue(ModAudioCue.UiActivate);
+                    }
                     AnnounceCowRow(SpeechPriority.Interrupt);
                     return;
                 }
                 if ((input.Left || input.KeyMinus) && curItem != null)
                 {
+                    int beforeAmt = curItem.Amount;
+                    int beforeSfx = Patches.GameplayPatches.GameSoundPlayCount;
                     slot.OnButtonFoodMinusClicked();
+                    var afterItem = FarmCowManager.FoodItems[slotIdx];
+                    if (afterItem != null && afterItem.Amount == beforeAmt)
+                    {
+                        _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    }
+                    else if (Patches.GameplayPatches.GameSoundPlayCount == beforeSfx)
+                    {
+                        _audio.PlayModCue(ModAudioCue.UiActivate);
+                    }
                     AnnounceCowRow(SpeechPriority.Interrupt);
                     return;
                 }
@@ -645,7 +933,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 var feederResults = GameReflection.GetField<FarmFeederResults>(GameReflection.FarmFeeder_Results, feeder);
                 if (feederResults != null && FarmCowManager.ComputedResults.Count > 0)
                 {
-                    feederResults.OnFeedButtonClicked();
+                    _audio.RunWithCueFallback(() => feederResults.OnFeedButtonClicked(), ModAudioCue.UiActivate);
                 }
                 else
                 {
@@ -657,16 +945,19 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private void PetMilki()
         {
             var uiCow = UIManager.FarmCow.GetComponentInChildren<UICow>(includeInactive: false);
-            if (uiCow != null && GameReflection.UICow_OnCowClicked != null)
+            _audio.RunWithCueFallback(() =>
             {
-                GameReflection.UICow_OnCowClicked.Invoke(uiCow, null);
-            }
-            else
-            {
-                FarmCowManager.PetCow();
-                SoundsManager.PlaySound(ESoundName.Cow);
-                UIManager.FarmCow.Refresh();
-            }
+                if (uiCow != null && GameReflection.UICow_OnCowClicked != null)
+                {
+                    GameReflection.UICow_OnCowClicked.Invoke(uiCow, null);
+                }
+                else
+                {
+                    FarmCowManager.PetCow();
+                    SoundsManager.PlaySound(ESoundName.Cow);
+                    UIManager.FarmCow.Refresh();
+                }
+            }, ModAudioCue.UiActivate);
 
             int lvl = PlayerData.CowHappinessLevel + 1;
             int nextReq = FarmCowManager.HappinessLevelInfo.HappinessToNextLevel;
@@ -690,7 +981,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _foodChoiceIndex = 0;
 
             var panel = GameReflection.GetField<FarmFoodSelectionPanel>(GameReflection.FarmFoodSlot_SelectionPanel, slot);
-            panel?.Open();
+            _audio.RunWithCueFallback(() => panel?.Open(), ModAudioCue.UiActivate);
             AnnounceFoodChoice(cowFoods, SpeechPriority.Interrupt);
         }
 
@@ -702,22 +993,57 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (input.Cancel || cowFoods.Count == 0)
             {
                 _isSelectingFood = false;
-                panel?.Close();
+                _audio.RunWithCueFallback(() => panel?.Close(), ModAudioCue.UiClose);
                 AnnounceCowRow(SpeechPriority.Interrupt);
                 return;
             }
 
+            if (input.Home)
+            {
+                if (_foodChoiceIndex == 0)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _foodChoiceIndex = 0;
+                AnnounceFoodChoice(cowFoods);
+                return;
+            }
+            if (input.End)
+            {
+                int last = cowFoods.Count - 1;
+                if (_foodChoiceIndex == last)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _foodChoiceIndex = last;
+                AnnounceFoodChoice(cowFoods);
+                return;
+            }
             if (input.Down || input.Right || input.Tab)
             {
-                _foodChoiceIndex = NavigationHelper.StepIndex(_foodChoiceIndex, +1, cowFoods.Count, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int next = NavigationHelper.StepIndex(_foodChoiceIndex, +1, cowFoods.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && next == _foodChoiceIndex)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _foodChoiceIndex = next;
                 AnnounceFoodChoice(cowFoods);
                 return;
             }
             if (input.Up || input.Left || input.ShiftTab)
             {
-                _foodChoiceIndex = NavigationHelper.StepIndex(_foodChoiceIndex, -1, cowFoods.Count, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int prev = NavigationHelper.StepIndex(_foodChoiceIndex, -1, cowFoods.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && prev == _foodChoiceIndex)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _foodChoiceIndex = prev;
                 AnnounceFoodChoice(cowFoods);
                 return;
             }
@@ -725,7 +1051,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 var chosen = cowFoods[_foodChoiceIndex];
                 _isSelectingFood = false;
-                slot.SelectItem(chosen.ItemId);
+                _audio.RunWithCueFallback(() => slot.SelectItem(chosen.ItemId), ModAudioCue.UiActivate);
                 AnnounceCowRow(SpeechPriority.Interrupt);
             }
         }
@@ -735,8 +1061,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _foodChoiceIndex = Mathf.Clamp(_foodChoiceIndex, 0, cowFoods.Count - 1);
             var item = cowFoods[_foodChoiceIndex];
             string name = _loc.TranslateGameText(item.DataObject.DisplayName);
-            string desc = _settings.ConciseSpeech ? string.Empty : _loc.TranslateGameText(item.DataObject.DescriptionFood);
-            string pos = (_settings.AnnounceRolesAndPositions && !_settings.ConciseSpeech)
+            string desc = _settings.EffectiveAnnounceGameDescriptions ? _loc.TranslateGameText(item.DataObject.DescriptionFood) : string.Empty;
+            string pos = _settings.EffectiveAnnouncePositions
                 ? _loc.T("pattern.ratio", _foodChoiceIndex + 1, cowFoods.Count)
                 : string.Empty;
 
@@ -749,7 +1075,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
             int unlockedSlots = PlayerData.Upgrades.GetFoodSlotsNumber();
             int totalRows = unlockedSlots + 2;
             _cowRowIndex = Mathf.Clamp(_cowRowIndex, 0, totalRows - 1);
-            bool includeRoles = _settings.AnnounceRolesAndPositions && !_settings.ConciseSpeech;
+            bool includeRoles = _settings.EffectiveAnnounceRoles;
+            bool includePos = _settings.EffectiveAnnouncePositions;
 
             var parts = new List<string>(4);
             if (_cowRowIndex == 0)
@@ -783,7 +1110,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 parts.Add(state);
             }
 
-            if (includeRoles)
+            if (includePos)
             {
                 parts.Add(_loc.T("pattern.ratio", _cowRowIndex + 1, totalRows));
             }

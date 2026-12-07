@@ -13,13 +13,20 @@ namespace MilkiDeliveryAccess.Core.Help
         public string Announcement { get; }
         public bool Moved { get; }
         public bool HitBoundary { get; }
+        public bool Wrapped { get; }
         public bool ChangedGroup { get; }
 
-        public BrowserMoveResult(string announcement, bool moved, bool hitBoundary, bool changedGroup = false)
+        public BrowserMoveResult(
+            string announcement,
+            bool moved,
+            bool hitBoundary,
+            bool changedGroup = false,
+            bool wrapped = false)
         {
             Announcement = announcement ?? string.Empty;
             Moved = moved;
             HitBoundary = hitBoundary;
+            Wrapped = wrapped;
             ChangedGroup = changedGroup;
         }
     }
@@ -41,7 +48,11 @@ namespace MilkiDeliveryAccess.Core.Help
 
         public bool IsOpen { get; private set; }
         public bool WrapNavigation { get; set; } = true;
+        public bool AnnouncePositions { get; set; } = true;
+        public bool AnnounceDescriptions { get; set; } = true;
+        public bool AnnounceHints { get; set; } = true;
         public bool LastHitBoundary { get; private set; }
+        public bool LastWrapped { get; private set; }
 
         public IReadOnlyList<ReferenceGroup> Groups => _groups;
         public int GroupIndex => _groupIndex;
@@ -88,9 +99,13 @@ namespace MilkiDeliveryAccess.Core.Help
             _groupIndex = 0;
             _entryIndex = -1;
             LastHitBoundary = false;
+            LastWrapped = false;
+            string opener = AnnounceHints
+                ? loc.T("help.browser.opened")
+                : loc.T("help.browser.opened_short");
             return TextSanitizer.JoinSentences(
                 loc.CurrentLanguage,
-                loc.T("help.browser.opened"),
+                opener,
                 FormatCurrentGroupAnnouncement(loc));
         }
 
@@ -99,6 +114,7 @@ namespace MilkiDeliveryAccess.Core.Help
             if (loc == null) throw new ArgumentNullException(nameof(loc));
             IsOpen = false;
             LastHitBoundary = false;
+            LastWrapped = false;
             return TextSanitizer.NormalizeForSpeech(loc.T("help.browser.closed"), loc.CurrentLanguage);
         }
 
@@ -123,7 +139,8 @@ namespace MilkiDeliveryAccess.Core.Help
                 FormatCurrentAnnouncement(loc),
                 moved: moved,
                 hitBoundary: LastHitBoundary,
-                changedGroup: changedGroup);
+                changedGroup: changedGroup,
+                wrapped: LastWrapped);
         }
 
         /// <summary>
@@ -147,7 +164,8 @@ namespace MilkiDeliveryAccess.Core.Help
                 FormatCurrentAnnouncement(loc),
                 moved: moved,
                 hitBoundary: LastHitBoundary,
-                changedGroup: changedGroup);
+                changedGroup: changedGroup,
+                wrapped: LastWrapped);
         }
 
         /// <summary>
@@ -161,6 +179,7 @@ namespace MilkiDeliveryAccess.Core.Help
                 _groupIndex++;
                 _entryIndex = -1;
                 LastHitBoundary = false;
+                LastWrapped = false;
                 return true;
             }
 
@@ -169,10 +188,12 @@ namespace MilkiDeliveryAccess.Core.Help
                 _groupIndex = 0;
                 _entryIndex = -1;
                 LastHitBoundary = false;
+                LastWrapped = true;
                 return true;
             }
 
             LastHitBoundary = true;
+            LastWrapped = false;
             return false;
         }
 
@@ -185,7 +206,8 @@ namespace MilkiDeliveryAccess.Core.Help
                 announcement,
                 moved: moved,
                 hitBoundary: LastHitBoundary,
-                changedGroup: moved);
+                changedGroup: moved,
+                wrapped: LastWrapped);
         }
 
         /// <summary>
@@ -199,6 +221,7 @@ namespace MilkiDeliveryAccess.Core.Help
                 _groupIndex--;
                 _entryIndex = -1;
                 LastHitBoundary = false;
+                LastWrapped = false;
                 return true;
             }
 
@@ -207,10 +230,12 @@ namespace MilkiDeliveryAccess.Core.Help
                 _groupIndex = _groups.Count - 1;
                 _entryIndex = -1;
                 LastHitBoundary = false;
+                LastWrapped = true;
                 return true;
             }
 
             LastHitBoundary = true;
+            LastWrapped = false;
             return false;
         }
 
@@ -223,7 +248,8 @@ namespace MilkiDeliveryAccess.Core.Help
                 announcement,
                 moved: moved,
                 hitBoundary: LastHitBoundary,
-                changedGroup: moved);
+                changedGroup: moved,
+                wrapped: LastWrapped);
         }
 
         /// <summary>
@@ -235,6 +261,7 @@ namespace MilkiDeliveryAccess.Core.Help
             _groupIndex = 0;
             _entryIndex = -1;
             LastHitBoundary = false;
+            LastWrapped = false;
             return changed;
         }
 
@@ -261,6 +288,7 @@ namespace MilkiDeliveryAccess.Core.Help
             _groupIndex = targetGroup;
             _entryIndex = targetEntry;
             LastHitBoundary = false;
+            LastWrapped = false;
             return changed;
         }
 
@@ -290,9 +318,15 @@ namespace MilkiDeliveryAccess.Core.Help
 
             if (IsOnGroupHeading)
             {
+                string heading = FormatCurrentGroupAnnouncement(loc);
+                if (!AnnounceHints)
+                {
+                    return heading;
+                }
+
                 return TextSanitizer.JoinSentences(
                     loc.CurrentLanguage,
-                    FormatCurrentGroupAnnouncement(loc),
+                    heading,
                     loc.T("help.browser.group_heading_hint"));
             }
 
@@ -325,9 +359,23 @@ namespace MilkiDeliveryAccess.Core.Help
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
             string title = loc.T(CurrentGroup.TitleKey);
-            return TextSanitizer.NormalizeForSpeech(
-                loc.T("help.browser.group_header", title, _groupIndex + 1, _groups.Count, CurrentGroup.Entries.Count),
-                loc.CurrentLanguage);
+            int count = CurrentGroup.Entries.Count;
+
+            string raw;
+            if (AnnouncePositions)
+            {
+                raw = count == 1
+                    ? loc.T("help.browser.group_header_single", title, _groupIndex + 1, _groups.Count)
+                    : loc.T("help.browser.group_header", title, _groupIndex + 1, _groups.Count, count);
+            }
+            else
+            {
+                raw = count == 1
+                    ? loc.T("help.browser.group_header_single_no_pos", title)
+                    : loc.T("help.browser.group_header_no_pos", title, count);
+            }
+
+            return TextSanitizer.NormalizeForSpeech(raw, loc.CurrentLanguage);
         }
 
         public string FormatCurrentEntryAnnouncement(LocalizationManager loc)
@@ -340,16 +388,23 @@ namespace MilkiDeliveryAccess.Core.Help
 
             var entry = CurrentEntry!;
             string label = loc.T(entry.LabelKey);
-            string desc = loc.T(entry.DescriptionKey);
-            string key = entry.IsSoundCue ? "help.browser.cue_entry" : "help.browser.key_entry";
-            return TextSanitizer.NormalizeForSpeech(
-                loc.T(key, label, desc, _entryIndex + 1, CurrentGroup.Entries.Count),
-                loc.CurrentLanguage);
+            string mainPart = AnnounceDescriptions
+                ? loc.T("help.browser.entry_with_desc", label, loc.T(entry.DescriptionKey))
+                : label;
+            string hintPart = (entry.IsSoundCue && AnnounceHints)
+                ? loc.T("help.browser.cue_hint")
+                : string.Empty;
+            string posPart = AnnouncePositions
+                ? loc.T("help.browser.item_position", _entryIndex + 1, CurrentGroup.Entries.Count)
+                : string.Empty;
+
+            return TextSanitizer.JoinSentences(loc.CurrentLanguage, mainPart, hintPart, posPart);
         }
 
         private bool MoveNextCore(out bool changedGroup)
         {
             changedGroup = false;
+            LastWrapped = false;
 
             if (_entryIndex < 0)
             {
@@ -381,6 +436,7 @@ namespace MilkiDeliveryAccess.Core.Help
                 _groupIndex = 0;
                 _entryIndex = -1;
                 LastHitBoundary = false;
+                LastWrapped = true;
                 changedGroup = true;
                 return true;
             }
@@ -392,6 +448,7 @@ namespace MilkiDeliveryAccess.Core.Help
         private bool MovePreviousCore(out bool changedGroup)
         {
             changedGroup = false;
+            LastWrapped = false;
 
             if (_entryIndex > 0)
             {
@@ -423,6 +480,7 @@ namespace MilkiDeliveryAccess.Core.Help
                 _groupIndex = _groups.Count - 1;
                 _entryIndex = CurrentGroup.Entries.Count - 1;
                 LastHitBoundary = false;
+                LastWrapped = true;
                 changedGroup = true;
                 return true;
             }
@@ -443,7 +501,6 @@ namespace MilkiDeliveryAccess.Core.Help
                         new ReferenceEntry("key.f1", "key.f1.label", "key.f1.desc"),
                         new ReferenceEntry("key.shift_f1", "key.shift_f1.label", "key.shift_f1.desc"),
                         new ReferenceEntry("key.f2", "key.f2.label", "key.f2.desc"),
-                        new ReferenceEntry("key.f3", "key.f3.label", "key.f3.desc"),
                         new ReferenceEntry("key.f4", "key.f4.label", "key.f4.desc"),
                         new ReferenceEntry("key.f5", "key.f5.label", "key.f5.desc"),
                         new ReferenceEntry("key.f6", "key.f6.label", "key.f6.desc"),
@@ -459,6 +516,9 @@ namespace MilkiDeliveryAccess.Core.Help
                         new ReferenceEntry("key.world_interact", "key.world_interact.label", "key.world_interact.desc"),
                         new ReferenceEntry("key.scanner_category", "key.scanner_category.label", "key.scanner_category.desc"),
                         new ReferenceEntry("key.scanner_cycle", "key.scanner_cycle.label", "key.scanner_cycle.desc"),
+                        new ReferenceEntry("key.buffer_messages", "key.buffer_messages.label", "key.buffer_messages.desc"),
+                        new ReferenceEntry("key.buffer_categories", "key.buffer_categories.label", "key.buffer_categories.desc"),
+                        new ReferenceEntry("key.buffer_first_last", "key.buffer_first_last.label", "key.buffer_first_last.desc"),
                         new ReferenceEntry("key.beacon", "key.beacon.label", "key.beacon.desc"),
                         new ReferenceEntry("key.hud", "key.hud.label", "key.hud.desc"),
                         new ReferenceEntry("key.location", "key.location.label", "key.location.desc"),

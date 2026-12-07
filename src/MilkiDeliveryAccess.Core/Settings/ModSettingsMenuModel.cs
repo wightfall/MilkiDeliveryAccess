@@ -58,9 +58,13 @@ namespace MilkiDeliveryAccess.Core.Settings
         public bool Moved { get; }
         public bool Changed { get; }
         public bool HitBoundary { get; }
+        public bool Wrapped { get; }
         public bool ChangedGroup { get; }
         public ModAudioCue? PreviewCue { get; }
         public bool WasReset { get; }
+        public string? ChangedSettingId { get; }
+        public string? ChangedSettingName { get; }
+        public string? ChangedSettingValue { get; }
 
         public SettingsActionResult(
             string announcement,
@@ -69,15 +73,23 @@ namespace MilkiDeliveryAccess.Core.Settings
             bool hitBoundary = false,
             bool changedGroup = false,
             ModAudioCue? previewCue = null,
-            bool wasReset = false)
+            bool wasReset = false,
+            string? changedSettingId = null,
+            string? changedSettingName = null,
+            string? changedSettingValue = null,
+            bool wrapped = false)
         {
             Announcement = announcement ?? string.Empty;
             Moved = moved;
             Changed = changed;
             HitBoundary = hitBoundary;
+            Wrapped = wrapped;
             ChangedGroup = changedGroup;
             PreviewCue = previewCue;
             WasReset = wasReset;
+            ChangedSettingId = changed ? changedSettingId : null;
+            ChangedSettingName = changed ? changedSettingName : null;
+            ChangedSettingValue = changed ? changedSettingValue : null;
         }
     }
 
@@ -90,7 +102,11 @@ namespace MilkiDeliveryAccess.Core.Settings
     /// - Up Arrow steps back, returns from item 0 to the current Group Heading, and moves from a heading to the last item of the previous group.
     /// - Left / Right adjusts volumes by 5%, toggles booleans, or cycles choices, requesting live cue previews for audio items.
     /// - Enter toggles/activates/previews, with a 2-step confirmation for Reset All Settings to Default.
-    /// - Always respects <see cref="ModSettingsData.WrapMenus"/> and exposes <see cref="LastHitBoundary"/>.
+    /// - Respects <see cref="ModSettingsData.WrapMenus"/>, <see cref="ModSettingsData.AnnouncePositions"/>,
+    ///   <see cref="ModSettingsData.AnnounceModDescriptions"/>, <see cref="ModSettingsData.AnnounceModHints"/>,
+    ///   and <see cref="ModSettingsData.ConciseSpeech"/>.
+    /// - Exposes <see cref="LastHitBoundary"/>, <see cref="LastValueChanged"/>, and metadata about the last changed setting
+    ///   so callers persist &amp; log only when a value actually changed.
     /// </summary>
     public sealed class ModSettingsMenuModel
     {
@@ -101,6 +117,11 @@ namespace MilkiDeliveryAccess.Core.Settings
         public ModSettingsData Settings { get; }
         public bool IsOpen { get; private set; }
         public bool LastHitBoundary { get; private set; }
+        public bool LastWrapped { get; private set; }
+        public bool LastValueChanged { get; private set; }
+        public string? LastChangedSettingId { get; private set; }
+        public string? LastChangedSettingName { get; private set; }
+        public string? LastChangedSettingValue { get; private set; }
         public bool IsResetConfirmationPending { get; private set; }
 
         public IReadOnlyList<SettingsMenuGroup> Groups => _groups;
@@ -132,10 +153,15 @@ namespace MilkiDeliveryAccess.Core.Settings
             _groupIndex = 0;
             _entryIndex = -1;
             LastHitBoundary = false;
+            LastWrapped = false;
+            ClearLastChange();
             IsResetConfirmationPending = false;
+            string opener = Settings.EffectiveAnnounceModHints
+                ? loc.T("settings.menu.opened")
+                : loc.T("settings.menu.opened_short");
             return TextSanitizer.JoinSentences(
                 loc.CurrentLanguage,
-                loc.T("settings.menu.opened"),
+                opener,
                 FormatCurrentGroupAnnouncement(loc));
         }
 
@@ -144,6 +170,8 @@ namespace MilkiDeliveryAccess.Core.Settings
             if (loc == null) throw new ArgumentNullException(nameof(loc));
             IsOpen = false;
             LastHitBoundary = false;
+            LastWrapped = false;
+            ClearLastChange();
             IsResetConfirmationPending = false;
             return TextSanitizer.NormalizeForSpeech(loc.T("settings.menu.closed"), loc.CurrentLanguage);
         }
@@ -152,6 +180,8 @@ namespace MilkiDeliveryAccess.Core.Settings
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
             IsResetConfirmationPending = false;
+            LastWrapped = false;
+            ClearLastChange();
 
             if (_entryIndex < 0)
             {
@@ -180,7 +210,8 @@ namespace MilkiDeliveryAccess.Core.Settings
                 _groupIndex = 0;
                 _entryIndex = -1;
                 LastHitBoundary = false;
-                return new SettingsActionResult(FormatCurrentGroupAnnouncement(loc), moved: true, changedGroup: true);
+                LastWrapped = true;
+                return new SettingsActionResult(FormatCurrentGroupAnnouncement(loc), moved: true, changedGroup: true, wrapped: true);
             }
 
             LastHitBoundary = true;
@@ -191,6 +222,8 @@ namespace MilkiDeliveryAccess.Core.Settings
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
             IsResetConfirmationPending = false;
+            LastWrapped = false;
+            ClearLastChange();
 
             if (_entryIndex > 0)
             {
@@ -219,7 +252,8 @@ namespace MilkiDeliveryAccess.Core.Settings
                 _groupIndex = _groups.Count - 1;
                 _entryIndex = CurrentGroup.Items.Count - 1;
                 LastHitBoundary = false;
-                return new SettingsActionResult(FormatCurrentAnnouncement(loc), moved: true, changedGroup: true);
+                LastWrapped = true;
+                return new SettingsActionResult(FormatCurrentAnnouncement(loc), moved: true, changedGroup: true, wrapped: true);
             }
 
             LastHitBoundary = true;
@@ -230,6 +264,8 @@ namespace MilkiDeliveryAccess.Core.Settings
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
             IsResetConfirmationPending = false;
+            LastWrapped = false;
+            ClearLastChange();
 
             if (_groupIndex + 1 < _groups.Count)
             {
@@ -244,7 +280,8 @@ namespace MilkiDeliveryAccess.Core.Settings
                 _groupIndex = 0;
                 _entryIndex = -1;
                 LastHitBoundary = false;
-                return new SettingsActionResult(FormatCurrentGroupAnnouncement(loc), moved: true, changedGroup: true);
+                LastWrapped = true;
+                return new SettingsActionResult(FormatCurrentGroupAnnouncement(loc), moved: true, changedGroup: true, wrapped: true);
             }
 
             LastHitBoundary = true;
@@ -255,6 +292,8 @@ namespace MilkiDeliveryAccess.Core.Settings
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
             IsResetConfirmationPending = false;
+            LastWrapped = false;
+            ClearLastChange();
 
             if (_groupIndex > 0)
             {
@@ -269,7 +308,8 @@ namespace MilkiDeliveryAccess.Core.Settings
                 _groupIndex = _groups.Count - 1;
                 _entryIndex = -1;
                 LastHitBoundary = false;
-                return new SettingsActionResult(FormatCurrentGroupAnnouncement(loc), moved: true, changedGroup: true);
+                LastWrapped = true;
+                return new SettingsActionResult(FormatCurrentGroupAnnouncement(loc), moved: true, changedGroup: true, wrapped: true);
             }
 
             LastHitBoundary = true;
@@ -280,6 +320,8 @@ namespace MilkiDeliveryAccess.Core.Settings
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
             IsResetConfirmationPending = false;
+            LastWrapped = false;
+            ClearLastChange();
             int prevGroup = _groupIndex;
             bool moved = _groupIndex != 0 || _entryIndex != -1;
             _groupIndex = 0;
@@ -295,6 +337,8 @@ namespace MilkiDeliveryAccess.Core.Settings
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
             IsResetConfirmationPending = false;
+            LastWrapped = false;
+            ClearLastChange();
             int prevGroup = _groupIndex;
             int lastGroup = _groups.Count - 1;
             int lastEntry = _groups[lastGroup].Items.Count - 1;
@@ -319,16 +363,14 @@ namespace MilkiDeliveryAccess.Core.Settings
         public SettingsActionResult AdjustValue(LocalizationManager loc, int delta)
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
+            LastWrapped = false;
             int direction = delta < 0 ? -1 : 1;
 
             if (IsOnGroupHeading)
             {
                 LastHitBoundary = false;
-                return new SettingsActionResult(
-                    TextSanitizer.JoinSentences(
-                        loc.CurrentLanguage,
-                        FormatCurrentGroupAnnouncement(loc),
-                        loc.T("settings.menu.group_heading_hint")));
+                ClearLastChange();
+                return new SettingsActionResult(FormatGroupHeadingWithOptionalHint(loc));
             }
 
             var item = CurrentItem!;
@@ -350,17 +392,19 @@ namespace MilkiDeliveryAccess.Core.Settings
 
                 case SettingsItemKind.Action:
                     LastHitBoundary = false;
+                    ClearLastChange();
                     return new SettingsActionResult(FormatCurrentItemAnnouncement(loc, includePosition: false));
 
                 default:
                     LastHitBoundary = false;
+                    ClearLastChange();
                     return new SettingsActionResult(FormatCurrentAnnouncement(loc));
             }
         }
 
         /// <summary>
         /// Enter / Space activation on the focused node:
-        /// - Group Heading: re-announces heading + hint to press Down arrow.
+        /// - Group Heading: re-announces heading (plus Down arrow hint when <see cref="ModSettingsData.EffectiveAnnounceModHints"/> is true).
         /// - Toggle: flips boolean value and previews cue if enabled.
         /// - Choice: advances to the next option.
         /// - Volume: previews the sound cue live at the current volume.
@@ -369,15 +413,13 @@ namespace MilkiDeliveryAccess.Core.Settings
         public SettingsActionResult Activate(LocalizationManager loc)
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
+            LastWrapped = false;
 
             if (IsOnGroupHeading)
             {
                 LastHitBoundary = false;
-                return new SettingsActionResult(
-                    TextSanitizer.JoinSentences(
-                        loc.CurrentLanguage,
-                        FormatCurrentGroupAnnouncement(loc),
-                        loc.T("settings.menu.group_heading_hint")));
+                ClearLastChange();
+                return new SettingsActionResult(FormatGroupHeadingWithOptionalHint(loc));
             }
 
             var item = CurrentItem!;
@@ -392,6 +434,7 @@ namespace MilkiDeliveryAccess.Core.Settings
                 case SettingsItemKind.Volume:
                 {
                     LastHitBoundary = false;
+                    ClearLastChange();
                     ModAudioCue? preview = item.PreviewCue != ModAudioCue.None ? item.PreviewCue : (ModAudioCue?)null;
                     if (preview.HasValue)
                     {
@@ -407,6 +450,7 @@ namespace MilkiDeliveryAccess.Core.Settings
                     return ActivateActionItem(item, loc);
 
                 default:
+                    ClearLastChange();
                     return new SettingsActionResult(FormatCurrentAnnouncement(loc));
             }
         }
@@ -416,16 +460,30 @@ namespace MilkiDeliveryAccess.Core.Settings
             if (loc == null) throw new ArgumentNullException(nameof(loc));
             return IsOnGroupHeading
                 ? FormatCurrentGroupAnnouncement(loc)
-                : FormatCurrentItemAnnouncement(loc, includePosition: Settings.AnnounceRolesAndPositions && !Settings.ConciseSpeech);
+                : FormatCurrentItemAnnouncement(loc, includePosition: Settings.EffectiveAnnouncePositions);
         }
 
         public string FormatCurrentGroupAnnouncement(LocalizationManager loc)
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
             string title = loc.T(CurrentGroup.TitleKey);
-            return TextSanitizer.NormalizeForSpeech(
-                loc.T("settings.menu.group_header", title, _groupIndex + 1, _groups.Count, CurrentGroup.Items.Count),
-                loc.CurrentLanguage);
+            int count = CurrentGroup.Items.Count;
+
+            string raw;
+            if (Settings.EffectiveAnnouncePositions)
+            {
+                raw = count == 1
+                    ? loc.T("settings.menu.group_header_single", title, _groupIndex + 1, _groups.Count)
+                    : loc.T("settings.menu.group_header", title, _groupIndex + 1, _groups.Count, count);
+            }
+            else
+            {
+                raw = count == 1
+                    ? loc.T("settings.menu.group_header_single_no_pos", title)
+                    : loc.T("settings.menu.group_header_no_pos", title, count);
+            }
+
+            return TextSanitizer.NormalizeForSpeech(raw, loc.CurrentLanguage);
         }
 
         public string FormatCurrentItemAnnouncement(LocalizationManager loc, bool includePosition = true)
@@ -438,12 +496,14 @@ namespace MilkiDeliveryAccess.Core.Settings
 
             var item = CurrentItem!;
             string valueLine = FormatItemValueAnnouncement(item, loc);
-            string desc = Settings.ConciseSpeech ? string.Empty : loc.T(item.DescriptionKey);
-            string pos = includePosition
+            string desc = Settings.EffectiveAnnounceModDescriptions ? loc.T(item.DescriptionKey) : string.Empty;
+            string hint = Settings.EffectiveAnnounceModHints ? GetItemHint(item, loc) : string.Empty;
+            bool showPos = includePosition && Settings.EffectiveAnnouncePositions;
+            string pos = showPos
                 ? loc.T("settings.menu.item_position", _entryIndex + 1, CurrentGroup.Items.Count)
                 : string.Empty;
 
-            return TextSanitizer.JoinSentences(loc.CurrentLanguage, valueLine, desc, pos);
+            return TextSanitizer.JoinSentences(loc.CurrentLanguage, valueLine, desc, hint, pos);
         }
 
         public string FormatItemValueAnnouncement(SettingsMenuItem item, LocalizationManager loc)
@@ -463,11 +523,60 @@ namespace MilkiDeliveryAccess.Core.Settings
                 loc.CurrentLanguage);
         }
 
+        private string FormatGroupHeadingWithOptionalHint(LocalizationManager loc)
+        {
+            string heading = FormatCurrentGroupAnnouncement(loc);
+            if (!Settings.EffectiveAnnounceModHints)
+            {
+                return heading;
+            }
+
+            return TextSanitizer.JoinSentences(
+                loc.CurrentLanguage,
+                heading,
+                loc.T("settings.menu.group_heading_hint"));
+        }
+
+        private static string GetItemHint(SettingsMenuItem item, LocalizationManager loc)
+        {
+            if (item.Kind == SettingsItemKind.Volume)
+            {
+                return loc.T("settings.hint.volume");
+            }
+
+            if (item.Id == "reset_defaults")
+            {
+                return loc.T("settings.hint.reset");
+            }
+
+            return string.Empty;
+        }
+
+        private void ClearLastChange()
+        {
+            LastValueChanged = false;
+            LastChangedSettingId = null;
+            LastChangedSettingName = null;
+            LastChangedSettingValue = null;
+        }
+
+        private void RecordLastChange(string id, string name, string value)
+        {
+            LastValueChanged = true;
+            LastChangedSettingId = id;
+            LastChangedSettingName = name;
+            LastChangedSettingValue = value;
+        }
+
         private SettingsActionResult ToggleItem(SettingsMenuItem item, LocalizationManager loc)
         {
             bool newValue = !GetBoolValue(item.Id);
             SetBoolValue(item.Id, newValue);
             LastHitBoundary = false;
+
+            string label = TextSanitizer.NormalizeForSpeech(loc.T(item.LabelKey), loc.CurrentLanguage);
+            string valueText = TextSanitizer.NormalizeForSpeech(GetFormattedValue(item, loc), loc.CurrentLanguage);
+            RecordLastChange(item.Id, label, valueText);
 
             SettingsChanged?.Invoke(Settings);
 
@@ -481,13 +590,15 @@ namespace MilkiDeliveryAccess.Core.Settings
             return new SettingsActionResult(
                 FormatItemValueAnnouncement(item, loc),
                 changed: true,
-                previewCue: preview);
+                previewCue: preview,
+                changedSettingId: item.Id,
+                changedSettingName: label,
+                changedSettingValue: valueText);
         }
 
         private SettingsActionResult AdjustVolumeItem(SettingsMenuItem item, int deltaPercent, LocalizationManager loc)
         {
             int currentPercent = ModSettingsData.ToPercent(GetVolumeValue(item.Id));
-            // Snap to nearest 5% step before applying delta if value came from manual config edit.
             int targetPercent = currentPercent + deltaPercent;
             if (targetPercent < 0) targetPercent = 0;
             if (targetPercent > 100) targetPercent = 100;
@@ -495,10 +606,19 @@ namespace MilkiDeliveryAccess.Core.Settings
             bool changed = targetPercent != currentPercent;
             LastHitBoundary = !changed;
 
+            string? label = null;
+            string? valueText = null;
             if (changed)
             {
                 SetVolumeValue(item.Id, ModSettingsData.FromPercent(targetPercent));
+                label = TextSanitizer.NormalizeForSpeech(loc.T(item.LabelKey), loc.CurrentLanguage);
+                valueText = TextSanitizer.NormalizeForSpeech(GetFormattedValue(item, loc), loc.CurrentLanguage);
+                RecordLastChange(item.Id, label, valueText);
                 SettingsChanged?.Invoke(Settings);
+            }
+            else
+            {
+                ClearLastChange();
             }
 
             ModAudioCue? preview = null;
@@ -512,7 +632,10 @@ namespace MilkiDeliveryAccess.Core.Settings
                 FormatItemValueAnnouncement(item, loc),
                 changed: changed,
                 hitBoundary: LastHitBoundary,
-                previewCue: preview);
+                previewCue: preview,
+                changedSettingId: label != null ? item.Id : null,
+                changedSettingName: label,
+                changedSettingValue: valueText);
         }
 
         private SettingsActionResult AdjustChoiceItem(SettingsMenuItem item, int delta, LocalizationManager loc)
@@ -525,6 +648,7 @@ namespace MilkiDeliveryAccess.Core.Settings
                     var langs = loc.AvailableLanguages;
                     if (langs.Count <= 1)
                     {
+                        ClearLastChange();
                         return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: false);
                     }
 
@@ -540,10 +664,24 @@ namespace MilkiDeliveryAccess.Core.Settings
 
                     int nextIdx = ((idx + delta) % langs.Count + langs.Count) % langs.Count;
                     string nextCode = langs[nextIdx].Code;
+                    if (string.Equals(nextCode, loc.CurrentLanguage, StringComparison.OrdinalIgnoreCase))
+                    {
+                        ClearLastChange();
+                        return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: false);
+                    }
+
                     loc.SetLanguage(nextCode);
                     Settings.Language = loc.CurrentLanguage;
+                    string label = TextSanitizer.NormalizeForSpeech(loc.T(item.LabelKey), loc.CurrentLanguage);
+                    string valueText = TextSanitizer.NormalizeForSpeech(GetFormattedValue(item, loc), loc.CurrentLanguage);
+                    RecordLastChange(item.Id, label, valueText);
                     SettingsChanged?.Invoke(Settings);
-                    return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: true);
+                    return new SettingsActionResult(
+                        FormatItemValueAnnouncement(item, loc),
+                        changed: true,
+                        changedSettingId: item.Id,
+                        changedSettingName: label,
+                        changedSettingValue: valueText);
                 }
 
                 case "travel_milestone_meters":
@@ -553,9 +691,24 @@ namespace MilkiDeliveryAccess.Core.Settings
                     int idx = Array.IndexOf(opts, normalized);
                     if (idx < 0) idx = 1;
                     int nextIdx = ((idx + delta) % opts.Length + opts.Length) % opts.Length;
-                    Settings.TravelMilestoneMeters = opts[nextIdx];
+                    int nextMeters = opts[nextIdx];
+                    if (nextMeters == Settings.TravelMilestoneMeters)
+                    {
+                        ClearLastChange();
+                        return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: false);
+                    }
+
+                    Settings.TravelMilestoneMeters = nextMeters;
+                    string label = TextSanitizer.NormalizeForSpeech(loc.T(item.LabelKey), loc.CurrentLanguage);
+                    string valueText = TextSanitizer.NormalizeForSpeech(GetFormattedValue(item, loc), loc.CurrentLanguage);
+                    RecordLastChange(item.Id, label, valueText);
                     SettingsChanged?.Invoke(Settings);
-                    return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: true);
+                    return new SettingsActionResult(
+                        FormatItemValueAnnouncement(item, loc),
+                        changed: true,
+                        changedSettingId: item.Id,
+                        changedSettingName: label,
+                        changedSettingValue: valueText);
                 }
 
                 case "scanner_category":
@@ -572,12 +725,28 @@ namespace MilkiDeliveryAccess.Core.Settings
                     }
 
                     int nextIdx = ((idx + delta) % cats.Count + cats.Count) % cats.Count;
-                    Settings.ScannerCategory = cats[nextIdx];
+                    ScannerCategory nextCat = cats[nextIdx];
+                    if (nextCat == Settings.ScannerCategory)
+                    {
+                        ClearLastChange();
+                        return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: false);
+                    }
+
+                    Settings.ScannerCategory = nextCat;
+                    string label = TextSanitizer.NormalizeForSpeech(loc.T(item.LabelKey), loc.CurrentLanguage);
+                    string valueText = TextSanitizer.NormalizeForSpeech(GetFormattedValue(item, loc), loc.CurrentLanguage);
+                    RecordLastChange(item.Id, label, valueText);
                     SettingsChanged?.Invoke(Settings);
-                    return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: true);
+                    return new SettingsActionResult(
+                        FormatItemValueAnnouncement(item, loc),
+                        changed: true,
+                        changedSettingId: item.Id,
+                        changedSettingName: label,
+                        changedSettingValue: valueText);
                 }
 
                 default:
+                    ClearLastChange();
                     return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: false);
             }
         }
@@ -590,14 +759,22 @@ namespace MilkiDeliveryAccess.Core.Settings
                 if (!IsResetConfirmationPending)
                 {
                     IsResetConfirmationPending = true;
+                    ClearLastChange();
+                    string promptKey = Settings.EffectiveAnnounceModHints
+                        ? "settings.reset.confirm_prompt"
+                        : "settings.reset.confirm_prompt_short";
                     return new SettingsActionResult(
-                        TextSanitizer.NormalizeForSpeech(loc.T("settings.reset.confirm_prompt"), loc.CurrentLanguage),
+                        TextSanitizer.NormalizeForSpeech(loc.T(promptKey), loc.CurrentLanguage),
                         changed: false);
                 }
 
                 IsResetConfirmationPending = false;
                 Settings.ResetToDefaults();
                 loc.SetLanguage(Settings.Language);
+
+                string label = TextSanitizer.NormalizeForSpeech(loc.T(item.LabelKey), loc.CurrentLanguage);
+                string valueText = TextSanitizer.NormalizeForSpeech(loc.T("settings.value.defaults"), loc.CurrentLanguage);
+                RecordLastChange(item.Id, label, valueText);
                 SettingsChanged?.Invoke(Settings);
 
                 ModAudioCue cue = ModAudioCue.NotificationPing;
@@ -607,9 +784,13 @@ namespace MilkiDeliveryAccess.Core.Settings
                     TextSanitizer.NormalizeForSpeech(loc.T("settings.reset.done"), loc.CurrentLanguage),
                     changed: true,
                     previewCue: cue,
-                    wasReset: true);
+                    wasReset: true,
+                    changedSettingId: item.Id,
+                    changedSettingName: label,
+                    changedSettingValue: valueText);
             }
 
+            ClearLastChange();
             return new SettingsActionResult(FormatCurrentAnnouncement(loc));
         }
 
@@ -643,19 +824,28 @@ namespace MilkiDeliveryAccess.Core.Settings
             "announce_sound_cue_preview" => Settings.AnnounceSoundCuePreview,
             "auto_read_tooltips" => Settings.AutoReadTooltips,
             "auto_read_screen_transitions" => Settings.AutoReadScreenTransitions,
-            "announce_roles_and_positions" => Settings.AnnounceRolesAndPositions,
+            "announce_roles" => Settings.AnnounceRoles,
+            "announce_positions" => Settings.AnnouncePositions,
+            "announce_mod_descriptions" => Settings.AnnounceModDescriptions,
+            "announce_mod_hints" => Settings.AnnounceModHints,
+            "announce_game_descriptions" => Settings.AnnounceGameDescriptions,
             "announce_travel_milestones" => Settings.AnnounceTravelMilestones,
             "auto_click_animals" => Settings.AutoEnableAutoClickAnimals,
             "concise_speech" => Settings.ConciseSpeech,
             "enable_shift_tab_navigation" => Settings.EnableShiftTabNavigation,
             "debug_logging" => Settings.DebugLogging,
+            "enable_debug_commands" => Settings.EnableDebugCommands,
             "wrap_menus" => Settings.WrapMenus,
             "scanner_enabled" => Settings.ScannerEnabled,
             "auto_announce_passing" => Settings.AutoAnnouncePassingObjects,
+            "buffer_enabled" => Settings.BufferEnabled,
             "beacon_enabled" => Settings.BeaconEnabled,
             "beacon_target_enabled" => Settings.BeaconTargetEnabled,
             "beacon_arrival_enabled" => Settings.BeaconArrivalEnabled,
             "ui_boundary_enabled" => Settings.UiBoundaryEnabled,
+            "ui_wrap_enabled" => Settings.UiWrapEnabled,
+            "ui_activate_enabled" => Settings.UiActivateEnabled,
+            "ui_close_enabled" => Settings.UiCloseEnabled,
             "notification_ping_enabled" => Settings.NotificationPingEnabled,
             _ => false
         };
@@ -668,19 +858,28 @@ namespace MilkiDeliveryAccess.Core.Settings
                 case "announce_sound_cue_preview": Settings.AnnounceSoundCuePreview = value; break;
                 case "auto_read_tooltips": Settings.AutoReadTooltips = value; break;
                 case "auto_read_screen_transitions": Settings.AutoReadScreenTransitions = value; break;
-                case "announce_roles_and_positions": Settings.AnnounceRolesAndPositions = value; break;
+                case "announce_roles": Settings.AnnounceRoles = value; break;
+                case "announce_positions": Settings.AnnouncePositions = value; break;
+                case "announce_mod_descriptions": Settings.AnnounceModDescriptions = value; break;
+                case "announce_mod_hints": Settings.AnnounceModHints = value; break;
+                case "announce_game_descriptions": Settings.AnnounceGameDescriptions = value; break;
                 case "announce_travel_milestones": Settings.AnnounceTravelMilestones = value; break;
                 case "auto_click_animals": Settings.AutoEnableAutoClickAnimals = value; break;
                 case "concise_speech": Settings.ConciseSpeech = value; break;
                 case "enable_shift_tab_navigation": Settings.EnableShiftTabNavigation = value; break;
                 case "debug_logging": Settings.DebugLogging = value; break;
+                case "enable_debug_commands": Settings.EnableDebugCommands = value; break;
                 case "wrap_menus": Settings.WrapMenus = value; break;
                 case "scanner_enabled": Settings.ScannerEnabled = value; break;
                 case "auto_announce_passing": Settings.AutoAnnouncePassingObjects = value; break;
+                case "buffer_enabled": Settings.BufferEnabled = value; break;
                 case "beacon_enabled": Settings.BeaconEnabled = value; break;
                 case "beacon_target_enabled": Settings.BeaconTargetEnabled = value; break;
                 case "beacon_arrival_enabled": Settings.BeaconArrivalEnabled = value; break;
                 case "ui_boundary_enabled": Settings.UiBoundaryEnabled = value; break;
+                case "ui_wrap_enabled": Settings.UiWrapEnabled = value; break;
+                case "ui_activate_enabled": Settings.UiActivateEnabled = value; break;
+                case "ui_close_enabled": Settings.UiCloseEnabled = value; break;
                 case "notification_ping_enabled": Settings.NotificationPingEnabled = value; break;
             }
         }
@@ -691,6 +890,9 @@ namespace MilkiDeliveryAccess.Core.Settings
             "beacon_target_volume" => Settings.BeaconTargetVolume,
             "beacon_arrival_volume" => Settings.BeaconArrivalVolume,
             "ui_boundary_volume" => Settings.UiBoundaryVolume,
+            "ui_wrap_volume" => Settings.UiWrapVolume,
+            "ui_activate_volume" => Settings.UiActivateVolume,
+            "ui_close_volume" => Settings.UiCloseVolume,
             "notification_ping_volume" => Settings.NotificationPingVolume,
             "game_cue_preview_volume" => Settings.GameCuePreviewVolume,
             _ => 0f
@@ -705,6 +907,9 @@ namespace MilkiDeliveryAccess.Core.Settings
                 case "beacon_target_volume": Settings.BeaconTargetVolume = clamped; break;
                 case "beacon_arrival_volume": Settings.BeaconArrivalVolume = clamped; break;
                 case "ui_boundary_volume": Settings.UiBoundaryVolume = clamped; break;
+                case "ui_wrap_volume": Settings.UiWrapVolume = clamped; break;
+                case "ui_activate_volume": Settings.UiActivateVolume = clamped; break;
+                case "ui_close_volume": Settings.UiCloseVolume = clamped; break;
                 case "notification_ping_volume": Settings.NotificationPingVolume = clamped; break;
                 case "game_cue_preview_volume": Settings.GameCuePreviewVolume = clamped; break;
             }
@@ -724,13 +929,18 @@ namespace MilkiDeliveryAccess.Core.Settings
                         new SettingsMenuItem("announce_sound_cue_preview", "settings.item.announce_sound_cue_preview.label", "settings.item.announce_sound_cue_preview.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("auto_read_tooltips", "settings.item.auto_read_tooltips.label", "settings.item.auto_read_tooltips.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("auto_read_screen_transitions", "settings.item.auto_read_screen_transitions.label", "settings.item.auto_read_screen_transitions.desc", SettingsItemKind.Toggle),
-                        new SettingsMenuItem("announce_roles_and_positions", "settings.item.announce_roles_and_positions.label", "settings.item.announce_roles_and_positions.desc", SettingsItemKind.Toggle),
+                        new SettingsMenuItem("announce_roles", "settings.item.announce_roles.label", "settings.item.announce_roles.desc", SettingsItemKind.Toggle),
+                        new SettingsMenuItem("announce_positions", "settings.item.announce_positions.label", "settings.item.announce_positions.desc", SettingsItemKind.Toggle),
+                        new SettingsMenuItem("announce_mod_descriptions", "settings.item.announce_mod_descriptions.label", "settings.item.announce_mod_descriptions.desc", SettingsItemKind.Toggle),
+                        new SettingsMenuItem("announce_mod_hints", "settings.item.announce_mod_hints.label", "settings.item.announce_mod_hints.desc", SettingsItemKind.Toggle),
+                        new SettingsMenuItem("announce_game_descriptions", "settings.item.announce_game_descriptions.label", "settings.item.announce_game_descriptions.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("announce_travel_milestones", "settings.item.announce_travel_milestones.label", "settings.item.announce_travel_milestones.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("travel_milestone_meters", "settings.item.travel_milestone_meters.label", "settings.item.travel_milestone_meters.desc", SettingsItemKind.Choice),
                         new SettingsMenuItem("auto_click_animals", "settings.item.auto_click_animals.label", "settings.item.auto_click_animals.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("concise_speech", "settings.item.concise_speech.label", "settings.item.concise_speech.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("enable_shift_tab_navigation", "settings.item.enable_shift_tab_navigation.label", "settings.item.enable_shift_tab_navigation.desc", SettingsItemKind.Toggle),
-                        new SettingsMenuItem("debug_logging", "settings.item.debug_logging.label", "settings.item.debug_logging.desc", SettingsItemKind.Toggle)
+                        new SettingsMenuItem("debug_logging", "settings.item.debug_logging.label", "settings.item.debug_logging.desc", SettingsItemKind.Toggle),
+                        new SettingsMenuItem("enable_debug_commands", "settings.item.enable_debug_commands.label", "settings.item.enable_debug_commands.desc", SettingsItemKind.Toggle)
                     }),
                 new SettingsMenuGroup(
                     "navigation",
@@ -740,7 +950,8 @@ namespace MilkiDeliveryAccess.Core.Settings
                         new SettingsMenuItem("wrap_menus", "settings.item.wrap_menus.label", "settings.item.wrap_menus.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("scanner_enabled", "settings.item.scanner_enabled.label", "settings.item.scanner_enabled.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("scanner_category", "settings.item.scanner_category.label", "settings.item.scanner_category.desc", SettingsItemKind.Choice),
-                        new SettingsMenuItem("auto_announce_passing", "settings.item.auto_announce_passing.label", "settings.item.auto_announce_passing.desc", SettingsItemKind.Toggle)
+                        new SettingsMenuItem("auto_announce_passing", "settings.item.auto_announce_passing.label", "settings.item.auto_announce_passing.desc", SettingsItemKind.Toggle),
+                        new SettingsMenuItem("buffer_enabled", "settings.item.buffer_enabled.label", "settings.item.buffer_enabled.desc", SettingsItemKind.Toggle)
                     }),
                 new SettingsMenuGroup(
                     "audio",
@@ -755,6 +966,12 @@ namespace MilkiDeliveryAccess.Core.Settings
                         new SettingsMenuItem("beacon_arrival_volume", "settings.item.beacon_arrival_volume.label", "settings.item.beacon_arrival_volume.desc", SettingsItemKind.Volume, ModAudioCue.BeaconArrival),
                         new SettingsMenuItem("ui_boundary_enabled", "settings.item.ui_boundary_enabled.label", "settings.item.ui_boundary_enabled.desc", SettingsItemKind.Toggle, ModAudioCue.UiBoundary),
                         new SettingsMenuItem("ui_boundary_volume", "settings.item.ui_boundary_volume.label", "settings.item.ui_boundary_volume.desc", SettingsItemKind.Volume, ModAudioCue.UiBoundary),
+                        new SettingsMenuItem("ui_wrap_enabled", "settings.item.ui_wrap_enabled.label", "settings.item.ui_wrap_enabled.desc", SettingsItemKind.Toggle, ModAudioCue.UiWrap),
+                        new SettingsMenuItem("ui_wrap_volume", "settings.item.ui_wrap_volume.label", "settings.item.ui_wrap_volume.desc", SettingsItemKind.Volume, ModAudioCue.UiWrap),
+                        new SettingsMenuItem("ui_activate_enabled", "settings.item.ui_activate_enabled.label", "settings.item.ui_activate_enabled.desc", SettingsItemKind.Toggle, ModAudioCue.UiActivate),
+                        new SettingsMenuItem("ui_activate_volume", "settings.item.ui_activate_volume.label", "settings.item.ui_activate_volume.desc", SettingsItemKind.Volume, ModAudioCue.UiActivate),
+                        new SettingsMenuItem("ui_close_enabled", "settings.item.ui_close_enabled.label", "settings.item.ui_close_enabled.desc", SettingsItemKind.Toggle, ModAudioCue.UiClose),
+                        new SettingsMenuItem("ui_close_volume", "settings.item.ui_close_volume.label", "settings.item.ui_close_volume.desc", SettingsItemKind.Volume, ModAudioCue.UiClose),
                         new SettingsMenuItem("notification_ping_enabled", "settings.item.notification_ping_enabled.label", "settings.item.notification_ping_enabled.desc", SettingsItemKind.Toggle, ModAudioCue.NotificationPing),
                         new SettingsMenuItem("notification_ping_volume", "settings.item.notification_ping_volume.label", "settings.item.notification_ping_volume.desc", SettingsItemKind.Volume, ModAudioCue.NotificationPing),
                         new SettingsMenuItem("game_cue_preview_volume", "settings.item.game_cue_preview_volume.label", "settings.item.game_cue_preview_volume.desc", SettingsItemKind.Volume, ModAudioCue.NotificationPing)

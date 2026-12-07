@@ -73,9 +73,15 @@ namespace MilkiDeliveryAccess.Installer
                 _txtHelp.SelectionStart = 0;
                 _txtHelp.SelectionLength = 0;
                 _txtHelp.Focus();
-                speech.Output(ui.NormalizeForSpeech(ui.Bi(
-                    "Installer help opened. Use Up and Down arrows to read shortcuts, or press Escape to close.",
-                    "เปิดหน้าต่างคู่มือตัวติดตั้งแล้ว ใช้ลูกศรขึ้นลงเพื่ออ่านปุ่มลัด หรือกด Escape เพื่อปิด")));
+                // Let dedicated screen readers (NVDA/JAWS/Narrator) announce the dialog title & focused textbox
+                // natively via UIA without cancelSpeech() cutting them off; speak non-interrupting only for TTS fallback.
+                if (!speech.IsScreenReaderBackend)
+                {
+                    speech.Output(ui.NormalizeForSpeech(ui.Bi(
+                        "Installer help opened. Use Up and Down arrows to read shortcuts, or press Escape to close.",
+                        "เปิดหน้าต่างคู่มือตัวติดตั้งแล้ว ใช้ลูกศรขึ้นลงเพื่ออ่านปุ่มลัด หรือกด Escape เพื่อปิด")),
+                        interrupt: false);
+                }
             };
         }
     }

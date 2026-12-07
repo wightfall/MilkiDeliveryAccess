@@ -35,6 +35,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private readonly Dictionary<int, string> _labelOverrides = new Dictionary<int, string>();
 
         private GameObject? _lastSelected;
+        private GameObject? _lastValidSelectable;
         private string? _lastDropdownOption;
         private GameObject? _lastAnnouncedLetterPanel;
         private bool _saveResetPendingFocus;
@@ -58,6 +59,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         public void OnSceneReset()
         {
             _lastSelected = null;
+            _lastValidSelectable = null;
             _lastDropdownOption = null;
             _lastAnnouncedLetterPanel = null;
             _saveResetPendingFocus = false;
@@ -70,6 +72,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             // Always clear stale suppression so announcements never leak across screens
             SuppressNextFocusAnnouncement = false;
             _lastSelected = null;
+            _lastValidSelectable = null;
             _creditsIndex = 0;
             _settingsIndex = 0;
             _saveResetPendingFocus = false;
@@ -165,6 +168,219 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 || screen == ScreenId.NightSummary;
         }
 
+        public void HealCurrentScreenFocus(ScreenId screen)
+        {
+            if (EventSystem.current != null)
+            {
+                EventSystem.current.sendNavigationEvents = false;
+            }
+
+            var valid = GetValidSelectablesForScreen(screen);
+            if (valid.Count == 0 || EventSystem.current == null)
+            {
+                return;
+            }
+
+            bool allowDisabled = screen == ScreenId.InteractionPopup;
+            var cur = EventSystem.current.currentSelectedGameObject;
+            if (IsObjectInValidSelectables(cur, valid, allowDisabled))
+            {
+                _lastSelected = cur;
+                _lastValidSelectable = cur;
+                SyncGameDefaultSelected(cur);
+                SuppressNextFocusAnnouncement = false;
+                return;
+            }
+
+            GameObject fallback = PickDefaultSelectable(screen, valid);
+            SetSelectionSilent(fallback);
+        }
+
+        public void RestoreAfterOverlayClose(GameObject? savedSelection, ScreenId screen, bool announce)
+        {
+            if (EventSystem.current != null)
+            {
+                EventSystem.current.sendNavigationEvents = false;
+            }
+
+            if (screen == ScreenId.Settings)
+            {
+                if (announce)
+                {
+                    var panel = GetActiveSettingsPanel();
+                    if (panel != null)
+                    {
+                        var rows = GetSettingsRows(panel);
+                        if (rows.Count > 0)
+                        {
+                            _settingsIndex = Mathf.Clamp(_settingsIndex, 0, rows.Count - 1);
+                            AnnounceSettingsRow(panel, rows, SpeechPriority.Queued);
+                        }
+                    }
+                }
+                return;
+            }
+
+            if (screen == ScreenId.Credits)
+            {
+                if (announce)
+                {
+                    var credits = GetActiveCreditsPanel();
+                    if (credits != null)
+                    {
+                        var entries = GetCreditsEntries(credits);
+                        if (entries.Count > 0)
+                        {
+                            _creditsIndex = Mathf.Clamp(_creditsIndex, 0, entries.Count - 1);
+                            AnnounceCreditEntry(entries, SpeechPriority.Queued);
+                        }
+                    }
+                }
+                return;
+            }
+
+            var valid = GetValidSelectablesForScreen(screen);
+            if (valid.Count == 0 || EventSystem.current == null)
+            {
+                return;
+            }
+
+            bool allowDisabled = screen == ScreenId.InteractionPopup;
+            GameObject target;
+            if (IsObjectInValidSelectables(savedSelection, valid, allowDisabled))
+            {
+                target = savedSelection!;
+            }
+            else if (IsObjectInValidSelectables(EventSystem.current.currentSelectedGameObject, valid, allowDisabled))
+            {
+                target = EventSystem.current.currentSelectedGameObject;
+            }
+            else if (IsObjectInValidSelectables(_lastValidSelectable, valid, allowDisabled))
+            {
+                target = _lastValidSelectable!;
+            }
+            else
+            {
+                target = PickDefaultSelectable(screen, valid);
+            }
+
+            SetSelectionSilent(target);
+
+            if (announce)
+            {
+                int idx = valid.FindIndex(s => s != null && s.gameObject == target);
+                AnnounceGameObject(target, idx, valid.Count, SpeechPriority.Queued);
+            }
+        }
+
+        private List<Selectable> GetValidSelectablesForScreen(ScreenId screen)
+        {
+            switch (screen)
+            {
+                case ScreenId.MainMenu:
+                    return GetMainMenuSelectables();
+                case ScreenId.SaveResetModal:
+                {
+                    var sr = GetActiveSaveReset();
+                    return sr != null ? ToSelectables(GetSaveResetModalButtons(sr)) : new List<Selectable>();
+                }
+                case ScreenId.InGamePauseSettings:
+                    return ToSelectables(GetInGamePauseButtons());
+                case ScreenId.DemoLetters:
+                {
+                    var mgr = GameReflection.GetSingleton<TEMP_LettersManager>();
+                    if (mgr == null || !TEMP_LettersManager.IsActive) return new List<Selectable>();
+                    var panel = GetActiveLetterSubpanel(mgr);
+                    return panel != null ? ToSelectables(GetDemoLetterButtons(panel)) : new List<Selectable>();
+                }
+                case ScreenId.InteractionPopup:
+                    return GetInteractionSelectables();
+                case ScreenId.DeliveryReceipt:
+                    return (Singleton<UIManager>.HasInstance && UIManager.Delivery != null)
+                        ? ToSelectables(GetActiveButtons(UIManager.Delivery.gameObject))
+                        : new List<Selectable>();
+                case ScreenId.NightSummary:
+                {
+                    var dn = GameReflection.GetSingleton<DayNightManager>();
+                    if (dn == null) return new List<Selectable>();
+                    var panel = GameReflection.GetField<NightPanel>(GameReflection.DayNight_Panel, dn);
+                    if (panel == null) return new List<Selectable>();
+                    var farmBtn = GameReflection.GetField<GameObject>(GameReflection.NightPanel_SleepFarmBtn, panel);
+                    var tentBtn = GameReflection.GetField<GameObject>(GameReflection.NightPanel_SleepTentBtn, panel);
+                    GameObject? active = (farmBtn != null && farmBtn.activeSelf) ? farmBtn : tentBtn;
+                    if (active == null) return new List<Selectable>();
+                    var b = active.GetComponentInChildren<Button>();
+                    return b != null && b.gameObject.activeInHierarchy
+                        ? new List<Selectable> { b }
+                        : new List<Selectable>();
+                }
+                default:
+                    return new List<Selectable>();
+            }
+        }
+
+        private List<Selectable> GetInteractionSelectables()
+        {
+            var list = new List<Selectable>(2);
+            var choiceBtn = GetInteractionChoiceUnityButton(GameReflection.InteractionUI_ChoiceButton);
+            var cancelBtn = GetInteractionChoiceUnityButton(GameReflection.InteractionUI_CancelButton);
+            if (choiceBtn != null && choiceBtn.gameObject.activeInHierarchy) list.Add(choiceBtn);
+            if (cancelBtn != null && cancelBtn.gameObject.activeInHierarchy) list.Add(cancelBtn);
+            return list;
+        }
+
+        private static bool IsObjectInValidSelectables(GameObject? go, List<Selectable> valid, bool allowDisabled = false)
+        {
+            if (go == null || !go.activeInHierarchy)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < valid.Count; i++)
+            {
+                var s = valid[i];
+                if (s != null && s.gameObject == go && s.gameObject.activeInHierarchy && (allowDisabled || s.interactable))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private GameObject PickDefaultSelectable(ScreenId screen, List<Selectable> valid)
+        {
+            if (screen == ScreenId.SaveResetModal)
+            {
+                for (int i = 0; i < valid.Count; i++)
+                {
+                    if (valid[i] != null && ExtractControlLabel(valid[i].gameObject).IndexOf("No", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return valid[i].gameObject;
+                    }
+                }
+            }
+            else if (screen == ScreenId.InteractionPopup)
+            {
+                var choiceBtn = GetInteractionChoiceUnityButton(GameReflection.InteractionUI_ChoiceButton);
+                var cancelBtn = GetInteractionChoiceUnityButton(GameReflection.InteractionUI_CancelButton);
+                if (choiceBtn != null && choiceBtn.gameObject.activeInHierarchy && choiceBtn.interactable)
+                {
+                    return choiceBtn.gameObject;
+                }
+                if (cancelBtn != null && cancelBtn.gameObject.activeInHierarchy)
+                {
+                    return cancelBtn.gameObject;
+                }
+            }
+
+            if (IsObjectInValidSelectables(_lastValidSelectable, valid, allowDisabled: screen == ScreenId.InteractionPopup))
+            {
+                return _lastValidSelectable!;
+            }
+
+            return valid[0].gameObject;
+        }
+
         private void PollEventSystemFocus()
         {
             if (EventSystem.current == null) return;
@@ -181,9 +397,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         if (opt != _lastDropdownOption)
                         {
                             _lastDropdownOption = opt;
-                            _speech.Enqueue(
-                                _loc.T("mod.ui.dropdown", _loc.TranslateGameText(opt)),
-                                NavPriority());
+                            string translatedOpt = _loc.TranslateGameText(opt);
+                            string ddText = _settings.EffectiveAnnounceRoles
+                                ? _loc.T("mod.ui.dropdown", translatedOpt)
+                                : translatedOpt;
+                            _speech.Enqueue(ddText, NavPriority());
                         }
                     }
                 }
@@ -219,19 +437,27 @@ namespace MilkiDeliveryAccess.Demo.Systems
             var button = go.GetComponent<Button>();
             var selectable = go.GetComponent<Selectable>();
 
-            bool includeRolesAndPos = _settings.AnnounceRolesAndPositions && !_settings.ConciseSpeech;
+            bool includeRoles = _settings.EffectiveAnnounceRoles;
+            bool includePos = _settings.EffectiveAnnouncePositions;
 
             if (toggle != null)
             {
+                if (includeRoles)
+                {
+                    headerParts.Add(_loc.T("mod.ui.toggle_role"));
+                }
                 headerParts.Add(_loc.T(toggle.isOn ? "mod.ui.toggle_on" : "mod.ui.toggle_off"));
             }
             else if (dropdown != null)
             {
                 string val = dropdown.captionText != null ? dropdown.captionText.text : string.Empty;
                 _lastDropdownOption = val;
-                headerParts.Add(_loc.T("mod.ui.dropdown", _loc.TranslateGameText(val)));
+                string translatedVal = _loc.TranslateGameText(val);
+                headerParts.Add(includeRoles
+                    ? _loc.T("mod.ui.dropdown", translatedVal)
+                    : translatedVal);
             }
-            else if (button != null && includeRolesAndPos)
+            else if (button != null && includeRoles)
             {
                 headerParts.Add(_loc.T("mod.ui.button"));
             }
@@ -241,7 +467,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 headerParts.Add(_loc.T("mod.ui.disabled"));
             }
 
-            if (includeRolesAndPos && index >= 0 && total > 0)
+            if (includePos && index >= 0 && total > 0)
             {
                 headerParts.Add(_loc.T("pattern.ratio", index + 1, total));
             }
@@ -259,8 +485,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             string finalText = _loc.JoinSentences(primary, tooltipSegment);
             SpeechPriority priority = priorityOverride ?? NavPriority();
-            _speech.Enqueue(finalText, priority);
-            MilkiDeliveryAccessPlugin.LogDebug($"Focus -> '{go.name}': {finalText}");
+            if (_speech.Enqueue(finalText, priority))
+            {
+                MilkiDeliveryAccessPlugin.LogDebug($"Focus -> '{go.name}': {finalText}");
+            }
         }
 
         private string ExtractControlLabel(GameObject go)
@@ -329,9 +557,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 // Clear any stale inactive selection left over from TEMP_LettersManager
                 EventSystem.current.SetSelectedGameObject(null);
-                SuppressNextFocusAnnouncement = true;
-                SetSelection(list[0].gameObject);
-                _lastSelected = list[0].gameObject;
+                SetSelectionSilent(list[0].gameObject);
                 if (announce)
                 {
                     AnnounceGameObject(
@@ -466,22 +692,59 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Cancel)
             {
-                panel.OnButtonBackToMainClicked();
+                _audio.RunWithCueFallback(() => panel.OnButtonBackToMainClicked(), ModAudioCue.UiClose);
+                return;
+            }
+
+            if (input.Home)
+            {
+                if (_settingsIndex == 0)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _settingsIndex = 0;
+                AnnounceSettingsRow(panel, rows);
+                return;
+            }
+
+            if (input.End)
+            {
+                int last = rows.Count - 1;
+                if (_settingsIndex == last)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _settingsIndex = last;
+                AnnounceSettingsRow(panel, rows);
                 return;
             }
 
             if (input.Down || input.Tab)
             {
-                _settingsIndex = NavigationHelper.StepIndex(_settingsIndex, +1, rows.Count, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int next = NavigationHelper.StepIndex(_settingsIndex, +1, rows.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && next == _settingsIndex)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _settingsIndex = next;
                 AnnounceSettingsRow(panel, rows);
                 return;
             }
 
             if (input.Up || input.ShiftTab)
             {
-                _settingsIndex = NavigationHelper.StepIndex(_settingsIndex, -1, rows.Count, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int prev = NavigationHelper.StepIndex(_settingsIndex, -1, rows.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && prev == _settingsIndex)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _settingsIndex = prev;
                 AnnounceSettingsRow(panel, rows);
                 return;
             }
@@ -496,25 +759,57 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     {
                         if (input.Right || input.KeyPlus)
                         {
-                            int next = NavigationHelper.StepIndex(dd.value, +1, dd.options.Count, _settings.WrapMenus, out bool hitBoundary);
-                            if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                            int next = NavigationHelper.StepIndex(dd.value, +1, dd.options.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                            if (hitBoundary && next == dd.value)
+                            {
+                                _audio.PlayModCue(ModAudioCue.UiBoundary);
+                                return;
+                            }
                             if (next != dd.value)
                             {
-                                dd.SetValueWithoutNotify(next);
-                                dd.RefreshShownValue();
-                                panel.OnResolutionDropdownValueSelected(next);
+                                Action apply = () =>
+                                {
+                                    dd.SetValueWithoutNotify(next);
+                                    dd.RefreshShownValue();
+                                    panel.OnResolutionDropdownValueSelected(next);
+                                };
+                                if (wrapped)
+                                {
+                                    _audio.PlayModCue(ModAudioCue.UiWrap);
+                                    apply();
+                                }
+                                else
+                                {
+                                    _audio.RunWithCueFallback(apply, ModAudioCue.UiActivate);
+                                }
                             }
                             AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                         }
                         else if (input.Left || input.KeyMinus)
                         {
-                            int prev = NavigationHelper.StepIndex(dd.value, -1, dd.options.Count, _settings.WrapMenus, out bool hitBoundary);
-                            if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                            int prev = NavigationHelper.StepIndex(dd.value, -1, dd.options.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                            if (hitBoundary && prev == dd.value)
+                            {
+                                _audio.PlayModCue(ModAudioCue.UiBoundary);
+                                return;
+                            }
                             if (prev != dd.value)
                             {
-                                dd.SetValueWithoutNotify(prev);
-                                dd.RefreshShownValue();
-                                panel.OnResolutionDropdownValueSelected(prev);
+                                Action apply = () =>
+                                {
+                                    dd.SetValueWithoutNotify(prev);
+                                    dd.RefreshShownValue();
+                                    panel.OnResolutionDropdownValueSelected(prev);
+                                };
+                                if (wrapped)
+                                {
+                                    _audio.PlayModCue(ModAudioCue.UiWrap);
+                                    apply();
+                                }
+                                else
+                                {
+                                    _audio.RunWithCueFallback(apply, ModAudioCue.UiActivate);
+                                }
                             }
                             AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                         }
@@ -530,7 +825,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     if (input.Confirm || input.Left || input.Right)
                     {
                         bool next = !PlayerPrefsController.IsFullScreen;
-                        panel.OnFullscreenToggle(next);
+                        _audio.RunWithCueFallback(() => panel.OnFullscreenToggle(next), ModAudioCue.UiActivate);
                         AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                     }
                     break;
@@ -540,15 +835,19 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     if (input.Left || input.KeyMinus)
                     {
                         int before = PlayerPrefsController.MusicVolume;
+                        int beforeSfx = Patches.GameplayPatches.GameSoundPlayCount;
                         panel.OnMusicDownClicked();
                         if (PlayerPrefsController.MusicVolume == before) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                        else if (Patches.GameplayPatches.GameSoundPlayCount == beforeSfx) _audio.PlayModCue(ModAudioCue.UiActivate);
                         AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                     }
                     else if (input.Right || input.KeyPlus || input.Confirm)
                     {
                         int before = PlayerPrefsController.MusicVolume;
+                        int beforeSfx = Patches.GameplayPatches.GameSoundPlayCount;
                         panel.OnMusicUpClicked();
                         if (PlayerPrefsController.MusicVolume == before) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                        else if (Patches.GameplayPatches.GameSoundPlayCount == beforeSfx) _audio.PlayModCue(ModAudioCue.UiActivate);
                         AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                     }
                     break;
@@ -558,15 +857,19 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     if (input.Left || input.KeyMinus)
                     {
                         int before = PlayerPrefsController.SoundsVolume;
+                        int beforeSfx = Patches.GameplayPatches.GameSoundPlayCount;
                         panel.OnSoundsDownClicked();
                         if (PlayerPrefsController.SoundsVolume == before) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                        else if (Patches.GameplayPatches.GameSoundPlayCount == beforeSfx) _audio.PlayModCue(ModAudioCue.UiActivate);
                         AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                     }
                     else if (input.Right || input.KeyPlus || input.Confirm)
                     {
                         int before = PlayerPrefsController.SoundsVolume;
+                        int beforeSfx = Patches.GameplayPatches.GameSoundPlayCount;
                         panel.OnSoundsUpClicked();
                         if (PlayerPrefsController.SoundsVolume == before) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                        else if (Patches.GameplayPatches.GameSoundPlayCount == beforeSfx) _audio.PlayModCue(ModAudioCue.UiActivate);
                         AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                     }
                     break;
@@ -576,7 +879,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     if (input.Confirm || input.Left || input.Right)
                     {
                         bool next = !SettingsData.IsAutoClickAnimals;
-                        panel.OnToggleAutoClickAnimals(next);
+                        _audio.RunWithCueFallback(() => panel.OnToggleAutoClickAnimals(next), ModAudioCue.UiActivate);
                         var tgl = GameReflection.GetField<Toggle>(GameReflection.SettingsPanel_ToggleAutoClick, panel);
                         tgl?.SetIsOnWithoutNotify(next);
                         AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
@@ -588,7 +891,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     if (input.Confirm || input.Left || input.Right)
                     {
                         bool next = !SettingsData.IsBigCursor;
-                        panel.OnToggleBigCursor(next);
+                        _audio.RunWithCueFallback(() => panel.OnToggleBigCursor(next), ModAudioCue.UiActivate);
                         var tgl = GameReflection.GetField<Toggle>(GameReflection.SettingsPanel_ToggleBigCursor, panel);
                         tgl?.SetIsOnWithoutNotify(next);
                         AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
@@ -600,7 +903,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     if (input.Confirm)
                     {
                         var saveReset = panel.GetComponentInChildren<SaveReset>(includeInactive: false);
-                        saveReset?.OnButtonResetOpenClicked();
+                        if (saveReset != null)
+                        {
+                            _audio.RunWithCueFallback(() => saveReset.OnButtonResetOpenClicked(), ModAudioCue.UiActivate);
+                        }
                     }
                     break;
                 }
@@ -608,7 +914,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 {
                     if (input.Confirm)
                     {
-                        panel.OnButtonBackToMainClicked();
+                        _audio.RunWithCueFallback(() => panel.OnButtonBackToMainClicked(), ModAudioCue.UiClose);
                     }
                     break;
                 }
@@ -620,8 +926,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (_settingsIndex < 0 || _settingsIndex >= rows.Count) return;
             var row = rows[_settingsIndex];
             var levels = GameReflection.GetField<float[]>(GameReflection.SettingsPanel_VolumeLevels, panel);
-            int maxLvl = levels != null && levels.Length > 0 ? levels.Length - 1 : 4;
-            bool includeRoles = _settings.AnnounceRolesAndPositions && !_settings.ConciseSpeech;
+            // Verified across level0/level1/level2: _volumeLevels = [-80, -10, 0, +10] dB (indices 0..3, default 2).
+            int maxLvl = levels != null && levels.Length > 0 ? levels.Length - 1 : 3;
+            bool includeRoles = _settings.EffectiveAnnounceRoles;
+            bool includePos = _settings.EffectiveAnnouncePositions;
 
             string text;
             switch (row)
@@ -630,24 +938,60 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 {
                     var dd = GameReflection.GetField<TMP_Dropdown>(GameReflection.SettingsPanel_ResolutionDropdown, panel);
                     string cur = dd != null && dd.captionText != null ? dd.captionText.text : string.Empty;
-                    text = $"{_loc.TranslateGameText("Game Resolution")}, {_loc.T("mod.ui.dropdown", cur)}";
+                    string valuePart = includeRoles ? _loc.T("mod.ui.dropdown", cur) : cur;
+                    text = $"{_loc.TranslateGameText("Game Resolution")}, {valuePart}";
                     break;
                 }
                 case SettingsRowKind.Fullscreen:
-                    text = $"{_loc.TranslateGameText("Fullscreen")}, {_loc.T(PlayerPrefsController.IsFullScreen ? "mod.ui.toggle_on" : "mod.ui.toggle_off")}";
+                {
+                    string state = _loc.T(PlayerPrefsController.IsFullScreen ? "mod.ui.toggle_on" : "mod.ui.toggle_off");
+                    text = includeRoles
+                        ? $"{_loc.TranslateGameText("Fullscreen")}, {_loc.T("mod.ui.toggle_role")}, {state}"
+                        : $"{_loc.TranslateGameText("Fullscreen")}, {state}";
                     break;
+                }
                 case SettingsRowKind.MusicVolume:
-                    text = $"{_loc.TranslateGameText("Music Volume")}, {_loc.T("pattern.ratio", PlayerPrefsController.MusicVolume, maxLvl)}";
+                {
+                    string preset = VolumePresetFormatter.Format(
+                        PlayerPrefsController.MusicVolume,
+                        maxLvl,
+                        _loc,
+                        announcePosition: includePos,
+                        includePercent: false);
+                    text = includeRoles
+                        ? $"{_loc.TranslateGameText("Music Volume")}, {_loc.T("mod.ui.slider_role")}, {preset}"
+                        : $"{_loc.TranslateGameText("Music Volume")}, {preset}";
                     break;
+                }
                 case SettingsRowKind.SoundsVolume:
-                    text = $"{_loc.TranslateGameText("Sounds Volume")}, {_loc.T("pattern.ratio", PlayerPrefsController.SoundsVolume, maxLvl)}";
+                {
+                    string preset = VolumePresetFormatter.Format(
+                        PlayerPrefsController.SoundsVolume,
+                        maxLvl,
+                        _loc,
+                        announcePosition: includePos,
+                        includePercent: false);
+                    text = includeRoles
+                        ? $"{_loc.TranslateGameText("Sounds Volume")}, {_loc.T("mod.ui.slider_role")}, {preset}"
+                        : $"{_loc.TranslateGameText("Sounds Volume")}, {preset}";
                     break;
+                }
                 case SettingsRowKind.AutoClickAnimals:
-                    text = $"{_loc.TranslateGameText("Auto click on animals")}, {_loc.T(SettingsData.IsAutoClickAnimals ? "mod.ui.toggle_on" : "mod.ui.toggle_off")}";
+                {
+                    string state = _loc.T(SettingsData.IsAutoClickAnimals ? "mod.ui.toggle_on" : "mod.ui.toggle_off");
+                    text = includeRoles
+                        ? $"{_loc.TranslateGameText("Auto click on animals")}, {_loc.T("mod.ui.toggle_role")}, {state}"
+                        : $"{_loc.TranslateGameText("Auto click on animals")}, {state}";
                     break;
+                }
                 case SettingsRowKind.BigCursor:
-                    text = $"{_loc.TranslateGameText("Bigger cursor")}, {_loc.T(SettingsData.IsBigCursor ? "mod.ui.toggle_on" : "mod.ui.toggle_off")}";
+                {
+                    string state = _loc.T(SettingsData.IsBigCursor ? "mod.ui.toggle_on" : "mod.ui.toggle_off");
+                    text = includeRoles
+                        ? $"{_loc.TranslateGameText("Bigger cursor")}, {_loc.T("mod.ui.toggle_role")}, {state}"
+                        : $"{_loc.TranslateGameText("Bigger cursor")}, {state}";
                     break;
+                }
                 case SettingsRowKind.ResetSave:
                     text = includeRoles
                         ? $"{_loc.TranslateGameText("Reset Save")}, {_loc.T("mod.ui.button")}"
@@ -660,7 +1004,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     break;
             }
 
-            string finalText = includeRoles
+            string finalText = includePos
                 ? $"{text}, {_loc.T("pattern.ratio", _settingsIndex + 1, rows.Count)}"
                 : text;
 
@@ -767,23 +1111,56 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Cancel)
             {
-                credits.OnButtonBackToMainClicked();
+                _audio.RunWithCueFallback(() => credits.OnButtonBackToMainClicked(), ModAudioCue.UiClose);
                 return;
             }
 
             var entries = GetCreditsEntries(credits);
             if (entries.Count == 0) return;
 
-            if (input.Down || input.Tab)
+            if (input.Home)
             {
-                _creditsIndex = NavigationHelper.StepIndex(_creditsIndex, +1, entries.Count, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                if (_creditsIndex == 0)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _creditsIndex = 0;
+                AnnounceCreditEntry(entries);
+            }
+            else if (input.End)
+            {
+                int last = entries.Count - 1;
+                if (_creditsIndex == last)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                _creditsIndex = last;
+                AnnounceCreditEntry(entries);
+            }
+            else if (input.Down || input.Tab)
+            {
+                int next = NavigationHelper.StepIndex(_creditsIndex, +1, entries.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && next == _creditsIndex)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _creditsIndex = next;
                 AnnounceCreditEntry(entries);
             }
             else if (input.Up || input.ShiftTab)
             {
-                _creditsIndex = NavigationHelper.StepIndex(_creditsIndex, -1, entries.Count, _settings.WrapMenus, out bool hitBoundary);
-                if (hitBoundary) _audio.PlayModCue(ModAudioCue.UiBoundary);
+                int prev = NavigationHelper.StepIndex(_creditsIndex, -1, entries.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+                if (hitBoundary && prev == _creditsIndex)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                if (wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                _creditsIndex = prev;
                 AnnounceCreditEntry(entries);
             }
             else if (input.Confirm)
@@ -792,7 +1169,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 if (entry.ActionButton != null)
                 {
                     MilkiDeliveryAccessPlugin.LogDebug($"Credits activate -> '{entry.Text}'");
-                    entry.ActionButton.onClick.Invoke();
+                    bool isBack = HasPersistentMethod(entry.ActionButton, "OnButtonBackToMainClicked") ||
+                                  entry.ActionButton.gameObject.name.IndexOf("Back", StringComparison.OrdinalIgnoreCase) >= 0;
+                    _audio.RunWithCueFallback(
+                        () => entry.ActionButton.onClick.Invoke(),
+                        isBack ? ModAudioCue.UiClose : ModAudioCue.UiActivate);
                 }
                 else
                 {
@@ -804,9 +1185,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private void AnnounceCreditEntry(List<(string Text, Button? ActionButton)> entries, SpeechPriority? priorityOverride = null)
         {
             var e = entries[_creditsIndex];
-            bool includeRoles = _settings.AnnounceRolesAndPositions && !_settings.ConciseSpeech;
+            bool includeRoles = _settings.EffectiveAnnounceRoles;
+            bool includePos = _settings.EffectiveAnnouncePositions;
             string role = (includeRoles && e.ActionButton != null) ? $", {_loc.T("mod.ui.button")}" : string.Empty;
-            string pos = includeRoles ? $", {_loc.T("pattern.ratio", _creditsIndex + 1, entries.Count)}" : string.Empty;
+            string pos = includePos ? $", {_loc.T("pattern.ratio", _creditsIndex + 1, entries.Count)}" : string.Empty;
             _speech.Enqueue($"{e.Text}{role}{pos}", priorityOverride ?? NavPriority());
         }
 
@@ -860,9 +1242,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private void SelectSafeSaveResetButton(List<Button> buttons)
         {
             var safe = buttons.Find(b => ExtractControlLabel(b.gameObject).IndexOf("No", StringComparison.OrdinalIgnoreCase) >= 0) ?? buttons[0];
-            SuppressNextFocusAnnouncement = true;
-            SetSelection(safe.gameObject);
-            _lastSelected = safe.gameObject;
+            SetSelectionSilent(safe.gameObject);
         }
 
         private void HandleSaveResetScreen(ModInput input)
@@ -872,7 +1252,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Cancel)
             {
-                sr.OnButtonNoClicked();
+                _audio.RunWithCueFallback(() => sr.OnButtonNoClicked(), ModAudioCue.UiClose);
                 return;
             }
 
@@ -905,7 +1285,6 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 return;
             }
-            _lastAnnouncedLetterPanel = activePanel;
 
             var paragraphs = new List<string>();
             var tmps = activePanel.GetComponentsInChildren<TMP_Text>(includeInactive: false);
@@ -920,19 +1299,46 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 }
             }
 
-            var buttons = GetActiveButtons(activePanel);
+            var buttons = GetDemoLetterButtons(activePanel);
             if (buttons.Count > 0)
             {
-                SetSelection(buttons[0].gameObject);
-                _lastSelected = buttons[0].gameObject;
+                SetSelectionSilent(buttons[0].gameObject);
             }
 
-            if (paragraphs.Count > 0)
+            // Never lock _lastAnnouncedLetterPanel while child content is still inactive (e.g. Panel - Ending's
+            // EndLetter Animator keeps child 'Letter' inactive until t=9.0s). HandleDemoLettersScreen retries once active.
+            if (paragraphs.Count == 0)
             {
-                string announcement = _loc.JoinSentences(paragraphs.ToArray());
-                _speech.Enqueue(announcement, useQueuedPriority ? SpeechPriority.Queued : SpeechPriority.Interrupt);
-                MilkiDeliveryAccessPlugin.LogDebug($"DemoLetter announced ('{activePanel.name}'): {announcement}");
+                return;
             }
+
+            _lastAnnouncedLetterPanel = activePanel;
+
+            string announcement = _loc.JoinSentences(paragraphs.ToArray());
+            _speech.Enqueue(announcement, useQueuedPriority ? SpeechPriority.Queued : SpeechPriority.Interrupt);
+            if (SceneTransitionManager.CurrentScene == SceneTransitionManager.SCENE_GAME_MAIN)
+            {
+                var letterPanel = GameReflection.GetField<GameObject>(GameReflection.Letters_Letter, mgr);
+                if (activePanel == letterPanel)
+                {
+                    MilkiDeliveryAccessPlugin.Instance?.RecordGameplayMessage(BufferCategory.Dialogue, announcement);
+                }
+            }
+            MilkiDeliveryAccessPlugin.LogDebug($"DemoLetter announced ('{activePanel.name}'): {announcement}");
+        }
+
+        private List<Button> GetDemoLetterButtons(GameObject activePanel)
+        {
+            var buttons = GetActiveButtons(activePanel);
+            for (int i = 0; i < buttons.Count; i++)
+            {
+                var btn = buttons[i];
+                if (HasPersistentMethod(btn, "OnDiscordButtonClicked"))
+                {
+                    _labelOverrides[btn.gameObject.GetInstanceID()] = "Discord";
+                }
+            }
+            return buttons;
         }
 
         private void HandleDemoLettersScreen(ModInput input)
@@ -943,7 +1349,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             GameObject? activePanel = GetActiveLetterSubpanel(mgr);
             if (activePanel == null) return;
 
-            // If subpanel switched while canvas stayed active, announce the new subpanel once
+            // If subpanel switched while canvas stayed active (or delayed Animator child just activated), announce once
             if (_lastAnnouncedLetterPanel != activePanel)
             {
                 AnnounceAndFocusDemoLetter(useQueuedPriority: false);
@@ -951,12 +1357,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Cancel)
             {
-                DismissActiveLetter(mgr);
+                _audio.RunWithCueFallback(() => DismissActiveLetter(mgr), ModAudioCue.UiClose);
                 return;
             }
 
-            var buttons = GetActiveButtons(activePanel);
-            if (buttons.Count > 0 && (input.Tab || input.ShiftTab || input.Left || input.Right || input.Up || input.Down))
+            var buttons = GetDemoLetterButtons(activePanel);
+            if (buttons.Count > 0 && (input.Tab || input.ShiftTab || input.Left || input.Right || input.Up || input.Down || input.Home || input.End))
             {
                 HandleStandardSelectableScreen(input, ToSelectables(buttons), allowCancel: false, onCancel: null);
                 return;
@@ -973,11 +1379,15 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     {
                         EventSystem.current.SetSelectedGameObject(null);
                     }
-                    curBtn.onClick.Invoke();
+                    bool isDiscord = HasPersistentMethod(curBtn, "OnDiscordButtonClicked") ||
+                                     curBtn.gameObject.name.IndexOf("Discord", StringComparison.OrdinalIgnoreCase) >= 0;
+                    _audio.RunWithCueFallback(
+                        () => curBtn.onClick.Invoke(),
+                        isDiscord ? ModAudioCue.UiActivate : ModAudioCue.UiClose);
                 }
                 else
                 {
-                    DismissActiveLetter(mgr);
+                    _audio.RunWithCueFallback(() => DismissActiveLetter(mgr), ModAudioCue.UiClose);
                 }
             }
         }
@@ -1050,9 +1460,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             var buttons = GetInGamePauseButtons();
             if (buttons.Count > 0)
             {
-                SuppressNextFocusAnnouncement = true;
-                SetSelection(buttons[0].gameObject);
-                _lastSelected = buttons[0].gameObject;
+                SetSelectionSilent(buttons[0].gameObject);
             }
 
             var saveTxt = GameReflection.GetField<TMP_Text>(GameReflection.SettingsUI_TextSaveTime, UIManager.Settings);
@@ -1080,9 +1488,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             var target = (choiceBtn != null && choiceBtn.interactable) ? choiceBtn : cancelBtn;
             if (target != null)
             {
-                SuppressNextFocusAnnouncement = true;
-                SetSelection(target.gameObject);
-                _lastSelected = target.gameObject;
+                SetSelectionSilent(target.gameObject);
             }
         }
 
@@ -1092,15 +1498,33 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Cancel)
             {
-                UIManager.Interaction.OnCancelButtonClicked();
+                _audio.RunWithCueFallback(() => UIManager.Interaction.OnCancelButtonClicked(), ModAudioCue.UiClose);
                 return;
             }
 
-            var list = new List<Selectable>();
+            var list = GetInteractionSelectables();
+            if (list.Count == 0) return;
+
             var choiceBtn = GetInteractionChoiceUnityButton(GameReflection.InteractionUI_ChoiceButton);
             var cancelBtn = GetInteractionChoiceUnityButton(GameReflection.InteractionUI_CancelButton);
-            if (choiceBtn != null && choiceBtn.gameObject.activeInHierarchy) list.Add(choiceBtn);
-            if (cancelBtn != null && cancelBtn.gameObject.activeInHierarchy) list.Add(cancelBtn);
+            var cur = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
+            bool hasValid = IsObjectInValidSelectables(cur, list, allowDisabled: true);
+            if (hasValid)
+            {
+                _lastValidSelectable = cur;
+            }
+
+            if (input.Home)
+            {
+                JumpSelection(list, 0);
+                return;
+            }
+
+            if (input.End)
+            {
+                JumpSelection(list, list.Count - 1);
+                return;
+            }
 
             if (input.Up || input.Down || input.Left || input.Right || input.Tab || input.ShiftTab)
             {
@@ -1110,19 +1534,34 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Confirm)
             {
-                var cur = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
+                if (!hasValid)
+                {
+                    GameObject fallback = PickDefaultSelectable(ScreenId.InteractionPopup, list);
+                    int fallbackIdx = list.FindIndex(s => s != null && s.gameObject == fallback);
+                    SetSelectionSilent(fallback);
+                    AnnounceGameObject(fallback, fallbackIdx, list.Count, SpeechPriority.Interrupt);
+                    return;
+                }
+
                 if (cancelBtn != null && cur == cancelBtn.gameObject)
                 {
-                    UIManager.Interaction.OnCancelButtonClicked();
+                    _audio.RunWithCueFallback(() => UIManager.Interaction.OnCancelButtonClicked(), ModAudioCue.UiClose);
                 }
                 else if (choiceBtn != null && choiceBtn.interactable)
                 {
-                    UIManager.Interaction.OnMainChoiceButtonClicked();
+                    _audio.RunWithCueFallback(() => UIManager.Interaction.OnMainChoiceButtonClicked(), ModAudioCue.UiActivate);
                 }
                 else
                 {
                     _speech.Enqueue(_loc.T("mod.ui.cannot_afford"), SpeechPriority.Interrupt);
                 }
+                return;
+            }
+
+            // Passively heal null/stale selection on idle frames without spamming speech
+            if (!hasValid && EventSystem.current != null)
+            {
+                SetSelectionSilent(PickDefaultSelectable(ScreenId.InteractionPopup, list));
             }
         }
 
@@ -1142,9 +1581,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             var buttons = GetActiveButtons(UIManager.Delivery.gameObject);
             if (buttons.Count > 0)
             {
-                SuppressNextFocusAnnouncement = true;
-                SetSelection(buttons[0].gameObject);
-                _lastSelected = buttons[0].gameObject;
+                SetSelectionSilent(buttons[0].gameObject);
             }
         }
 
@@ -1153,7 +1590,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (!Singleton<UIManager>.HasInstance || UIManager.Delivery == null) return;
             if (input.Confirm || input.Cancel)
             {
-                UIManager.Delivery.OnQuitButtonClicked();
+                _audio.RunWithCueFallback(() => UIManager.Delivery.OnQuitButtonClicked(), ModAudioCue.UiClose);
             }
         }
 
@@ -1172,9 +1609,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 var b = active.GetComponentInChildren<Button>();
                 var target = b != null ? b.gameObject : active;
-                SuppressNextFocusAnnouncement = true;
-                SetSelection(target);
-                _lastSelected = target;
+                SetSelectionSilent(target);
             }
         }
 
@@ -1190,11 +1625,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
             var tentBtn = GameReflection.GetField<GameObject>(GameReflection.NightPanel_SleepTentBtn, panel);
             if (tentBtn != null && tentBtn.activeSelf)
             {
-                panel.OnSleepTentButtonClicked();
+                _audio.RunWithCueFallback(() => panel.OnSleepTentButtonClicked(), ModAudioCue.UiActivate);
             }
             else if (farmBtn != null && farmBtn.activeSelf)
             {
-                panel.OnSleepFarmButtonClicked();
+                _audio.RunWithCueFallback(() => panel.OnSleepFarmButtonClicked(), ModAudioCue.UiActivate);
             }
         }
 
@@ -1210,10 +1645,29 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (selectables.Count == 0)
             {
-                if (input.Up || input.Down || input.Left || input.Right || input.Tab || input.Confirm)
+                if (input.Up || input.Down || input.Left || input.Right || input.Tab || input.ShiftTab || input.Home || input.End || input.Confirm)
                 {
                     MilkiDeliveryAccessPlugin.Log?.LogWarning("FocusManager.HandleStandardSelectableScreen: 0 selectables available on input.");
                 }
+                return;
+            }
+
+            var cur = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
+            bool hadValidSelection = IsObjectInValidSelectables(cur, selectables);
+            if (hadValidSelection)
+            {
+                _lastValidSelectable = cur;
+            }
+
+            if (input.Home)
+            {
+                JumpSelection(selectables, 0);
+                return;
+            }
+
+            if (input.End)
+            {
+                JumpSelection(selectables, selectables.Count - 1);
                 return;
             }
 
@@ -1231,46 +1685,82 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Confirm)
             {
-                var cur = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
-                if (cur == null || !selectables.Exists(s => s.gameObject == cur))
+                // If selection was lost or stale, recover & announce the target instead of blindly activating Play!
+                if (!hadValidSelection || cur == null)
                 {
-                    SetSelection(selectables[0].gameObject);
-                    cur = selectables[0].gameObject;
-                    _lastSelected = cur;
+                    GameObject fallback = IsObjectInValidSelectables(_lastValidSelectable, selectables)
+                        ? _lastValidSelectable!
+                        : selectables[0].gameObject;
+                    int fallbackIdx = selectables.FindIndex(s => s != null && s.gameObject == fallback);
+                    SetSelectionSilent(fallback);
+                    AnnounceGameObject(fallback, fallbackIdx, selectables.Count, SpeechPriority.Interrupt);
+                    return;
                 }
 
                 var btn = cur.GetComponent<Button>();
                 if (btn != null && btn.interactable)
                 {
                     MilkiDeliveryAccessPlugin.LogDebug($"Activate button -> '{cur.name}'");
-                    btn.onClick.Invoke();
+                    ModAudioCue cue = HasPersistentMethod(btn, "OnButtonNoClicked")
+                        ? ModAudioCue.UiClose
+                        : ModAudioCue.UiActivate;
+                    _audio.RunWithCueFallback(() => btn.onClick.Invoke(), cue);
                     return;
                 }
                 var tgl = cur.GetComponent<Toggle>();
                 if (tgl != null && tgl.interactable)
                 {
                     MilkiDeliveryAccessPlugin.LogDebug($"Toggle control -> '{cur.name}'");
-                    tgl.isOn = !tgl.isOn;
+                    _audio.RunWithCueFallback(() => tgl.isOn = !tgl.isOn, ModAudioCue.UiActivate);
                     AnnounceGameObject(cur, priorityOverride: SpeechPriority.Interrupt);
                 }
+                return;
             }
+
+            // Passively heal null/inactive/off-screen EventSystem selection on idle frames without spamming speech
+            if (!hadValidSelection && EventSystem.current != null)
+            {
+                GameObject fallback = IsObjectInValidSelectables(_lastValidSelectable, selectables)
+                    ? _lastValidSelectable!
+                    : selectables[0].gameObject;
+                SetSelectionSilent(fallback);
+            }
+        }
+
+        private void JumpSelection(List<Selectable> selectables, int targetIdx)
+        {
+            if (selectables.Count == 0 || targetIdx < 0 || targetIdx >= selectables.Count) return;
+            var cur = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
+            int idx = selectables.FindIndex(s => s != null && s.gameObject == cur);
+            if (idx == targetIdx)
+            {
+                _audio.PlayModCue(ModAudioCue.UiBoundary);
+                return;
+            }
+
+            var target = selectables[targetIdx].gameObject;
+            SetSelectionSilent(target);
+            AnnounceGameObject(target, targetIdx, selectables.Count);
         }
 
         private void CycleSelection(List<Selectable> selectables, bool forward)
         {
             if (selectables.Count == 0) return;
             var cur = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
-            int idx = selectables.FindIndex(s => s.gameObject == cur);
-            int nextIdx = NavigationHelper.StepIndex(idx, forward ? +1 : -1, selectables.Count, _settings.WrapMenus, out bool hitBoundary);
-            if (hitBoundary)
+            int idx = selectables.FindIndex(s => s != null && s.gameObject == cur);
+            int nextIdx = NavigationHelper.StepIndex(idx, forward ? +1 : -1, selectables.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
+            if (hitBoundary && nextIdx == idx)
             {
                 _audio.PlayModCue(ModAudioCue.UiBoundary);
+                return;
+            }
+            if (wrapped)
+            {
+                _audio.PlayModCue(ModAudioCue.UiWrap);
             }
 
             var target = selectables[nextIdx].gameObject;
-            SuppressNextFocusAnnouncement = true;
-            SetSelection(target);
-            _lastSelected = target;
+            SetSelectionSilent(target);
             AnnounceGameObject(target, nextIdx, selectables.Count);
         }
 
@@ -1290,11 +1780,38 @@ namespace MilkiDeliveryAccess.Demo.Systems
             return false;
         }
 
+        private void SetSelectionSilent(GameObject target)
+        {
+            if (target == null) return;
+            SuppressNextFocusAnnouncement = true;
+            SetSelection(target);
+            _lastSelected = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : target;
+            _lastValidSelectable = target;
+            SuppressNextFocusAnnouncement = false;
+        }
+
         private static void SetSelection(GameObject target)
         {
             if (EventSystem.current == null || target == null) return;
             EventSystem.current.sendNavigationEvents = false;
             EventSystem.current.SetSelectedGameObject(target);
+            SyncGameDefaultSelected(target);
+        }
+
+        private static void SyncGameDefaultSelected(GameObject? target)
+        {
+            var inputsMgr = GameReflection.GetSingleton<InputsManager>();
+            if (inputsMgr != null && GameReflection.Inputs_DefaultSelected != null)
+            {
+                try
+                {
+                    GameReflection.Inputs_DefaultSelected.SetValue(inputsMgr, target);
+                }
+                catch
+                {
+                    // Ignore reflection write failure
+                }
+            }
         }
 
         private static List<Button> GetActiveButtons(GameObject root)

@@ -5,7 +5,7 @@ using MilkiDeliveryAccess.Core.Navigation;
 namespace MilkiDeliveryAccess.Core.Settings
 {
     /// <summary>
-    /// Complete engine-agnostic Mod Settings data contract for MilkiDeliveryAccess v1.1+.
+    /// Complete engine-agnostic Mod Settings data contract for MilkiDeliveryAccess v1.2+ (39 stored settings).
     /// Synced with BepInEx config in the Unity mod and edited via the accessible F6 <see cref="ModSettingsMenuModel"/>.
     /// </summary>
     public sealed class ModSettingsData
@@ -15,38 +15,72 @@ namespace MilkiDeliveryAccess.Core.Settings
         public const float VolumeStep = 0.05f;
         public const int VolumeStepPercent = 5;
 
-        // Group 1 — General & Speech
+        // Group 1 — General & Speech (17 stored settings)
         public string Language { get; set; } = "en";
         public bool InterruptOnNavigation { get; set; } = true;
         public bool AnnounceSoundCuePreview { get; set; } = true;
         public bool AutoReadTooltips { get; set; } = true;
         public bool AutoReadScreenTransitions { get; set; } = true;
-        public bool AnnounceRolesAndPositions { get; set; } = true;
+        public bool AnnounceRoles { get; set; } = true;
+        public bool AnnouncePositions { get; set; } = true;
+        public bool AnnounceModDescriptions { get; set; } = true;
+        public bool AnnounceModHints { get; set; } = true;
+        public bool AnnounceGameDescriptions { get; set; } = true;
         public bool AnnounceTravelMilestones { get; set; } = true;
         public int TravelMilestoneMeters { get; set; } = 50;
         public bool AutoEnableAutoClickAnimals { get; set; } = true;
         public bool ConciseSpeech { get; set; } = false;
         public bool EnableShiftTabNavigation { get; set; } = false;
         public bool DebugLogging { get; set; } = false;
+        public bool EnableDebugCommands { get; set; } = false;
 
-        // Group 2 — Menus, Wrapping & World Scanner
+        /// <summary>
+        /// Backward-compatible convenience property reflecting whether both <see cref="AnnounceRoles"/>
+        /// and <see cref="AnnouncePositions"/> are enabled. Assigning sets both properties together.
+        /// Prefer reading and writing <see cref="AnnounceRoles"/> and <see cref="AnnouncePositions"/> independently.
+        /// </summary>
+        public bool AnnounceRolesAndPositions
+        {
+            get => AnnounceRoles && AnnouncePositions;
+            set
+            {
+                AnnounceRoles = value;
+                AnnouncePositions = value;
+            }
+        }
+
+        // Effective speech helpers accounting for the master ConciseSpeech shorthand toggle.
+        public bool EffectiveAnnounceRoles => AnnounceRoles && !ConciseSpeech;
+        public bool EffectiveAnnouncePositions => AnnouncePositions && !ConciseSpeech;
+        public bool EffectiveAnnounceModDescriptions => AnnounceModDescriptions && !ConciseSpeech;
+        public bool EffectiveAnnounceModHints => AnnounceModHints && !ConciseSpeech;
+        public bool EffectiveAnnounceGameDescriptions => AnnounceGameDescriptions && !ConciseSpeech;
+
+        // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (5 stored settings)
         public bool WrapMenus { get; set; } = true;
         public bool ScannerEnabled { get; set; } = true;
         public ScannerCategory ScannerCategory { get; set; } = ScannerCategory.All;
         public bool AutoAnnouncePassingObjects { get; set; } = true;
+        public bool BufferEnabled { get; set; } = true;
 
-        // Group 3 — Audio & Sound Cue Volumes
-        public float MasterCueVolume { get; set; } = 0.70f;
+        // Group 3 — Audio & Sound Cue Volumes (17 stored settings)
+        public float MasterCueVolume { get; set; } = 0.85f;
         public bool BeaconEnabled { get; set; } = true;
         public bool BeaconTargetEnabled { get; set; } = true;
-        public float BeaconTargetVolume { get; set; } = 0.60f;
+        public float BeaconTargetVolume { get; set; } = 0.80f;
         public bool BeaconArrivalEnabled { get; set; } = true;
-        public float BeaconArrivalVolume { get; set; } = 0.80f;
+        public float BeaconArrivalVolume { get; set; } = 0.90f;
         public bool UiBoundaryEnabled { get; set; } = true;
-        public float UiBoundaryVolume { get; set; } = 0.60f;
+        public float UiBoundaryVolume { get; set; } = 0.80f;
+        public bool UiWrapEnabled { get; set; } = true;
+        public float UiWrapVolume { get; set; } = 0.80f;
+        public bool UiActivateEnabled { get; set; } = true;
+        public float UiActivateVolume { get; set; } = 0.75f;
+        public bool UiCloseEnabled { get; set; } = true;
+        public float UiCloseVolume { get; set; } = 0.75f;
         public bool NotificationPingEnabled { get; set; } = true;
-        public float NotificationPingVolume { get; set; } = 0.80f;
-        public float GameCuePreviewVolume { get; set; } = 0.80f;
+        public float NotificationPingVolume { get; set; } = 0.90f;
+        public float GameCuePreviewVolume { get; set; } = 0.90f;
 
         public static ModSettingsData CreateDefaults() => new ModSettingsData();
 
@@ -59,17 +93,23 @@ namespace MilkiDeliveryAccess.Core.Settings
                 AnnounceSoundCuePreview = AnnounceSoundCuePreview,
                 AutoReadTooltips = AutoReadTooltips,
                 AutoReadScreenTransitions = AutoReadScreenTransitions,
-                AnnounceRolesAndPositions = AnnounceRolesAndPositions,
+                AnnounceRoles = AnnounceRoles,
+                AnnouncePositions = AnnouncePositions,
+                AnnounceModDescriptions = AnnounceModDescriptions,
+                AnnounceModHints = AnnounceModHints,
+                AnnounceGameDescriptions = AnnounceGameDescriptions,
                 AnnounceTravelMilestones = AnnounceTravelMilestones,
                 TravelMilestoneMeters = TravelMilestoneMeters,
                 AutoEnableAutoClickAnimals = AutoEnableAutoClickAnimals,
                 ConciseSpeech = ConciseSpeech,
                 EnableShiftTabNavigation = EnableShiftTabNavigation,
                 DebugLogging = DebugLogging,
+                EnableDebugCommands = EnableDebugCommands,
                 WrapMenus = WrapMenus,
                 ScannerEnabled = ScannerEnabled,
                 ScannerCategory = ScannerCategory,
                 AutoAnnouncePassingObjects = AutoAnnouncePassingObjects,
+                BufferEnabled = BufferEnabled,
                 MasterCueVolume = MasterCueVolume,
                 BeaconEnabled = BeaconEnabled,
                 BeaconTargetEnabled = BeaconTargetEnabled,
@@ -78,6 +118,12 @@ namespace MilkiDeliveryAccess.Core.Settings
                 BeaconArrivalVolume = BeaconArrivalVolume,
                 UiBoundaryEnabled = UiBoundaryEnabled,
                 UiBoundaryVolume = UiBoundaryVolume,
+                UiWrapEnabled = UiWrapEnabled,
+                UiWrapVolume = UiWrapVolume,
+                UiActivateEnabled = UiActivateEnabled,
+                UiActivateVolume = UiActivateVolume,
+                UiCloseEnabled = UiCloseEnabled,
+                UiCloseVolume = UiCloseVolume,
                 NotificationPingEnabled = NotificationPingEnabled,
                 NotificationPingVolume = NotificationPingVolume,
                 GameCuePreviewVolume = GameCuePreviewVolume
@@ -91,30 +137,42 @@ namespace MilkiDeliveryAccess.Core.Settings
             AnnounceSoundCuePreview = true;
             AutoReadTooltips = true;
             AutoReadScreenTransitions = true;
-            AnnounceRolesAndPositions = true;
+            AnnounceRoles = true;
+            AnnouncePositions = true;
+            AnnounceModDescriptions = true;
+            AnnounceModHints = true;
+            AnnounceGameDescriptions = true;
             AnnounceTravelMilestones = true;
             TravelMilestoneMeters = 50;
             AutoEnableAutoClickAnimals = true;
             ConciseSpeech = false;
             EnableShiftTabNavigation = false;
             DebugLogging = false;
+            EnableDebugCommands = false;
 
             WrapMenus = true;
             ScannerEnabled = true;
             ScannerCategory = ScannerCategory.All;
             AutoAnnouncePassingObjects = true;
+            BufferEnabled = true;
 
-            MasterCueVolume = 0.70f;
+            MasterCueVolume = 0.85f;
             BeaconEnabled = true;
             BeaconTargetEnabled = true;
-            BeaconTargetVolume = 0.60f;
+            BeaconTargetVolume = 0.80f;
             BeaconArrivalEnabled = true;
-            BeaconArrivalVolume = 0.80f;
+            BeaconArrivalVolume = 0.90f;
             UiBoundaryEnabled = true;
-            UiBoundaryVolume = 0.60f;
+            UiBoundaryVolume = 0.80f;
+            UiWrapEnabled = true;
+            UiWrapVolume = 0.80f;
+            UiActivateEnabled = true;
+            UiActivateVolume = 0.75f;
+            UiCloseEnabled = true;
+            UiCloseVolume = 0.75f;
             NotificationPingEnabled = true;
-            NotificationPingVolume = 0.80f;
-            GameCuePreviewVolume = 0.80f;
+            NotificationPingVolume = 0.90f;
+            GameCuePreviewVolume = 0.90f;
         }
 
         /// <summary>
@@ -133,6 +191,9 @@ namespace MilkiDeliveryAccess.Core.Settings
             BeaconTargetVolume = Clamp01(BeaconTargetVolume);
             BeaconArrivalVolume = Clamp01(BeaconArrivalVolume);
             UiBoundaryVolume = Clamp01(UiBoundaryVolume);
+            UiWrapVolume = Clamp01(UiWrapVolume);
+            UiActivateVolume = Clamp01(UiActivateVolume);
+            UiCloseVolume = Clamp01(UiCloseVolume);
             NotificationPingVolume = Clamp01(NotificationPingVolume);
             GameCuePreviewVolume = Clamp01(GameCuePreviewVolume);
         }
@@ -155,6 +216,9 @@ namespace MilkiDeliveryAccess.Core.Settings
                 ModAudioCue.BeaconTarget => (BeaconEnabled && BeaconTargetEnabled) ? master * Clamp01(BeaconTargetVolume) : 0f,
                 ModAudioCue.BeaconArrival => (BeaconEnabled && BeaconArrivalEnabled) ? master * Clamp01(BeaconArrivalVolume) : 0f,
                 ModAudioCue.UiBoundary => UiBoundaryEnabled ? master * Clamp01(UiBoundaryVolume) : 0f,
+                ModAudioCue.UiWrap => UiWrapEnabled ? master * Clamp01(UiWrapVolume) : 0f,
+                ModAudioCue.UiActivate => UiActivateEnabled ? master * Clamp01(UiActivateVolume) : 0f,
+                ModAudioCue.UiClose => UiCloseEnabled ? master * Clamp01(UiCloseVolume) : 0f,
                 ModAudioCue.NotificationPing => NotificationPingEnabled ? master * Clamp01(NotificationPingVolume) : 0f,
                 _ => 0f
             };
