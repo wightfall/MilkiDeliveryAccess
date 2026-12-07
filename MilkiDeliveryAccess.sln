@@ -1,0 +1,50 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{E8F477EC-2F6D-4A86-885B-3038CA673DF4}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MilkiDeliveryAccess.Core", "src\MilkiDeliveryAccess.Core\MilkiDeliveryAccess.Core.csproj", "{033FE542-B48F-4972-95BC-7197DCC59341}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MilkiDeliveryAccess.Demo", "src\MilkiDeliveryAccess.Demo\MilkiDeliveryAccess.Demo.csproj", "{64367385-3E9D-4AF5-A16F-F7508ED8E17A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MilkiDeliveryAccess.Installer", "src\MilkiDeliveryAccess.Installer\MilkiDeliveryAccess.Installer.csproj", "{8D1600A6-07A0-4F9A-A580-462DC4370FF3}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{FCF5D479-EEF4-47BE-AD5F-A95C7EEAEA1A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MilkiDeliveryAccess.Tests", "tests\MilkiDeliveryAccess.Tests\MilkiDeliveryAccess.Tests.csproj", "{D6A3004A-2E19-47B9-A2F6-2457CD0C6D03}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{033FE542-B48F-4972-95BC-7197DCC59341}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{033FE542-B48F-4972-95BC-7197DCC59341}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{033FE542-B48F-4972-95BC-7197DCC59341}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{033FE542-B48F-4972-95BC-7197DCC59341}.Release|Any CPU.Build.0 = Release|Any CPU
+		{64367385-3E9D-4AF5-A16F-F7508ED8E17A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{64367385-3E9D-4AF5-A16F-F7508ED8E17A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{64367385-3E9D-4AF5-A16F-F7508ED8E17A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{64367385-3E9D-4AF5-A16F-F7508ED8E17A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{8D1600A6-07A0-4F9A-A580-462DC4370FF3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8D1600A6-07A0-4F9A-A580-462DC4370FF3}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8D1600A6-07A0-4F9A-A580-462DC4370FF3}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8D1600A6-07A0-4F9A-A580-462DC4370FF3}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D6A3004A-2E19-47B9-A2F6-2457CD0C6D03}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D6A3004A-2E19-47B9-A2F6-2457CD0C6D03}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D6A3004A-2E19-47B9-A2F6-2457CD0C6D03}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D6A3004A-2E19-47B9-A2F6-2457CD0C6D03}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{033FE542-B48F-4972-95BC-7197DCC59341} = {E8F477EC-2F6D-4A86-885B-3038CA673DF4}
+		{64367385-3E9D-4AF5-A16F-F7508ED8E17A} = {E8F477EC-2F6D-4A86-885B-3038CA673DF4}
+		{8D1600A6-07A0-4F9A-A580-462DC4370FF3} = {E8F477EC-2F6D-4A86-885B-3038CA673DF4}
+		{D6A3004A-2E19-47B9-A2F6-2457CD0C6D03} = {FCF5D479-EEF4-47BE-AD5F-A95C7EEAEA1A}
+	EndGlobalSection
+EndGlobal

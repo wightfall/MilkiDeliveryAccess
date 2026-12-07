@@ -1,0 +1,33 @@
+<Project>
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Authors>MilkiDeliveryAccess Contributors</Authors>
+    <Product>MilkiDeliveryAccess</Product>
+    <Company>MilkiDeliveryAccess</Company>
+    <Copyright>Copyright (c) 2026 MilkiDeliveryAccess Contributors</Copyright>
+
+    <LangVersion>10.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+
+    <!-- Default Steam Demo install path; override via -p:GameDir="..." -->
+    <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Milki Delivery Demo</GameDir>
+    <GameManagedDir>$(GameDir)\MilkiDelivery_Data\Managed</GameManagedDir>
+
+    <!-- Default vendored BepInEx 5.4.23.6 core directory; supports repo-local vendor\ or sibling ..\vendor\ -->
+    <BepInExDir Condition="'$(BepInExDir)' == '' and Exists('$(MSBuildThisFileDirectory)vendor\bepinex\extracted\BepInEx\core\BepInEx.dll')">$(MSBuildThisFileDirectory)vendor\bepinex\extracted\BepInEx\core</BepInExDir>
+    <BepInExDir Condition="'$(BepInExDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\vendor\bepinex\extracted\BepInEx\core'))</BepInExDir>
+
+    <!-- Default vendored Prism v0.18.4 x64 release DLL -->
+    <PrismDllPath Condition="'$(PrismDllPath)' == '' and Exists('$(MSBuildThisFileDirectory)vendor\prism\dynamic\release\bin\prism.dll')">$(MSBuildThisFileDirectory)vendor\prism\dynamic\release\bin\prism.dll</PrismDllPath>
+    <PrismDllPath Condition="'$(PrismDllPath)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\vendor\prism\dynamic\release\bin\prism.dll'))</PrismDllPath>
+
+    <!-- Build the Unity mod project automatically when GameDir and BepInExDir are available; CI can pass -p:BuildMod=false -->
+    <BuildMod Condition="'$(BuildMod)' == '' and Exists('$(GameManagedDir)\Assembly-CSharp.dll') and Exists('$(BepInExDir)\BepInEx.dll')">true</BuildMod>
+    <BuildMod Condition="'$(BuildMod)' == ''">false</BuildMod>
+  </PropertyGroup>
+</Project>

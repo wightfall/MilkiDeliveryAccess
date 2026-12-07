@@ -1,0 +1,47 @@
+# Build outputs
+bin/
+obj/
+out/
+dist/
+artifacts/
+TestResults/
+publish/
+
+# IDE & user files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Vendored binaries, third-party downloads & release archives
+vendor/
+*.zip
+*.7z
+*.tar.gz
+*.nupkg
+*.snupkg
+
+# NEVER commit copyrighted game assemblies, assets, or decompiled game source
+decompiled-source/
+Assembly-CSharp.dll
+Assembly-CSharp-firstpass.dll
+UnityEngine*.dll
+Unity.*.dll
+BepInEx.dll
+0Harmony.dll
+prism.dll
+*.unity3d
+*.assets
+
+# Logs & temporary files
+*.log
+LogOutput.log
+*.tmp
+*.bak

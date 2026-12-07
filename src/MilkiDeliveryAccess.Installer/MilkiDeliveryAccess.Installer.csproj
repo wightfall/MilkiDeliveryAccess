@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net6.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>MilkiDeliveryAccess.Installer</RootNamespace>
+    <AssemblyName>MilkiDeliveryAccess.Installer</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Description>Screen-reader-accessible Windows installer and updater for MilkiDeliveryAccess.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MilkiDeliveryAccess.Core\MilkiDeliveryAccess.Core.csproj" />
+  </ItemGroup>
+</Project>

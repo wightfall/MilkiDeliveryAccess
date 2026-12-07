@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <RootNamespace>MilkiDeliveryAccess.Core</RootNamespace>
+    <AssemblyName>MilkiDeliveryAccess.Core</AssemblyName>
+    <Description>Engine-agnostic core accessibility logic, Prism ABI wrapper, localization, navigation math, and installer/updater logic for MilkiDeliveryAccess.</Description>
+  </PropertyGroup>
+</Project>
