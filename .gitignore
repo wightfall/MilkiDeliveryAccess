@@ -45,3 +45,5 @@ prism.dll
 LogOutput.log
 *.tmp
 *.bak
+__pycache__/
+*.pyc
