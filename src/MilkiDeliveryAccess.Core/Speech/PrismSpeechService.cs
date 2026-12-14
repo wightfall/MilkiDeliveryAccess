@@ -231,6 +231,11 @@ namespace MilkiDeliveryAccess.Core.Speech
             return _queue.Enqueue(text, priority, langCode);
         }
 
+        public bool Enqueue(string text, SpeechPriority priority, string? langCode, bool allowDuplicate)
+        {
+            return _queue.Enqueue(text, priority, langCode, allowDuplicate);
+        }
+
         public bool FlushPending(string? langCode = null)
         {
             return _queue.FlushPending(langCode);

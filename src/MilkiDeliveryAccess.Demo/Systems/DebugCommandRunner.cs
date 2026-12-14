@@ -224,12 +224,33 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 switch (cmd)
                 {
                     case "help":
-                        return "Commands: help, status, patch_health, audit_cues, play_cue <name>, buffer_seed, buffer_dump, buffer_clear, " +
+                        return "Commands: help, status, patch_health, audit_cues, play_cue <name>, dump_map, speech_history [n], buffer_seed, buffer_dump, buffer_clear, " +
                                "open_letter <first|back|letter|ending>, open_savereset, " +
-                               "open_menu <main|settings|credits|inventory|map|map_signpost|quests|pause|pause_settings|upgrades|shop|farmcow|delivery|night|interaction|dialogue>, " +
+                               "open_menu <main|settings|credits|inventory|map|map_signpost|quests|pause|pause_settings|upgrades|shop|farmcow|delivery|night|interaction|dialogue|dialogue_multi>, " +
                                "close_menus, spawn_road_animal, spawn_road_event, spawn_road_dog, trigger_daystate <morning|day|sunset|night>, " +
                                "give_resources <money> <milk> <energy> [hay], teleport <ELocationId>, travel <ELocationId>, " +
-                               "set_setting <id> <value>, queue_key <key>, queue_pad <action>, queue_text <text>, simulate_focus <false|true>, wait <ms>";
+                               "set_setting <id> <value>, ride <left|right|stop> [frames], queue_key <key>, queue_key_text <key> <text>, queue_pad <action>, queue_text <text>, simulate_focus <false|true>, wait <ms>";
+
+                    case "dump_map":
+                        return _plugin.DumpMapPointsForDebug();
+
+                    case "speech_history":
+                    {
+                        int limit = 20;
+                        if (parts.Length >= 2 && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedLimit) && parsedLimit > 0)
+                        {
+                            limit = parsedLimit;
+                        }
+                        var hist = _plugin.Speech.GetHistory();
+                        int start = Math.Max(0, hist.Count - limit);
+                        var sbHist = new StringBuilder();
+                        sbHist.AppendLine($"speech_history ({hist.Count - start}/{hist.Count}):");
+                        for (int i = start; i < hist.Count; i++)
+                        {
+                            sbHist.AppendLine($"  [{i}] {hist[i]}");
+                        }
+                        return sbHist.ToString().TrimEnd();
+                    }
 
                     case "status":
                         return BuildStatusLine(currentScreen);
@@ -293,10 +314,33 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     case "set_setting":
                         return parts.Length >= 3 ? ExecuteSetSetting(parts[1], parts[2]) : "error: usage set_setting <id> <value>";
 
+                    case "ride":
+                    {
+                        if (parts.Length < 2) return "error: usage ride <left|right|stop> [frames]";
+                        string dir = parts[1].ToLowerInvariant();
+                        int frames = 15;
+                        if (parts.Length >= 3 && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int f))
+                        {
+                            frames = Mathf.Clamp(f, 0, 300);
+                        }
+                        float axis = dir == "left" ? -1f : dir == "right" ? 1f : 0f;
+                        if (dir == "stop") frames = 0;
+                        _plugin.SetSyntheticRideForDebug(axis, frames);
+                        yieldFrame = true;
+                        return $"ok: ride dir={dir}, axis={axis:0.##}, frames={frames}";
+                    }
+
                     case "queue_key":
                         if (parts.Length < 2) return "error: usage queue_key <key>";
                         yieldFrame = true;
                         return ExecuteQueueKey(parts[1]);
+
+                    case "queue_key_text":
+                        if (parts.Length < 3) return "error: usage queue_key_text <key> <text>";
+                        yieldFrame = true;
+                        return _plugin.QueueSyntheticKeyWithTextForDebug(parts[1], parts[2])
+                            ? $"ok: queued key '{parts[1]}' with text '{parts[2]}'"
+                            : $"error: unknown key '{parts[1]}'";
 
                     case "queue_pad":
                         if (parts.Length < 2) return "error: usage queue_pad <action>";
@@ -355,8 +399,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 : "null";
             bool sendNav = EventSystem.current != null && EventSystem.current.sendNavigationEvents;
             int bufAll = _plugin.MessageBuffer != null ? _plugin.MessageBuffer.Model.GetCount(BufferCategory.All) : 0;
+            string bikeInfo = Singleton<Bike>.HasInstance
+                ? $", bikeX={Bike.Position.x:0.00}, stopX={(TripManager.CurrentWorldStop != null ? TripManager.CurrentWorldStop.transform.position.x : 0f):0.00}"
+                : string.Empty;
             string locInfo = Singleton<TripManager>.HasInstance
-                ? $"loc={TripManager.CurrentLocationId}, trip={TripManager.State}, day={PlayerData.Day}, phase={DayNightManager.DayState}, money={PlayerData.Money}, energy={PlayerData.Energy}/{PlayerData.MaxEnergy}"
+                ? $"loc={TripManager.CurrentLocationId}, trip={TripManager.State}, day={PlayerData.Day}, phase={DayNightManager.DayState}, money={PlayerData.Money}, energy={PlayerData.Energy}/{PlayerData.MaxEnergy}{bikeInfo}"
                 : "inMainMenu";
             return $"scene='{scene}', screen={currentScreen}, selected='{selected}', sendNav={sendNav}, focused={Application.isFocused}, " +
                    $"timeScale={Time.timeScale:0.##}, lang={_plugin.Loc.CurrentLanguage}, backend='{_plugin.Speech.ActiveBackendName}', " +
@@ -617,6 +664,30 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     }
                     return "ok: opened sample Dialogue";
                 }
+                case "dialogue_multi":
+                {
+                    Vector2 pos = Singleton<Bike>.HasInstance ? (Vector2)Bike.Position : Vector2.zero;
+                    var data = new DialogueData
+                    {
+                        WorldPosition = pos,
+                        DialogueInfo = new DialogueInfo
+                        {
+                            Lines = new[]
+                            {
+                                new DialogueLine { Name = "Yoyo", Dialogue = "First dialogue line.\nSecond dialogue line.\nThird dialogue line." }
+                            }
+                        }
+                    };
+                    if (Singleton<ActionsManager>.HasInstance && !ActionsManager.IsActing)
+                    {
+                        ActionsManager.StartAction(data);
+                    }
+                    else
+                    {
+                        UIManager.OpenDialogue(data);
+                    }
+                    return "ok: opened sample multi-line Dialogue";
+                }
                 default:
                     return $"error: unknown menu '{menu}'";
             }
@@ -847,6 +918,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 case "enable_debug_commands": ok = TryBool(out bool b15); if (ok) s.EnableDebugCommands = b15; break;
                 case "wrap_menus": ok = TryBool(out bool b16); if (ok) s.WrapMenus = b16; break;
                 case "first_letter_navigation": ok = TryBool(out bool b31); if (ok) s.FirstLetterNavigation = b31; break;
+                case "announce_first_letter_no_match": ok = TryBool(out bool b32); if (ok) s.AnnounceFirstLetterNoMatch = b32; break;
+                case "arrow_key_line_reading": ok = TryBool(out bool b33); if (ok) s.ArrowKeyLineReading = b33; break;
                 case "scanner_enabled": ok = TryBool(out bool b17); if (ok) s.ScannerEnabled = b17; break;
                 case "scanner_category":
                     ok = Enum.TryParse(rawVal, ignoreCase: true, out ScannerCategory sc);

@@ -435,7 +435,7 @@ namespace MilkiDeliveryAccess.Core.Settings
 
             LastWrapped = false;
             LastHitBoundary = false;
-            string noMatchAnnouncement = match.Query.Length > 0
+            string noMatchAnnouncement = (Settings.AnnounceFirstLetterNoMatch && match.Query.Length > 0)
                 ? TextSanitizer.NormalizeForSpeech(loc.T("mod.first_letter.no_match", match.Query), loc.CurrentLanguage)
                 : string.Empty;
             return new SettingsActionResult(
@@ -934,6 +934,8 @@ namespace MilkiDeliveryAccess.Core.Settings
             "enable_debug_commands" => Settings.EnableDebugCommands,
             "wrap_menus" => Settings.WrapMenus,
             "first_letter_navigation" => Settings.FirstLetterNavigation,
+            "announce_first_letter_no_match" => Settings.AnnounceFirstLetterNoMatch,
+            "arrow_key_line_reading" => Settings.ArrowKeyLineReading,
             "scanner_enabled" => Settings.ScannerEnabled,
             "auto_announce_passing" => Settings.AutoAnnouncePassingObjects,
             "buffer_enabled" => Settings.BufferEnabled,
@@ -972,6 +974,8 @@ namespace MilkiDeliveryAccess.Core.Settings
                 case "enable_debug_commands": Settings.EnableDebugCommands = value; break;
                 case "wrap_menus": Settings.WrapMenus = value; break;
                 case "first_letter_navigation": Settings.FirstLetterNavigation = value; break;
+                case "announce_first_letter_no_match": Settings.AnnounceFirstLetterNoMatch = value; break;
+                case "arrow_key_line_reading": Settings.ArrowKeyLineReading = value; break;
                 case "scanner_enabled": Settings.ScannerEnabled = value; break;
                 case "auto_announce_passing": Settings.AutoAnnouncePassingObjects = value; break;
                 case "buffer_enabled": Settings.BufferEnabled = value; break;
@@ -1054,6 +1058,8 @@ namespace MilkiDeliveryAccess.Core.Settings
                     {
                         new SettingsMenuItem("wrap_menus", "settings.item.wrap_menus.label", "settings.item.wrap_menus.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("first_letter_navigation", "settings.item.first_letter_navigation.label", "settings.item.first_letter_navigation.desc", SettingsItemKind.Toggle),
+                        new SettingsMenuItem("announce_first_letter_no_match", "settings.item.announce_first_letter_no_match.label", "settings.item.announce_first_letter_no_match.desc", SettingsItemKind.Toggle),
+                        new SettingsMenuItem("arrow_key_line_reading", "settings.item.arrow_key_line_reading.label", "settings.item.arrow_key_line_reading.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("scanner_enabled", "settings.item.scanner_enabled.label", "settings.item.scanner_enabled.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("scanner_category", "settings.item.scanner_category.label", "settings.item.scanner_category.desc", SettingsItemKind.Choice),
                         new SettingsMenuItem("auto_announce_passing", "settings.item.auto_announce_passing.label", "settings.item.auto_announce_passing.desc", SettingsItemKind.Toggle),

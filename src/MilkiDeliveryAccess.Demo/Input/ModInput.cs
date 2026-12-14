@@ -41,6 +41,7 @@ namespace MilkiDeliveryAccess.Demo.Input
         private readonly List<char> _pendingTextChars = new List<char>(16);
         private readonly List<char> _typedChars = new List<char>(16);
         private Keyboard? _subscribedKeyboard;
+        private int _swallowNativeTextFrames;
         private bool _disposed;
 
         private bool _verifyModifiersAfterFocusRegain;
@@ -56,6 +57,8 @@ namespace MilkiDeliveryAccess.Demo.Input
         public bool Down { get; private set; }
         public bool Left { get; private set; }
         public bool Right { get; private set; }
+        public bool WorldTargetPrev { get; private set; }
+        public bool WorldTargetNext { get; private set; }
         public bool Tab { get; private set; }
         public bool ShiftTab { get; private set; }
         public bool CtrlTab { get; private set; }
@@ -208,6 +211,23 @@ namespace MilkiDeliveryAccess.Demo.Input
             }
         }
 
+        /// <summary>
+        /// Immediately discards current-frame and queued native text input so menu-opening hotkeys
+        /// (such as I, M, Q, G, E, or Thai keys on the same physical position) never bleed into
+        /// first-letter navigation on a newly opened screen, panel, or overlay.
+        /// Optionally also swallows delayed native WM_CHAR characters arriving on the next frame
+        /// without blocking later user typing or synthetic debug text injection.
+        /// </summary>
+        public void DiscardTypedText(bool swallowNextNativeFrame = false)
+        {
+            _typedChars.Clear();
+            ClearPendingText();
+            if (swallowNextNativeFrame && _swallowNativeTextFrames < 1)
+            {
+                _swallowNativeTextFrames = 1;
+            }
+        }
+
         private void ClearPendingText()
         {
             lock (_textLock)
@@ -219,6 +239,13 @@ namespace MilkiDeliveryAccess.Demo.Input
         private void DrainPendingTextIntoTypedChars()
         {
             _typedChars.Clear();
+            if (_swallowNativeTextFrames > 0)
+            {
+                _swallowNativeTextFrames--;
+                ClearPendingText();
+                return;
+            }
+
             lock (_textLock)
             {
                 if (_pendingTextChars.Count > 0)
@@ -236,6 +263,7 @@ namespace MilkiDeliveryAccess.Demo.Input
         {
             ClearButtonsOnly();
             ClearPendingText();
+            _swallowNativeTextFrames = 0;
             _shiftUnverifiedHeldSeconds = 0f;
             _ctrlUnverifiedHeldSeconds = 0f;
             _altUnverifiedHeldSeconds = 0f;
@@ -244,6 +272,7 @@ namespace MilkiDeliveryAccess.Demo.Input
         private void ClearButtonsOnly()
         {
             Up = Down = Left = Right = false;
+            WorldTargetPrev = WorldTargetNext = false;
             Tab = ShiftTab = CtrlTab = false;
             PageUp = PageDown = Home = End = false;
             Enter = Space = Cancel = false;
@@ -276,10 +305,10 @@ namespace MilkiDeliveryAccess.Demo.Input
             {
                 "up" or "uparrow" => m => m.Up = true,
                 "down" or "downarrow" => m => m.Down = true,
-                "left" or "leftarrow" => m => m.Left = true,
-                "right" or "rightarrow" => m => m.Right = true,
-                "tab" => m => m.Tab = true,
-                "shift+tab" or "shifttab" => m => m.ShiftTab = true,
+                "left" or "leftarrow" => m => { m.Left = true; m.WorldTargetPrev = true; },
+                "right" or "rightarrow" => m => { m.Right = true; m.WorldTargetNext = true; },
+                "tab" => m => { m.Tab = true; m.WorldTargetNext = true; },
+                "shift+tab" or "shifttab" => m => { m.ShiftTab = true; m.WorldTargetPrev = true; },
                 "ctrl+tab" or "ctrltab" => m => { m.CtrlTab = true; m.TabNext = true; },
                 "pageup" or "pgup" => m => m.PageUp = true,
                 "pagedown" or "pgdn" => m => m.PageDown = true,
@@ -355,16 +384,51 @@ namespace MilkiDeliveryAccess.Demo.Input
                 "east" or "b" => m => { m.GamepadEast = true; m.Cancel = true; },
                 "west" or "x" => m => m.GamepadWest = true,
                 "north" or "y" => m => m.GamepadNorth = true,
-                "lb" or "leftshoulder" => m => m.TabPrev = true,
-                "rb" or "rightshoulder" => m => m.TabNext = true,
+                "lb" or "leftshoulder" => m => { m.TabPrev = true; m.WorldTargetPrev = true; },
+                "rb" or "rightshoulder" => m => { m.TabNext = true; m.WorldTargetNext = true; },
                 "dpad_up" => m => m.Up = true,
                 "dpad_down" => m => m.Down = true,
-                "dpad_left" => m => m.Left = true,
-                "dpad_right" => m => m.Right = true,
+                "dpad_left" => m => { m.Left = true; m.WorldTargetPrev = true; },
+                "dpad_right" => m => { m.Right = true; m.WorldTargetNext = true; },
                 _ => null
             };
             if (act == null) return false;
             _syntheticQueue.Enqueue(act);
+            return true;
+        }
+
+        public bool QueueSyntheticKeyWithText(string keyName, string text)
+        {
+            if (string.IsNullOrWhiteSpace(keyName)) return false;
+            var filtered = new List<char>(text?.Length ?? 0);
+            if (!string.IsNullOrEmpty(text))
+            {
+                for (int i = 0; i < text!.Length; i++)
+                {
+                    if (!char.IsControl(text[i]))
+                    {
+                        filtered.Add(text[i]);
+                    }
+                }
+            }
+
+            if (!QueueSyntheticKey(keyName)) return false;
+            if (filtered.Count == 0) return true;
+
+            // Combine with the just-enqueued key action so both fire on the exact same frame
+            // (mirroring real hardware WM_KEYDOWN + WM_CHAR text bleed during menu transitions).
+            var actions = _syntheticQueue.ToArray();
+            _syntheticQueue.Clear();
+            for (int i = 0; i < actions.Length - 1; i++)
+            {
+                _syntheticQueue.Enqueue(actions[i]);
+            }
+            Action<ModInput> lastAct = actions[actions.Length - 1];
+            _syntheticQueue.Enqueue(m =>
+            {
+                lastAct(m);
+                m._typedChars.AddRange(filtered);
+            });
             return true;
         }
 
@@ -547,10 +611,12 @@ namespace MilkiDeliveryAccess.Demo.Input
             bool dpadLeft = gp != null && gp.dpad.left.wasPressedThisFrame;
             bool dpadRight = gp != null && gp.dpad.right.wasPressedThisFrame;
 
+            bool arrowLeft = WasPressed(kb, Key.LeftArrow, KeyCode.LeftArrow);
+            bool arrowRight = WasPressed(kb, Key.RightArrow, KeyCode.RightArrow);
             Up = WasPressed(kb, Key.UpArrow, KeyCode.UpArrow) || dpadUp || stickUpPulse;
             Down = WasPressed(kb, Key.DownArrow, KeyCode.DownArrow) || dpadDown || stickDownPulse;
-            Left = WasPressed(kb, Key.LeftArrow, KeyCode.LeftArrow) || dpadLeft || stickLeftPulse;
-            Right = WasPressed(kb, Key.RightArrow, KeyCode.RightArrow) || dpadRight || stickRightPulse;
+            Left = arrowLeft || dpadLeft || stickLeftPulse;
+            Right = arrowRight || dpadRight || stickRightPulse;
 
             bool tabRaw = WasPressed(kb, Key.Tab, KeyCode.Tab);
             CtrlTab = tabRaw && ctrl;
@@ -578,6 +644,10 @@ namespace MilkiDeliveryAccess.Demo.Input
             bool rBracketRaw = !ctrl && WasPressed(kb, Key.RightBracket, KeyCode.RightBracket);
             TabPrev = (lBracketRaw && !shift) || lb;
             TabNext = (rBracketRaw && !shift) || rb || CtrlTab;
+            // World-stop target cycling: Arrow Left/Right, D-Pad Left/Right, Tab/Shift+Tab, Gamepad LB/RB
+            // (deliberately excludes Left Stick X so Gamepad Left Stick can ride the bike manually without cycling targets!)
+            WorldTargetPrev = arrowLeft || dpadLeft || ShiftTab || lb;
+            WorldTargetNext = arrowRight || dpadRight || Tab || rb;
 
             // Contextual single-letter & punctuation keys (ignore when Ctrl held so OS/mod shortcuts don't misfire)
             bool commaRaw = false;
@@ -650,10 +720,24 @@ namespace MilkiDeliveryAccess.Demo.Input
 
             // Apply at most one queued synthetic debug input (only populated when EnableDebugCommands is active)
             ApplyPendingSynthetic();
+            if (_syntheticRideFrames > 0)
+            {
+                _syntheticRideFrames--;
+                BikeRideAxis = _syntheticRideAxis;
+            }
             if (!enableShiftTabNavigation)
             {
                 ShiftTab = false;
             }
+        }
+
+        private float _syntheticRideAxis;
+        private int _syntheticRideFrames;
+
+        public void SetSyntheticRideForDebug(float axis, int frames)
+        {
+            _syntheticRideAxis = Mathf.Clamp(axis, -1f, 1f);
+            _syntheticRideFrames = Mathf.Max(0, frames);
         }
 
         private static void StepStickAxis(int axis, ref int lastAxis, ref float timer, float dt, out bool negPulse, out bool posPulse)

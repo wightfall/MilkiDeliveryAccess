@@ -96,7 +96,7 @@ namespace MilkiDeliveryAccess.Demo
             Instance = this;
             Log = Logger;
 
-            // 1. Bind & load all 43 ModSettingsData entries from BepInEx config
+            // 1. Bind & load all 45 ModSettingsData entries from BepInEx config
             _configStore = new ModConfigStore(Config);
             Settings = _configStore.Load();
 
@@ -459,6 +459,7 @@ namespace MilkiDeliveryAccess.Demo
                 currentScreen,
                 beforeOpenBrowser: () =>
                 {
+                    _input.DiscardTypedText(swallowNextNativeFrame: true);
                     RunSubsystem("ModSettings", () => _modSettings.Close(announce: false));
                     RunSubsystem("WorldScanner", () => _worldScanner.Close(announce: false));
                 }), false))
@@ -477,6 +478,7 @@ namespace MilkiDeliveryAccess.Demo
                     }
                     else
                     {
+                        _input.DiscardTypedText(swallowNextNativeFrame: true);
                         _helpBrowser.CloseIfOpen(announce: false);
                         _worldScanner.Close(announce: false);
                         _modSettings.Open();
@@ -497,6 +499,7 @@ namespace MilkiDeliveryAccess.Demo
                 {
                     RunSubsystem("WorldScanner", () =>
                     {
+                        _input.DiscardTypedText(swallowNextNativeFrame: true);
                         _helpBrowser.CloseIfOpen(announce: false);
                         _modSettings.Close(announce: false);
                         _worldScanner.TryOpen(_worldNav);
@@ -582,7 +585,15 @@ namespace MilkiDeliveryAccess.Demo
                 FocusManager?.ClearDemoLetterState();
             }
 
-            // Always reset type-ahead buffers whenever the active screen changes.
+            // Always cancel any active manual bike riding when leaving GameplayStopped
+            if (previous == ScreenId.GameplayStopped && current != ScreenId.GameplayStopped)
+            {
+                _worldNav.CancelManualRiding();
+            }
+
+            // Always reset type-ahead buffers AND discard opening-hotkey text bleed
+            // whenever the active screen changes (e.g. pressing I, M, Q, G, or E).
+            _input?.DiscardTypedText(swallowNextNativeFrame: true);
             FocusManager?.ResetFirstLetter();
             _menuCtrl?.ResetFirstLetter();
 
@@ -765,6 +776,31 @@ namespace MilkiDeliveryAccess.Demo
         internal bool QueueSyntheticPadForDebug(string actionName)
         {
             return _input != null && _input.QueueSyntheticPad(actionName);
+        }
+
+        internal void DiscardTypedText(bool swallowNextNativeFrame = false)
+        {
+            _input?.DiscardTypedText(swallowNextNativeFrame);
+        }
+
+        internal void SetFarmResultsLines(IReadOnlyList<string> lines)
+        {
+            _fsi?.SetFarmResultsLines(lines);
+        }
+
+        internal string DumpMapPointsForDebug()
+        {
+            return _mapNav != null ? _mapNav.DumpAllPointsForDebug() : "error: MapNavigator unavailable";
+        }
+
+        internal void SetSyntheticRideForDebug(float axis, int frames)
+        {
+            _input?.SetSyntheticRideForDebug(axis, frames);
+        }
+
+        internal bool QueueSyntheticKeyWithTextForDebug(string keyName, string text)
+        {
+            return _input != null && _input.QueueSyntheticKeyWithText(keyName, text);
         }
 
         internal bool QueueSyntheticTextForDebug(string text)

@@ -70,7 +70,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
 
             audio.PlayModCue(ModAudioCue.UiBoundary);
-            if (!last.HitBoundary && last.Query.Length > 0)
+            if (settings.AnnounceFirstLetterNoMatch && !last.HitBoundary && last.Query.Length > 0)
             {
                 string noMatch = TextSanitizer.NormalizeForSpeech(loc.T("mod.first_letter.no_match", last.Query), loc.CurrentLanguage);
                 if (!string.IsNullOrEmpty(noMatch))

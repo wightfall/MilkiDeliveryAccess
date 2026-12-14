@@ -261,8 +261,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 ? TextSanitizer.NormalizeForSpeech(_loc.T("mod.first_letter.no_match", query), _loc.CurrentLanguage)
                 : string.Empty;
             bool isNoMatch = !result.Moved && !result.HitBoundary && !result.Wrapped
-                && expectedNoMatch.Length > 0
-                && string.Equals(result.Announcement, expectedNoMatch, StringComparison.Ordinal);
+                && (string.IsNullOrEmpty(result.Announcement)
+                    || (expectedNoMatch.Length > 0
+                        && string.Equals(result.Announcement, expectedNoMatch, StringComparison.Ordinal)));
 
             if (result.Wrapped)
             {
@@ -274,6 +275,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
 
             if (result.HitBoundary && !result.Moved)
+            {
+                return;
+            }
+
+            if (isNoMatch && !_model.Settings.AnnounceFirstLetterNoMatch)
             {
                 return;
             }

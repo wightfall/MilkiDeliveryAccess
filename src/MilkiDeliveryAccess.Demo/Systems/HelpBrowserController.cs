@@ -56,6 +56,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _model.AnnouncePositions = _settings.EffectiveAnnouncePositions;
             _model.AnnounceDescriptions = _settings.EffectiveAnnounceModDescriptions;
             _model.AnnounceHints = _settings.EffectiveAnnounceModHints;
+            _model.AnnounceFirstLetterNoMatch = _settings.AnnounceFirstLetterNoMatch;
         }
 
         public void CloseIfOpen(bool announce = false)
@@ -277,8 +278,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 ? TextSanitizer.NormalizeForSpeech(_loc.T("mod.first_letter.no_match", query), _loc.CurrentLanguage)
                 : string.Empty;
             bool isNoMatch = !res.Moved && !res.HitBoundary && !res.Wrapped
-                && expectedNoMatch.Length > 0
-                && string.Equals(res.Announcement, expectedNoMatch, StringComparison.Ordinal);
+                && (string.IsNullOrEmpty(res.Announcement)
+                    || (expectedNoMatch.Length > 0
+                        && string.Equals(res.Announcement, expectedNoMatch, StringComparison.Ordinal)));
 
             if (res.Wrapped)
             {
@@ -290,6 +292,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
 
             if (res.HitBoundary && !res.Moved)
+            {
+                return;
+            }
+
+            if (isNoMatch && !_settings.AnnounceFirstLetterNoMatch)
             {
                 return;
             }

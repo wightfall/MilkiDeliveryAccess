@@ -5,6 +5,7 @@ using MilkiDeliveryAccess.Core.Localization;
 using MilkiDeliveryAccess.Core.Navigation;
 using MilkiDeliveryAccess.Core.Settings;
 using MilkiDeliveryAccess.Core.Speech;
+using MilkiDeliveryAccess.Core.Text;
 using MilkiDeliveryAccess.Demo.Audio;
 using MilkiDeliveryAccess.Demo.Config;
 using MilkiDeliveryAccess.Demo.Input;
@@ -27,6 +28,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private readonly ModSettingsData _settings;
 
         private readonly FirstLetterNavigator _firstLetter = new FirstLetterNavigator();
+        private readonly LineReaderModel _farmResultsLines = new LineReaderModel();
 
         private int _inventoryIndex;
         private int _questIndex;
@@ -45,6 +47,13 @@ namespace MilkiDeliveryAccess.Demo.Systems
         public bool IsSelectingCowFood => _isSelectingFood;
 
         public void ResetFirstLetter() => _firstLetter.Reset();
+
+        public void SetFarmResultsLines(IReadOnlyList<string> lines)
+        {
+            _farmResultsLines.WrapNavigation = _settings.WrapMenus;
+            _farmResultsLines.AnnouncePositions = _settings.EffectiveAnnouncePositions;
+            _farmResultsLines.SetLines(lines, _loc.CurrentLanguage);
+        }
 
         public FarmShopInventoryController(
             PrismSpeechService speech,
@@ -246,6 +255,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 int maxPages = Mathf.Max(1, (itemCount - 1) / Mathf.Max(1, bag.ItemsPerPage) + 1);
                 _speech.Enqueue(_loc.T("mod.ui.page", bag.CurrentPage + 1, maxPages), SpeechPriority.Interrupt);
+                AnnounceInventoryItem(SpeechPriority.Queued);
             }
             else
             {
@@ -1078,9 +1088,27 @@ namespace MilkiDeliveryAccess.Demo.Systems
             // Milk Results sub-panel takes top priority; guard against repeated Enter/Esc during close animation
             if (ScreenDetector.IsFarmResultsOpen)
             {
+                if (!ScreenDetector.IsFarmResultsClosing && _settings.ArrowKeyLineReading && _farmResultsLines.HasLines
+                    && (input.Down || input.Up || input.Home || input.End))
+                {
+                    _farmResultsLines.WrapNavigation = _settings.WrapMenus;
+                    _farmResultsLines.AnnouncePositions = _settings.EffectiveAnnouncePositions;
+                    LineReadResult res = input.Down ? _farmResultsLines.MoveNext(_loc)
+                        : input.Up ? _farmResultsLines.MovePrevious(_loc)
+                        : input.Home ? _farmResultsLines.First(_loc)
+                        : _farmResultsLines.Last(_loc);
+                    if (res.Wrapped) _audio.PlayModCue(ModAudioCue.UiWrap);
+                    else if (res.HitBoundary) { _audio.PlayModCue(ModAudioCue.UiBoundary); return; }
+                    if (res.HasSpeech)
+                    {
+                        _speech.Enqueue(res.Announcement, NavPriority(), langCode: null, allowDuplicate: res.Repeated);
+                    }
+                    return;
+                }
                 if (!ScreenDetector.IsFarmResultsClosing && (input.Confirm || input.Cancel))
                 {
                     ScreenDetector.IsFarmResultsClosing = true;
+                    _farmResultsLines.Clear();
                     var results = GameReflection.GetField<FarmPanelResults>(GameReflection.FarmCowUI_Results, UIManager.FarmCow);
                     if (results != null)
                     {
@@ -1309,6 +1337,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
 
             _firstLetter.Reset();
+            MilkiDeliveryAccessPlugin.Instance?.DiscardTypedText(swallowNextNativeFrame: true);
             _isSelectingFood = true;
             _activeFoodSlotIndex = slotIdx;
             _foodChoiceIndex = 0;

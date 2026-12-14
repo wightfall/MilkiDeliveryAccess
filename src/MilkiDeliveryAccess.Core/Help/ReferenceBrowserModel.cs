@@ -52,6 +52,7 @@ namespace MilkiDeliveryAccess.Core.Help
         public bool AnnouncePositions { get; set; } = true;
         public bool AnnounceDescriptions { get; set; } = true;
         public bool AnnounceHints { get; set; } = true;
+        public bool AnnounceFirstLetterNoMatch { get; set; } = false;
         public bool LastHitBoundary { get; private set; }
         public bool LastWrapped { get; private set; }
 
@@ -382,7 +383,7 @@ namespace MilkiDeliveryAccess.Core.Help
 
             LastWrapped = false;
             LastHitBoundary = false;
-            string noMatchAnnouncement = match.Query.Length > 0
+            string noMatchAnnouncement = (AnnounceFirstLetterNoMatch && match.Query.Length > 0)
                 ? TextSanitizer.NormalizeForSpeech(loc.T("mod.first_letter.no_match", match.Query), loc.CurrentLanguage)
                 : string.Empty;
             return new BrowserMoveResult(
@@ -634,6 +635,7 @@ namespace MilkiDeliveryAccess.Core.Help
                     new[]
                     {
                         new ReferenceEntry("key.menu_nav", "key.menu_nav.label", "key.menu_nav.desc"),
+                        new ReferenceEntry("key.line_reading", "key.line_reading.label", "key.line_reading.desc"),
                         new ReferenceEntry("key.first_letter", "key.first_letter.label", "key.first_letter.desc"),
                         new ReferenceEntry("key.menu_activate", "key.menu_activate.label", "key.menu_activate.desc"),
                         new ReferenceEntry("key.menu_tabs", "key.menu_tabs.label", "key.menu_tabs.desc"),

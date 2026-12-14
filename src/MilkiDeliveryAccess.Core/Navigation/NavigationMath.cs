@@ -109,6 +109,45 @@ namespace MilkiDeliveryAccess.Core.Navigation
             return list;
         }
 
+        /// <summary>
+        /// Computes a clamped horizontal target X for manual bike riding at a <c>WorldStop</c>
+        /// centered around <paramref name="centerX"/> within <c>[centerX - radius, centerX + radius]</c>.
+        /// Reports <paramref name="hitEdgeSide"/> = -1 when pushing against the left edge,
+        /// +1 when pushing against the right edge, or 0 otherwise.
+        /// </summary>
+        public static float ComputeManualRideTargetX(
+            float currentX,
+            float centerX,
+            float radius,
+            float axis,
+            float stepDistance,
+            out int hitEdgeSide,
+            float edgeTolerance = 0.1f)
+        {
+            float safeRadius = radius > 0f ? radius : 10f;
+            float minX = centerX - safeRadius;
+            float maxX = centerX + safeRadius;
+            float tol = edgeTolerance >= 0f ? edgeTolerance : 0.1f;
+
+            if (axis < 0f && currentX <= minX + tol)
+            {
+                hitEdgeSide = -1;
+                return minX;
+            }
+
+            if (axis > 0f && currentX >= maxX - tol)
+            {
+                hitEdgeSide = 1;
+                return maxX;
+            }
+
+            hitEdgeSide = 0;
+            float raw = currentX + axis * Math.Abs(stepDistance);
+            if (raw < minX) return minX;
+            if (raw > maxX) return maxX;
+            return raw;
+        }
+
         private static float ComputeProximityFactor(float playerX, float targetX, float maxRangeUnits)
         {
             if (maxRangeUnits <= 0f)

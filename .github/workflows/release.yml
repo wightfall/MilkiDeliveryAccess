@@ -65,9 +65,9 @@ jobs:
             $bepZip = Join-Path $bepDir "BepInEx_win_x64_5.4.23.6.zip"
             Invoke-WebRequest -Uri "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip" -OutFile $bepZip
             Expand-Archive -Path $bepZip -DestinationPath "$bepDir\extracted" -Force
-            powershell -ExecutionPolicy Bypass -File tools\package_release.ps1 -Version "${{ steps.meta.outputs.version }}" -Configuration Release -GameDir "${{ vars.GAME_DIR }}" -SelfContainedInstaller
+            powershell -ExecutionPolicy Bypass -File tools\package_release.ps1 -Version "${{ steps.meta.outputs.version }}" -Configuration Release -GameDir "${{ vars.GAME_DIR }}"
           } else {
-            powershell -ExecutionPolicy Bypass -File tools\package_release.ps1 -Version "${{ steps.meta.outputs.version }}" -Configuration Release -SkipDemoMod -SelfContainedInstaller
+            powershell -ExecutionPolicy Bypass -File tools\package_release.ps1 -Version "${{ steps.meta.outputs.version }}" -Configuration Release -SkipDemoMod
           }
 
       - name: Upload Release Artifacts to GitHub Release

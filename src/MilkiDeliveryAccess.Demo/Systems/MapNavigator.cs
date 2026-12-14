@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Text;
 using MilkiDeliveryAccess.Core.Help;
 using MilkiDeliveryAccess.Core.Localization;
 using MilkiDeliveryAccess.Core.Navigation;
@@ -147,10 +149,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 for (int i = 0; i < _points.Count; i++)
                 {
                     var pData = Database.World.GetLocationData(_points[i].LocationId);
-                    string label = pData != null && pData.IsVisited
-                        ? _loc.TranslateGameText(pData.DataObject.DisplayName)
-                        : _loc.TranslateGameText("Undiscovered");
-                    labels.Add(label);
+                    labels.Add(ResolveLocationDisplayName(pData, _points[i].LocationId, _loc));
                 }
 
                 if (FirstLetterHelper.TryHandle(_firstLetter, input, labels, _index, _settings, _loc, _audio, _speech, out int matched))
@@ -180,9 +179,17 @@ namespace MilkiDeliveryAccess.Demo.Systems
             for (int i = 0; i < all.Length; i++)
             {
                 var pt = all[i];
-                if (pt == null || !pt.gameObject.activeSelf) continue;
+                if (pt == null || pt.LocationId == ELocationId.None) continue;
                 var data = Database.World.GetLocationData(pt.LocationId);
-                if (data == null || !data.IsRevealed) continue;
+                if (data == null) continue;
+
+                // Include every revealed MapPoint even if its GameObject missed activation on post-quest refresh,
+                // plus any directly adjacent blocked-bridge node (visually drawn with a broken-path cross).
+                bool isAdjacentBlocked = curLoc != ELocationId.None
+                    && pt.LocationId != curLoc
+                    && ProgressData.IsPathBlocked(curLoc, pt.LocationId)
+                    && HasRawPath(curLoc, pt.LocationId);
+                if (!data.IsRevealed && !isAdjacentBlocked) continue;
 
                 if (pt.LocationId == curLoc)
                 {
@@ -208,19 +215,46 @@ namespace MilkiDeliveryAccess.Demo.Systems
         {
             if (_index < 0 || _index >= _points.Count) return;
             var pt = _points[_index];
-            UIManager.Map.SelectDestination(pt.LocationId);
 
-            var data = Database.World.GetLocationData(pt.LocationId);
-            if (data == null) return;
+            // Guard UIManager.Map.SelectDestination so unfinished Biome 2 assets (e.g. missing CharacterDataObject
+            // for charId 4/5/6 in MapDescriptionPanel.RefreshCharacter) never throw and silence the node!
+            try
+            {
+                UIManager.Map.SelectDestination(pt.LocationId);
+            }
+            catch (Exception ex)
+            {
+                MilkiDeliveryAccessPlugin.LogDebug($"Map.SelectDestination({pt.LocationId}) guarded error: {ex.Message}");
+            }
+
+            string announcement = BuildLocationAnnouncement(pt.LocationId, _index, _points.Count);
+            if (string.IsNullOrWhiteSpace(announcement))
+            {
+                announcement = FormatFallbackLocationName(pt.LocationId, _loc);
+            }
+
+            SpeechPriority priority = priorityOverride ?? (_settings.InterruptOnNavigation ? SpeechPriority.Interrupt : SpeechPriority.Queued);
+            // allowDuplicate: true so moving rapidly between two adjacent undiscovered nodes when
+            // AnnouncePositions is off is never dropped by rapid-duplicate suppression.
+            _speech.Enqueue(announcement, priority, langCode: null, allowDuplicate: priorityOverride == null);
+            MilkiDeliveryAccessPlugin.LogDebug($"Map -> '{pt.LocationId}' ({_index + 1}/{_points.Count}): {announcement}");
+        }
+
+        internal string BuildLocationAnnouncement(ELocationId locationId, int index, int total)
+        {
+            var data = Database.World.GetLocationData(locationId);
+            var dobj = data != null ? data.DataObject : null;
 
             var parts = new List<string>(8);
-            string locName = data.IsVisited
-                ? _loc.TranslateGameText(data.DataObject.DisplayName)
-                : _loc.TranslateGameText("Undiscovered");
+            string locName = ResolveLocationDisplayName(data, locationId, _loc);
 
-            bool isHere = TripManager.CurrentLocationId == pt.LocationId;
-            bool isConnected = !isHere && TripManager.CurrentLocationId != ELocationId.None
-                && Database.World.AreLocationsConnected(TripManager.CurrentLocationId, pt.LocationId);
+            ELocationId curLoc = TripManager.CurrentLocationId;
+            bool isHere = curLoc == locationId;
+            bool isConnected = !isHere && curLoc != ELocationId.None
+                && Database.World.AreLocationsConnected(curLoc, locationId);
+            bool isBlockedDirect = !isHere && !isConnected && curLoc != ELocationId.None
+                && ProgressData.IsPathBlocked(curLoc, locationId)
+                && HasRawPath(curLoc, locationId);
 
             if (isHere)
             {
@@ -229,7 +263,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             else if (isConnected)
             {
                 parts.Add(locName);
-                var path = Database.World.GetPathData(TripManager.CurrentLocationId, pt.LocationId);
+                var path = TryGetPathDataQuiet(curLoc, locationId);
                 if (path != null && path.DataObject != null)
                 {
                     var roadInfo = TripParams.GetRoadTypeInfo(path.DataObject.RoadType);
@@ -238,17 +272,34 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         : _loc.T("mod.ui.map_locked_tires");
                     bool isSlow = PlayerData.Energy < path.DataObject.EnergyCost;
                     int minutes = isSlow ? Mathf.RoundToInt(12f / TripParams.NoEnergyMoveSpeedRatio) : 12;
-                    string roadDetail = $"{_loc.TranslateGameText(roadInfo.DisplayedName)}, {_loc.T("mod.ui.cost_energy", path.DataObject.EnergyCost)}, {_loc.T("mod.map.travel_time", minutes)}";
+                    string roadName = !string.IsNullOrWhiteSpace(roadInfo.DisplayedName)
+                        ? _loc.TranslateGameText(roadInfo.DisplayedName)
+                        : path.DataObject.RoadType.ToString();
+                    string roadDetail = $"{roadName}, {_loc.T("mod.ui.cost_energy", path.DataObject.EnergyCost)}, {_loc.T("mod.map.travel_time", minutes)}";
                     if (isSlow)
                     {
                         roadDetail = $"{roadDetail}, {_loc.TranslateGameText("Slow")}";
                     }
                     parts.Add(reqState);
-                    if (_settings.AnnounceVisualCues && ProgressData.IsPathBlocked(TripManager.CurrentLocationId, pt.LocationId))
-                    {
-                        parts.Add(_loc.T("mod.visual.broken_path"));
-                    }
                     parts.Add(roadDetail);
+                }
+                else
+                {
+                    parts.Add(_loc.T("mod.ui.map_connected"));
+                }
+            }
+            else if (isBlockedDirect)
+            {
+                parts.Add(locName);
+                parts.Add(_loc.T("mod.visual.broken_path"));
+                var path = TryGetPathDataQuiet(curLoc, locationId);
+                if (path != null && path.DataObject != null)
+                {
+                    var roadInfo = TripParams.GetRoadTypeInfo(path.DataObject.RoadType);
+                    string roadName = !string.IsNullOrWhiteSpace(roadInfo.DisplayedName)
+                        ? _loc.TranslateGameText(roadInfo.DisplayedName)
+                        : path.DataObject.RoadType.ToString();
+                    parts.Add($"{roadName}, {_loc.T("mod.ui.cost_energy", path.DataObject.EnergyCost)}");
                 }
             }
             else
@@ -257,50 +308,66 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 parts.Add(_loc.T("mod.ui.map_not_connected"));
             }
 
-            // Character & trust
-            if (data.DataObject.HasCharacter)
+            // Character & trust (null-guarded & avoids Unity Debug.LogError on Biome 2 placeholder charId 4/5/6)
+            if (data != null && dobj != null && dobj.HasCharacter)
             {
-                var ch = Database.Characters.GetCharacterData(data.DataObject.CharacterId);
-                string chName = data.IsCharacterRevealed
-                    ? _loc.TranslateGameText(ch.DataObject.DisplayName)
-                    : _loc.TranslateGameText("Someone is there");
-                int pct = Mathf.RoundToInt(ch.LoveRatio * 100f);
-                parts.Add(data.IsCharacterRevealed ? $"{chName} ({pct}%)" : chName);
+                if (!data.IsCharacterRevealed)
+                {
+                    parts.Add(_loc.TranslateGameText("Someone is there"));
+                }
+                else
+                {
+                    CharacterData? ch = TryGetCharacterDataQuiet(dobj.CharacterId);
+                    if (ch != null && ch.DataObject != null && !string.IsNullOrWhiteSpace(ch.DataObject.DisplayName))
+                    {
+                        string chName = _loc.TranslateGameText(ch.DataObject.DisplayName);
+                        int pct = Mathf.RoundToInt(ch.LoveRatio * 100f);
+                        parts.Add($"{chName} ({pct}%)");
+                    }
+                    else
+                    {
+                        parts.Add(_loc.TranslateGameText("Someone is there"));
+                    }
+                }
             }
 
-            // Delivery & Quest markers
-            if (DeliveriesManager.HasDelivery(pt.LocationId) && DayNightManager.DayState != EDayState.Night)
+            // Delivery & Quest markers (only announce "delivery ready" when player holds enough fresh milk!)
+            if (DeliveriesManager.HasDelivery(locationId) && DayNightManager.DayState != EDayState.Night)
             {
-                var deliv = DeliveriesManager.GetDeliveryInfo(pt.LocationId);
+                var deliv = DeliveriesManager.GetDeliveryInfo(locationId);
                 string delivText = _loc.TranslateGameText($"Deliver {deliv.MilkCount} fresh milk");
-                parts.Add(_settings.AnnounceVisualCues
+                bool hasEnoughMilk = PlayerData.Inventory != null && PlayerData.Inventory.GetMilkCount() >= deliv.MilkCount;
+                parts.Add(_settings.AnnounceVisualCues && hasEnoughMilk
                     ? $"{_loc.T("mod.visual.delivery_ready")}, {delivText}"
                     : delivText);
             }
 
-            if (QuestsManager.IsQuestActionAtLocation(pt.LocationId) && DayNightManager.DayState != EDayState.Night)
+            if (QuestsManager.IsQuestActionAtLocation(locationId) && DayNightManager.DayState != EDayState.Night)
             {
-                parts.Add(GetLocationQuestCueText(pt.LocationId));
+                parts.Add(GetLocationQuestCueText(locationId));
             }
 
             // Pickable resources & utilities when revealed
-            if (data.IsActivityRevealed && !_settings.ConciseSpeech)
+            if (data != null && dobj != null && data.IsActivityRevealed && !_settings.ConciseSpeech)
             {
-                if (data.DataObject.PickableItemIds != null && data.DataObject.PickableItemIds.Length > 0)
+                if (dobj.PickableItemIds != null && dobj.PickableItemIds.Length > 0)
                 {
                     var names = new List<string>();
-                    foreach (var itemId in data.DataObject.PickableItemIds)
+                    foreach (var itemId in dobj.PickableItemIds)
                     {
                         var itemObj = Database.Items.GetItemDataObject(itemId);
-                        if (itemObj != null) names.Add(_loc.TranslateGameText(itemObj.DisplayName));
+                        if (itemObj != null && !string.IsNullOrWhiteSpace(itemObj.DisplayName))
+                        {
+                            names.Add(_loc.TranslateGameText(itemObj.DisplayName));
+                        }
                     }
                     if (names.Count > 0) parts.Add(string.Join(", ", names));
                 }
 
-                if (data.DataObject.UtilityIds != null && data.DataObject.UtilityIds.Length > 0)
+                if (dobj.UtilityIds != null && dobj.UtilityIds.Length > 0)
                 {
                     var names = new List<string>();
-                    foreach (var uId in data.DataObject.UtilityIds)
+                    foreach (var uId in dobj.UtilityIds)
                     {
                         var uInfo = UIParams.GetUtilityInfo(uId);
                         if (!string.IsNullOrEmpty(uInfo.Name)) names.Add(_loc.TranslateGameText(uInfo.Name));
@@ -309,13 +376,170 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 }
             }
 
-            if (_settings.EffectiveAnnouncePositions)
+            if (_settings.EffectiveAnnouncePositions && index >= 0 && total > 0)
             {
-                parts.Add(_loc.T("pattern.ratio", _index + 1, _points.Count));
+                parts.Add(_loc.T("pattern.ratio", index + 1, total));
             }
 
-            SpeechPriority priority = priorityOverride ?? (_settings.InterruptOnNavigation ? SpeechPriority.Interrupt : SpeechPriority.Queued);
-            _speech.Enqueue(_loc.JoinSentences(parts.ToArray()), priority);
+            return _loc.JoinSentences(parts.ToArray());
+        }
+
+        internal string DumpAllPointsForDebug()
+        {
+            if (!GameReflection.HasMultiSceneSingleton<Database>() || Database.World == null)
+            {
+                return "error: Database.World unavailable";
+            }
+
+            RebuildPoints();
+            var sb = new StringBuilder();
+            sb.AppendLine($"curLoc={TripManager.CurrentLocationId}, activeMapPoints={_points.Count}");
+            int silentRevealed = 0;
+            for (int i = 0; i < _points.Count; i++)
+            {
+                var pt = _points[i];
+                var d = Database.World.GetLocationData(pt.LocationId);
+                string text = BuildLocationAnnouncement(pt.LocationId, i, _points.Count);
+                if (string.IsNullOrWhiteSpace(text)) silentRevealed++;
+                sb.AppendLine($"  [REVEALED {i + 1}/{_points.Count}] id={pt.LocationId}({(int)pt.LocationId}) active={pt.gameObject.activeSelf} visited={d?.IsVisited} revealed={d?.IsRevealed} => {text}");
+            }
+
+            int silentAll = 0;
+            var allDatas = Database.World.LocationDatas;
+            for (int i = 0; i < allDatas.Count; i++)
+            {
+                var d = allDatas[i];
+                if (d == null) continue;
+                string rawName = d.DataObject != null ? d.DataObject.DisplayName : "<null>";
+                string resolvedVisited = ResolveLocationDisplayName(d, d.LocationId, _loc, forceVisitedName: true);
+                string text = BuildLocationAnnouncement(d.LocationId, i, allDatas.Count);
+                if (string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(resolvedVisited)) silentAll++;
+                sb.AppendLine($"  [ALL] id={d.LocationId}({(int)d.LocationId}) raw='{rawName}' visitedName='{resolvedVisited}' visited={d.IsVisited} revealed={d.IsRevealed} => {text}");
+            }
+
+            sb.Append($"summary: silentRevealed={silentRevealed}, silentAll={silentAll}, totalLocations={allDatas.Count}");
+            return sb.ToString();
+        }
+
+        internal static string ResolveLocationDisplayName(
+            LocationData? data,
+            ELocationId locationId,
+            LocalizationManager loc,
+            bool forceVisitedName = false)
+        {
+            var dobj = data != null ? data.DataObject : null;
+            if (data != null && !data.IsVisited && !forceVisitedName)
+            {
+                string undisc = loc.TranslateGameText("Undiscovered");
+                if (string.IsNullOrWhiteSpace(undisc))
+                {
+                    undisc = "Undiscovered";
+                }
+
+                // Distinguish post-bridge Forest (Biome 2) undiscovered nodes clearly (e.g. B2_Shop -> "Undiscovered (Forest)")
+                if (dobj != null && dobj.BiomeId == EBiomeId.Forest)
+                {
+                    string biomeLabel = loc.TranslateGameText("Forest");
+                    if (!string.IsNullOrWhiteSpace(biomeLabel))
+                    {
+                        return $"{undisc} ({biomeLabel})";
+                    }
+                }
+                return undisc;
+            }
+
+            if (dobj != null && !IsPlaceholderName(dobj.DisplayName))
+            {
+                string translated = loc.TranslateGameText(dobj.DisplayName);
+                if (!string.IsNullOrWhiteSpace(translated))
+                {
+                    return translated;
+                }
+            }
+
+            return FormatFallbackLocationName(locationId, loc);
+        }
+
+        internal static bool IsPlaceholderName(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return true;
+            string trimmed = name!.Trim();
+            return string.Equals(trimmed, "TODO", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "FILL_ME", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static string FormatFallbackLocationName(ELocationId locationId, LocalizationManager loc) => locationId switch
+        {
+            ELocationId.B1_ResourcesWoodBerries => loc.T("mod.loc.fallback_wood_berries"),
+            ELocationId.B2_Shop => loc.TranslateGameText("Forest"),
+            ELocationId.B2_Delivery1 => loc.T("mod.loc.fallback_forest_area", 1),
+            ELocationId.B2_Delivery2 => loc.T("mod.loc.fallback_forest_area", 2),
+            ELocationId.B2_Delivery3 => loc.T("mod.loc.fallback_forest_area", 3),
+            ELocationId.B2_DeliveryCottagecore => loc.T("mod.loc.fallback_cottage"),
+            ELocationId.B2_DeliveryHermit => loc.T("mod.loc.fallback_hermit"),
+            ELocationId.B2_DeliveryShepherd => loc.T("mod.loc.fallback_shepherd"),
+            ELocationId.B2_ResourcesAlmond => loc.T("mod.loc.fallback_almond"),
+            ELocationId.B2_ResourcesWood => loc.TranslateGameText("Green Grove"),
+            ELocationId.B2_ResourcesStrawberry => loc.T("mod.loc.fallback_strawberry"),
+            ELocationId.B2_MountainTop => loc.T("mod.loc.fallback_mountain_top"),
+            _ => locationId.ToString().Replace("B1_", string.Empty).Replace("B2_", string.Empty).Replace("_", " ")
+        };
+
+        private static CharacterData? TryGetCharacterDataQuiet(ECharacterId characterId)
+        {
+            if (characterId == ECharacterId.None || !GameReflection.HasMultiSceneSingleton<Database>() || Database.Characters == null)
+            {
+                return null;
+            }
+            try
+            {
+                var objs = typeof(CharactersDatabase).GetField("_characterDataObjects", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    ?.GetValue(Database.Characters) as CharacterDataObject[];
+                if (objs != null)
+                {
+                    bool exists = false;
+                    for (int i = 0; i < objs.Length; i++)
+                    {
+                        if (objs[i] != null && objs[i].CharacterId == characterId)
+                        {
+                            exists = true;
+                            break;
+                        }
+                    }
+                    if (!exists)
+                    {
+                        return null;
+                    }
+                }
+                return Database.Characters.GetCharacterData(characterId);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static bool HasRawPath(ELocationId a, ELocationId b)
+        {
+            return TryGetPathDataQuiet(a, b) != null;
+        }
+
+        private static PathData? TryGetPathDataQuiet(ELocationId a, ELocationId b)
+        {
+            if (!Singleton<UIManager>.HasInstance || UIManager.Map == null) return null;
+            var map = GameReflection.GetField<Map>(GameReflection.MapUI_Map, UIManager.Map);
+            if (map == null) return null;
+            var paths = typeof(Map).GetField("_paths", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(map) as MapPath[];
+            if (paths == null) return Database.World.GetPathData(a, b);
+            for (int i = 0; i < paths.Length; i++)
+            {
+                var mp = paths[i];
+                if (mp != null && mp.IsPath(a, b))
+                {
+                    return Database.World.GetPathData(a, b);
+                }
+            }
+            return null;
         }
 
         private void TryTravelToSelected()
@@ -332,7 +556,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (pt.LocationId == TripManager.CurrentLocationId ||
                 !Database.World.AreLocationsConnected(TripManager.CurrentLocationId, pt.LocationId))
             {
-                _speech.Enqueue(_loc.T("mod.ui.map_not_connected"), SpeechPriority.Interrupt);
+                bool blocked = pt.LocationId != TripManager.CurrentLocationId
+                    && TripManager.CurrentLocationId != ELocationId.None
+                    && ProgressData.IsPathBlocked(TripManager.CurrentLocationId, pt.LocationId)
+                    && HasRawPath(TripManager.CurrentLocationId, pt.LocationId);
+                _speech.Enqueue(_loc.T(blocked ? "mod.visual.broken_path" : "mod.ui.map_not_connected"), SpeechPriority.Interrupt);
                 return;
             }
 

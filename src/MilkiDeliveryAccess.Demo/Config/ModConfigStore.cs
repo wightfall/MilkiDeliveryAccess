@@ -67,7 +67,7 @@ namespace MilkiDeliveryAccess.Demo.Config
     }
 
     /// <summary>
-    /// Binds all 43 <see cref="ModSettingsData"/> properties to BepInEx <see cref="ConfigFile"/>
+    /// Binds all 45 <see cref="ModSettingsData"/> properties to BepInEx <see cref="ConfigFile"/>
     /// with single-write dirty-checked persistence and automatic legacy key migration.
     /// </summary>
     internal sealed class ModConfigStore
@@ -96,9 +96,11 @@ namespace MilkiDeliveryAccess.Demo.Config
         private readonly ConfigEntry<bool> _debugLogging;
         private readonly ConfigEntry<bool> _enableDebugCommands;
 
-        // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (6 entries)
+        // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (8 entries)
         private readonly ConfigEntry<bool> _wrapMenus;
         private readonly ConfigEntry<bool> _firstLetterNavigation;
+        private readonly ConfigEntry<bool> _announceFirstLetterNoMatch;
+        private readonly ConfigEntry<bool> _arrowKeyLineReading;
         private readonly ConfigEntry<bool> _scannerEnabled;
         private readonly ConfigEntry<string> _scannerCategory;
         private readonly ConfigEntry<bool> _autoAnnouncePassingObjects;
@@ -160,9 +162,11 @@ namespace MilkiDeliveryAccess.Demo.Config
                 _debugLogging = config.Bind("Diagnostics", "DebugLogging", defaults.DebugLogging, "Write verbose runtime tracing into BepInEx/LogOutput.log for troubleshooting.");
                 _enableDebugCommands = config.Bind("Diagnostics", "EnableDebugCommands", defaults.EnableDebugCommands, "Enable opt-in debug test commands (F9 status, Shift+F9 cue audit, and debug_commands.txt runner).");
 
-                // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (6 entries)
+                // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (8 entries)
                 _wrapMenus = config.Bind("Navigation", "WrapMenus", defaults.WrapMenus, "Wrap from the end back to the start in menus, lists, tabs, Help Browser, Mod Settings, and World Scanner.");
                 _firstLetterNavigation = config.Bind("Navigation", "FirstLetterNavigation", defaults.FirstLetterNavigation, "Type letters or digits inside menus, lists, and overlays to jump directly to matching items (supports English and Thai).");
+                _announceFirstLetterNoMatch = config.Bind("Navigation", "AnnounceFirstLetterNoMatch", defaults.AnnounceFirstLetterNoMatch, "Speak 'No item starting with X' when first-letter navigation finds no match (when off, plays only the subtle boundary tick).");
+                _arrowKeyLineReading = config.Bind("Navigation", "ArrowKeyLineReading", defaults.ArrowKeyLineReading, "Use Up and Down arrows (and Home/End) to read dialogue, letters, receipts, summaries, milk results, and interaction popups line by line, or repeat a single-line message.");
                 _scannerEnabled = config.Bind("Scanner", "ScannerEnabled", defaults.ScannerEnabled, "Enable the F7 World Scanner and quick target cycling.");
                 _scannerCategory = config.Bind("Scanner", "ScannerCategory", defaults.ScannerCategory.ToString(), "Default category filter for the World Scanner (All, NpcAndDelivery, Resources, ShopAndStations, TravelAndExits).");
                 _autoAnnouncePassingObjects = config.Bind("Scanner", "AutoAnnouncePassingObjects", defaults.AutoAnnouncePassingObjects, "Automatically announce passing objects while riding manually.");
@@ -234,6 +238,8 @@ namespace MilkiDeliveryAccess.Demo.Config
 
             data.WrapMenus = _wrapMenus.Value;
             data.FirstLetterNavigation = _firstLetterNavigation.Value;
+            data.AnnounceFirstLetterNoMatch = _announceFirstLetterNoMatch.Value;
+            data.ArrowKeyLineReading = _arrowKeyLineReading.Value;
             data.ScannerEnabled = _scannerEnabled.Value;
             if (Enum.TryParse(_scannerCategory.Value, ignoreCase: true, out ScannerCategory parsedCat))
             {
@@ -301,6 +307,8 @@ namespace MilkiDeliveryAccess.Demo.Config
 
                 SetIfChanged(_wrapMenus, data.WrapMenus, ref dirty);
                 SetIfChanged(_firstLetterNavigation, data.FirstLetterNavigation, ref dirty);
+                SetIfChanged(_announceFirstLetterNoMatch, data.AnnounceFirstLetterNoMatch, ref dirty);
+                SetIfChanged(_arrowKeyLineReading, data.ArrowKeyLineReading, ref dirty);
                 SetIfChanged(_scannerEnabled, data.ScannerEnabled, ref dirty);
                 SetStringIfChanged(_scannerCategory, data.ScannerCategory.ToString(), ref dirty);
                 SetIfChanged(_autoAnnouncePassingObjects, data.AutoAnnouncePassingObjects, ref dirty);

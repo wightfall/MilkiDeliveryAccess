@@ -128,7 +128,12 @@ namespace MilkiDeliveryAccess.Demo.Patches
         {
             try
             {
-                return !ShouldBlockHudHotkeys();
+                if (ShouldBlockHudHotkeys()) return false;
+                if (context.performed)
+                {
+                    MilkiDeliveryAccessPlugin.Instance?.DiscardTypedText(swallowNextNativeFrame: true);
+                }
+                return true;
             }
             catch (Exception ex)
             {
@@ -141,7 +146,12 @@ namespace MilkiDeliveryAccess.Demo.Patches
         {
             try
             {
-                return !ShouldBlockHudHotkeys();
+                if (ShouldBlockHudHotkeys()) return false;
+                if (context.performed)
+                {
+                    MilkiDeliveryAccessPlugin.Instance?.DiscardTypedText(swallowNextNativeFrame: true);
+                }
+                return true;
             }
             catch (Exception ex)
             {
@@ -155,6 +165,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
             try
             {
                 ScreenDetector.IsSaveResetOpen = true;
+                MilkiDeliveryAccessPlugin.Instance?.DiscardTypedText(swallowNextNativeFrame: true);
                 MilkiDeliveryAccessPlugin.LogDebug("SaveReset opened.");
             }
             catch (Exception ex)

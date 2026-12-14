@@ -5,7 +5,7 @@ using MilkiDeliveryAccess.Core.Navigation;
 namespace MilkiDeliveryAccess.Core.Settings
 {
     /// <summary>
-    /// Complete engine-agnostic Mod Settings data contract for MilkiDeliveryAccess v1.3+ (43 stored settings).
+    /// Complete engine-agnostic Mod Settings data contract for MilkiDeliveryAccess v1.4+ (45 stored settings).
     /// Synced with BepInEx config in the Unity mod and edited via the accessible F6 <see cref="ModSettingsMenuModel"/>.
     /// </summary>
     public sealed class ModSettingsData
@@ -59,9 +59,11 @@ namespace MilkiDeliveryAccess.Core.Settings
         public bool EffectiveAnnounceModHints => AnnounceModHints && !ConciseSpeech;
         public bool EffectiveAnnounceGameDescriptions => AnnounceGameDescriptions && !ConciseSpeech;
 
-        // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (6 stored settings)
+        // Group 2 — Menus, Wrapping, World Scanner & Message Buffer (8 stored settings)
         public bool WrapMenus { get; set; } = true;
         public bool FirstLetterNavigation { get; set; } = true;
+        public bool AnnounceFirstLetterNoMatch { get; set; } = false;
+        public bool ArrowKeyLineReading { get; set; } = true;
         public bool ScannerEnabled { get; set; } = true;
         public ScannerCategory ScannerCategory { get; set; } = ScannerCategory.All;
         public bool AutoAnnouncePassingObjects { get; set; } = true;
@@ -114,6 +116,8 @@ namespace MilkiDeliveryAccess.Core.Settings
                 EnableDebugCommands = EnableDebugCommands,
                 WrapMenus = WrapMenus,
                 FirstLetterNavigation = FirstLetterNavigation,
+                AnnounceFirstLetterNoMatch = AnnounceFirstLetterNoMatch,
+                ArrowKeyLineReading = ArrowKeyLineReading,
                 ScannerEnabled = ScannerEnabled,
                 ScannerCategory = ScannerCategory,
                 AutoAnnouncePassingObjects = AutoAnnouncePassingObjects,
@@ -163,6 +167,8 @@ namespace MilkiDeliveryAccess.Core.Settings
 
             WrapMenus = true;
             FirstLetterNavigation = true;
+            AnnounceFirstLetterNoMatch = false;
+            ArrowKeyLineReading = true;
             ScannerEnabled = true;
             ScannerCategory = ScannerCategory.All;
             AutoAnnouncePassingObjects = true;

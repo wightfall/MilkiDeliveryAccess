@@ -291,6 +291,12 @@ namespace MilkiDeliveryAccess.Tests
             Assert.False(bHit.HitBoundary);
             AssertCleanSpeech(bHit.Announcement, lang, "Browser hit");
 
+            var bMissSilent = browser.FindFirstLetter(missingQuery, loc, cycleFromNext: true);
+            Assert.False(bMissSilent.Moved);
+            Assert.False(bMissSilent.HitBoundary);
+            Assert.Equal(string.Empty, bMissSilent.Announcement);
+
+            browser.AnnounceFirstLetterNoMatch = true;
             var bMiss = browser.FindFirstLetter(missingQuery, loc, cycleFromNext: true);
             Assert.False(bMiss.Moved);
             Assert.False(bMiss.HitBoundary);
@@ -320,6 +326,11 @@ namespace MilkiDeliveryAccess.Tests
             Assert.True(sBoundary.HitBoundary);
             Assert.True(settingsModel.LastHitBoundary);
 
+            var sMissSilent = settingsModel.FindFirstLetter(missingQuery, loc, cycleFromNext: true);
+            Assert.False(sMissSilent.Moved);
+            Assert.Equal(string.Empty, sMissSilent.Announcement);
+
+            settingsModel.Settings.AnnounceFirstLetterNoMatch = true;
             var sMiss = settingsModel.FindFirstLetter(missingQuery, loc, cycleFromNext: true);
             Assert.False(sMiss.Moved);
             Assert.Contains(missingQuery, sMiss.Announcement, StringComparison.Ordinal);
@@ -352,7 +363,12 @@ namespace MilkiDeliveryAccess.Tests
             Assert.True(scanner.LastWrapped);
             Assert.Equal("1", wWrap.Entry!.Id);
 
-            // Miss
+            // Miss (default silent vs opt-in spoken)
+            var wMissSilent = scanner.FindFirstLetter(missingQuery, loc, cycleFromNext: true);
+            Assert.False(wMissSilent.Moved);
+            Assert.Equal(string.Empty, wMissSilent.Announcement);
+
+            scanner.AnnounceFirstLetterNoMatch = true;
             var wMiss = scanner.FindFirstLetter(missingQuery, loc, cycleFromNext: true);
             Assert.False(wMiss.Moved);
             Assert.Contains(missingQuery, wMiss.Announcement, StringComparison.Ordinal);

@@ -109,6 +109,7 @@ namespace MilkiDeliveryAccess.Core.Navigation
         public ScannerCategory ActiveCategory { get; private set; } = ScannerCategory.All;
         public bool WrapNavigation { get; set; } = true;
         public bool AnnouncePositions { get; set; } = true;
+        public bool AnnounceFirstLetterNoMatch { get; set; } = false;
         public bool LastHitBoundary { get; private set; }
         public bool LastWrapped { get; private set; }
         public int CurrentIndex => _currentIndex;
@@ -335,7 +336,7 @@ namespace MilkiDeliveryAccess.Core.Navigation
 
             LastWrapped = false;
             LastHitBoundary = false;
-            string noMatchAnnouncement = match.Query.Length > 0
+            string noMatchAnnouncement = (AnnounceFirstLetterNoMatch && match.Query.Length > 0)
                 ? TextSanitizer.NormalizeForSpeech(loc.T("mod.first_letter.no_match", match.Query), loc.CurrentLanguage)
                 : string.Empty;
             return new ScannerMoveResult(
@@ -472,12 +473,20 @@ namespace MilkiDeliveryAccess.Core.Navigation
 
             if (entry.HasDelivery)
             {
-                parts.Add(loc.T("scanner.tag.delivery"));
+                string deliveryTag = loc.T("scanner.tag.delivery");
+                if (cleanName.IndexOf(deliveryTag, StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    parts.Add(deliveryTag);
+                }
             }
 
             if (entry.HasQuest)
             {
-                parts.Add(loc.T("scanner.tag.quest"));
+                string questTag = loc.T("scanner.tag.quest");
+                if (cleanName.IndexOf(questTag, StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    parts.Add(questTag);
+                }
             }
 
             if (includePosition && AnnouncePositions && index >= 0 && total > 0)

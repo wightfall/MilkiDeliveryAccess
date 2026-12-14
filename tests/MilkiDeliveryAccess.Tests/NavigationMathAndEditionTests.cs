@@ -107,6 +107,37 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
+        public void ComputeManualRideTargetX_ClampsAroundStopCenterAtZeroAndPostTravelOffsets()
+        {
+            // Location centered at X = 0, radius = 10 -> bounds [-10, +10]
+            float right0 = NavigationMath.ComputeManualRideTargetX(currentX: -6f, centerX: 0f, radius: 10f, axis: 1f, stepDistance: 1.25f, out int edge0);
+            Assert.Equal(0, edge0);
+            Assert.Equal(-4.75f, right0, 3);
+
+            float leftEdge0 = NavigationMath.ComputeManualRideTargetX(currentX: -9.95f, centerX: 0f, radius: 10f, axis: -1f, stepDistance: 1.25f, out int edgeLeft0);
+            Assert.Equal(-1, edgeLeft0);
+            Assert.Equal(-10f, leftEdge0, 3);
+
+            // Post-travel location centered at X = 100 (Length=100), radius = 10 -> bounds [90, 110]
+            float right100 = NavigationMath.ComputeManualRideTargetX(currentX: 100f, centerX: 100f, radius: 10f, axis: 1f, stepDistance: 1.25f, out int edgeR100);
+            Assert.Equal(0, edgeR100);
+            Assert.Equal(101.25f, right100, 3);
+
+            float left100 = NavigationMath.ComputeManualRideTargetX(currentX: 90.5f, centerX: 100f, radius: 10f, axis: -1f, stepDistance: 1.25f, out int edgeL100);
+            Assert.Equal(0, edgeL100);
+            Assert.Equal(90f, left100, 3);
+
+            float atRightEdge100 = NavigationMath.ComputeManualRideTargetX(currentX: 109.95f, centerX: 100f, radius: 10f, axis: 1f, stepDistance: 1.25f, out int edgeHitR100);
+            Assert.Equal(1, edgeHitR100);
+            Assert.Equal(110f, atRightEdge100, 3);
+
+            // Long bridge location centered at X = 200, radius = 10 -> bounds [190, 210]
+            float atLeftEdge200 = NavigationMath.ComputeManualRideTargetX(currentX: 190.05f, centerX: 200f, radius: 10f, axis: -1f, stepDistance: 1.25f, out int edgeHitL200);
+            Assert.Equal(-1, edgeHitL200);
+            Assert.Equal(190f, atLeftEdge200, 3);
+        }
+
+        [Fact]
         public void EditionMetadata_DemoAndFull_HaveVerifiedSteamAndAssetProperties()
         {
             Assert.Equal(2, EditionMetadata.All.Length);

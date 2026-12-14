@@ -274,14 +274,18 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Equal(4, model.Groups.Count);
             Assert.Equal(new[] { "general", "navigation", "audio", "reset" }, model.Groups.Select(g => g.Id).ToArray());
             Assert.Equal(20, model.Groups[0].Items.Count);
-            Assert.Equal(6, model.Groups[1].Items.Count);
+            Assert.Equal(8, model.Groups[1].Items.Count);
             Assert.Equal(17, model.Groups[2].Items.Count);
             Assert.Single(model.Groups[3].Items);
-            Assert.Equal(44, model.Groups.Sum(g => g.Items.Count));
+            Assert.Equal(46, model.Groups.Sum(g => g.Items.Count));
 
             // Unique item IDs
             var allIds = model.Groups.SelectMany(g => g.Items).Select(i => i.Id).ToList();
-            Assert.Equal(44, allIds.Distinct(StringComparer.Ordinal).Count());
+            Assert.Equal(46, allIds.Distinct(StringComparer.Ordinal).Count());
+            Assert.Contains("announce_first_letter_no_match", allIds);
+            Assert.Contains("arrow_key_line_reading", allIds);
+            Assert.False(model.Settings.AnnounceFirstLetterNoMatch);
+            Assert.True(model.Settings.ArrowKeyLineReading);
             Assert.Contains("announce_roles", allIds);
             Assert.Contains("announce_positions", allIds);
             Assert.Contains("announce_mod_descriptions", allIds);
@@ -308,7 +312,7 @@ namespace MilkiDeliveryAccess.Tests
                 AssertCleanSpeech(openMsg, lang, "Open");
 
                 int totalNodes = model.Groups.Count + model.Groups.Sum(g => g.Items.Count);
-                Assert.Equal(48, totalNodes);
+                Assert.Equal(50, totalNodes);
 
                 for (int step = 0; step < totalNodes; step++)
                 {

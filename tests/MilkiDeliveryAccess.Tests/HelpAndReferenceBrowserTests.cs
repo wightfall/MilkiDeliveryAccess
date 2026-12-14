@@ -351,7 +351,7 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Contains(model.Groups[1].Entries, e => e.Id == "key.buffer_messages");
             Assert.Contains(model.Groups[1].Entries, e => e.Id == "key.buffer_categories");
             Assert.Contains(model.Groups[1].Entries, e => e.Id == "key.buffer_first_last");
-            Assert.Equal(8, model.Groups[3].Entries.Count);
+            Assert.Equal(9, model.Groups[3].Entries.Count);
             Assert.Contains(model.Groups[3].Entries, e => e.Id == "key.first_letter");
             // World cycle label no longer claims Comma / Period (reserved for Gameplay Message Buffer)
             string worldCycleLabel = loc.T("key.world_cycle.label");

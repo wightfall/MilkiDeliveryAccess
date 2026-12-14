@@ -36,6 +36,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
         private static bool _badgeBaselineInitialized;
         private static bool _lastHadUnreadQuest;
         private static bool _lastHadNewItem;
+        private static string? _deferredRoadAnimalCue;
 
         /// <summary>
         /// Monotonic counter incremented whenever the game's <see cref="SoundsManager.PlaySound"/> actually plays
@@ -61,6 +62,14 @@ namespace MilkiDeliveryAccess.Demo.Patches
             _badgeBaselineInitialized = false;
             _lastHadUnreadQuest = false;
             _lastHadNewItem = false;
+            _deferredRoadAnimalCue = null;
+        }
+
+        internal static string? ConsumeDeferredRoadAnimalCue()
+        {
+            string? pending = _deferredRoadAnimalCue;
+            _deferredRoadAnimalCue = null;
+            return pending;
         }
 
         internal static void MarkGameplayEntered()
@@ -255,7 +264,17 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 plugin.RecordGameplayMessage(BufferCategory.Travel, cueMsg);
                 if (!SettingsData.IsAutoClickAnimals && plugin.Settings.AutoAnnouncePassingObjects)
                 {
-                    plugin.Speech.Enqueue(cueMsg, SpeechPriority.Queued);
+                    // When spawned during ConfirmDestination() while MapUI is still closing, defer briefly
+                    // so OnEnteredTraveling() emits "Traveling to ..." FIRST and queues the animal cue right after.
+                    bool mapOrMenuClosing = Singleton<UIManager>.HasInstance && UIManager.IsAnyMenuOpened;
+                    if (mapOrMenuClosing)
+                    {
+                        _deferredRoadAnimalCue = cueMsg;
+                    }
+                    else
+                    {
+                        plugin.Speech.Enqueue(cueMsg, SpeechPriority.Queued);
+                    }
                 }
             }
             catch (Exception ex)

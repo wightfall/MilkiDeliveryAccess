@@ -35,6 +35,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private readonly ModSettingsData _settings;
         private readonly Dictionary<int, string> _labelOverrides = new Dictionary<int, string>();
         private readonly FirstLetterNavigator _firstLetter = new FirstLetterNavigator();
+        private readonly LineReaderModel _dialogueLines = new LineReaderModel();
+        private readonly LineReaderModel _letterLines = new LineReaderModel();
+        private readonly LineReaderModel _interactionLines = new LineReaderModel();
+        private readonly LineReaderModel _deliveryLines = new LineReaderModel();
+        private readonly LineReaderModel _nightLines = new LineReaderModel();
 
         private GameObject? _lastSelected;
         private GameObject? _lastValidSelectable;
@@ -61,6 +66,86 @@ namespace MilkiDeliveryAccess.Demo.Systems
         public void ClearDemoLetterState()
         {
             _lastAnnouncedLetterPanel = null;
+            _letterLines.Clear();
+        }
+
+        public void SetDialogueLines(IEnumerable<string> lines)
+        {
+            SyncLineReader(_dialogueLines);
+            _dialogueLines.SetLines(lines, _loc.CurrentLanguage);
+        }
+
+        public void SetInteractionLines(IEnumerable<string> lines)
+        {
+            SyncLineReader(_interactionLines);
+            _interactionLines.SetLines(lines, _loc.CurrentLanguage);
+        }
+
+        public void SetDeliveryLines(IEnumerable<string> lines)
+        {
+            SyncLineReader(_deliveryLines);
+            _deliveryLines.SetLines(lines, _loc.CurrentLanguage);
+        }
+
+        public void SetNightSummaryLines(IEnumerable<string> lines)
+        {
+            SyncLineReader(_nightLines);
+            _nightLines.SetLines(lines, _loc.CurrentLanguage);
+        }
+
+        private void SyncLineReader(LineReaderModel reader)
+        {
+            reader.WrapNavigation = _settings.WrapMenus;
+            reader.AnnouncePositions = _settings.EffectiveAnnouncePositions;
+        }
+
+        private bool TryHandleLineReading(ModInput input, LineReaderModel reader)
+        {
+            if (!_settings.ArrowKeyLineReading || !reader.HasLines)
+            {
+                return false;
+            }
+
+            if (!input.Down && !input.Up && !input.Home && !input.End)
+            {
+                return false;
+            }
+
+            SyncLineReader(reader);
+            LineReadResult res;
+            if (input.Down)
+            {
+                res = reader.MoveNext(_loc);
+            }
+            else if (input.Up)
+            {
+                res = reader.MovePrevious(_loc);
+            }
+            else if (input.Home)
+            {
+                res = reader.First(_loc);
+            }
+            else
+            {
+                res = reader.Last(_loc);
+            }
+
+            if (res.Wrapped)
+            {
+                _audio.PlayModCue(ModAudioCue.UiWrap);
+            }
+            else if (res.HitBoundary)
+            {
+                _audio.PlayModCue(ModAudioCue.UiBoundary);
+                return true;
+            }
+
+            if (res.HasSpeech)
+            {
+                _speech.Enqueue(res.Announcement, NavPriority(), langCode: null, allowDuplicate: res.Repeated);
+                MilkiDeliveryAccessPlugin.LogDebug($"LineReader ({res.Index + 1}/{res.Count}, repeat={res.Repeated}): {res.Announcement}");
+            }
+            return true;
         }
 
         public void ResetFirstLetter()
@@ -78,6 +163,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
             SuppressNextFocusAnnouncement = false;
             _labelOverrides.Clear();
             _firstLetter.Reset();
+            _dialogueLines.Clear();
+            _letterLines.Clear();
+            _interactionLines.Clear();
+            _deliveryLines.Clear();
+            _nightLines.Clear();
         }
 
         public void OnScreenChanged(ScreenId screen)
@@ -160,8 +250,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     HandleNightSummaryScreen(input);
                     break;
                 case ScreenId.Dialogue:
-                    // Handled natively by InputsManager.OnUISubmit -> UIManager.OnSubmit() for Keyboard + Gamepad South
+                    // Advance (Enter/Space/Gamepad South) is handled natively by InputsManager.OnUISubmit -> UIManager.OnSubmit()
                     // (do NOT duplicate ProgressDialogueWithInput here or gamepad skips lines).
+                    // Up/Down/Home/End read dialogue line by line, or cleanly repeat a single-line dialogue!
+                    TryHandleLineReading(input, _dialogueLines);
                     break;
             }
 
@@ -510,6 +602,34 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (_labelOverrides.TryGetValue(go.GetInstanceID(), out string? forced) && !string.IsNullOrEmpty(forced))
             {
                 return forced;
+            }
+
+            // Format InteractionUI's main choice button cleanly with localized cost units (instead of raw icon-less numbers like "Costs 1 (3) 2")
+            if (Singleton<UIManager>.HasInstance && UIManager.Interaction != null && UIManager.Interaction.State == EMenuState.Opened)
+            {
+                var mainBtn = GetInteractionChoiceUnityButton(GameReflection.InteractionUI_ChoiceButton);
+                if (mainBtn != null && mainBtn.gameObject == go)
+                {
+                    var current = GameReflection.GetField<InteractionData>(GameReflection.InteractionUI_CurrentInteraction, UIManager.Interaction);
+                    var plugin = MilkiDeliveryAccessPlugin.Instance;
+                    if (current != null && plugin != null)
+                    {
+                        string content = _loc.TranslateGameText(current.Info.MainChoice.ContentText);
+                        string costs = plugin.FormatCosts(current.Info.MainChoice.CostEffects);
+                        if (!string.IsNullOrEmpty(content) && !string.IsNullOrEmpty(costs))
+                        {
+                            return $"{content} ({costs})";
+                        }
+                        if (!string.IsNullOrEmpty(content))
+                        {
+                            return content;
+                        }
+                        if (!string.IsNullOrEmpty(costs))
+                        {
+                            return costs;
+                        }
+                    }
+                }
             }
 
             // Check direct or child TMP_Text
@@ -1362,15 +1482,22 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
 
             var paragraphs = new List<string>();
+            var readerSourceLines = new List<string>();
             var tmps = activePanel.GetComponentsInChildren<TMP_Text>(includeInactive: false);
             var seen = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < tmps.Length; i++)
             {
                 if (tmps[i].GetComponentInParent<Button>() != null) continue;
-                string txt = TextSanitizer.Sanitize(tmps[i].text, collapseNewlines: true);
-                if (!string.IsNullOrEmpty(txt) && txt != "n" && seen.Add(txt))
+                string rawCollapsed = TextSanitizer.Sanitize(tmps[i].text, collapseNewlines: true);
+                if (!string.IsNullOrEmpty(rawCollapsed) && rawCollapsed != "n" && seen.Add(rawCollapsed))
                 {
-                    paragraphs.Add(_loc.TranslateGameText(txt));
+                    // Translate with newlines preserved so game_th.txt matches exact multi-line keys AND LineReaderModel gets clean lines!
+                    string translated = _loc.TranslateGameText(tmps[i].text);
+                    if (!string.IsNullOrWhiteSpace(translated))
+                    {
+                        readerSourceLines.Add(translated);
+                        paragraphs.Add(TextSanitizer.Sanitize(translated, collapseNewlines: true));
+                    }
                 }
             }
 
@@ -1388,6 +1515,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
 
             _lastAnnouncedLetterPanel = activePanel;
+            SyncLineReader(_letterLines);
+            _letterLines.SetLines(readerSourceLines, _loc.CurrentLanguage, splitInlineBullets: true);
+            if (_letterLines.Count <= 1 && readerSourceLines.Count > 0)
+            {
+                _letterLines.SetText(string.Join("\n", readerSourceLines), _loc.CurrentLanguage, splitSingleLineSentences: true);
+            }
 
             string announcement = _loc.JoinSentences(paragraphs.ToArray());
             _speech.Enqueue(announcement, useQueuedPriority ? SpeechPriority.Queued : SpeechPriority.Interrupt);
@@ -1424,10 +1557,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
             GameObject? activePanel = GetActiveLetterSubpanel(mgr);
             if (activePanel == null) return;
 
-            // If subpanel switched while canvas stayed active (or delayed Animator child just activated), announce once
+            // If subpanel switched while canvas stayed active (or delayed Animator child just activated), announce once queued
             if (_lastAnnouncedLetterPanel != activePanel)
             {
-                AnnounceAndFocusDemoLetter(useQueuedPriority: false);
+                AnnounceAndFocusDemoLetter(useQueuedPriority: true);
             }
 
             if (input.Cancel)
@@ -1437,8 +1570,20 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return;
             }
 
+            // When ArrowKeyLineReading is enabled, Up/Down/Home/End step through letter lines (or repeat single line),
+            // while Tab/Shift+Tab/Left/Right preserve full button access (e.g. Discord & Bye bye on Panel - Ending).
+            if (_settings.ArrowKeyLineReading && _letterLines.HasLines && (input.Up || input.Down || input.Home || input.End))
+            {
+                _firstLetter.Reset();
+                TryHandleLineReading(input, _letterLines);
+                return;
+            }
+
             var buttons = GetDemoLetterButtons(activePanel);
-            if (buttons.Count > 0 && (input.Tab || input.ShiftTab || input.Left || input.Right || input.Up || input.Down || input.Home || input.End))
+            bool buttonNavKey = _settings.ArrowKeyLineReading
+                ? (input.Tab || input.ShiftTab || input.Left || input.Right)
+                : (input.Tab || input.ShiftTab || input.Left || input.Right || input.Up || input.Down || input.Home || input.End);
+            if (buttons.Count > 0 && buttonNavKey)
             {
                 HandleStandardSelectableScreen(input, ToSelectables(buttons), allowCancel: false, onCancel: null);
                 return;
@@ -1446,6 +1591,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (input.Confirm)
             {
+                // Do NOT accidentally dismiss Panel - Ending on an extra Enter press while its 9.0s Animator reveal
+                // is still hiding the Letter body and buttons (Escape still skips early if desired).
+                if (_lastAnnouncedLetterPanel != activePanel && buttons.Count == 0)
+                {
+                    return;
+                }
                 _firstLetter.Reset();
                 var cur = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
                 var curBtn = cur != null ? cur.GetComponent<Button>() : null;
@@ -1603,6 +1754,15 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 _lastValidSelectable = cur;
             }
 
+            // When ArrowKeyLineReading is enabled, Up/Down/Home/End read prompt/choice/cancel lines,
+            // while Left/Right/Tab/Shift+Tab switch between Confirm and Cancel buttons!
+            if (_settings.ArrowKeyLineReading && _interactionLines.HasLines && (input.Up || input.Down || input.Home || input.End))
+            {
+                _firstLetter.Reset();
+                TryHandleLineReading(input, _interactionLines);
+                return;
+            }
+
             if (input.Home)
             {
                 _firstLetter.Reset();
@@ -1686,6 +1846,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private void HandleDeliveryScreen(ModInput input)
         {
             if (!Singleton<UIManager>.HasInstance || UIManager.Delivery == null) return;
+            if (TryHandleLineReading(input, _deliveryLines)) return;
             if (input.Confirm || input.Cancel)
             {
                 _audio.RunWithCueFallback(() => UIManager.Delivery.OnQuitButtonClicked(), ModAudioCue.UiClose);
@@ -1713,6 +1874,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         private void HandleNightSummaryScreen(ModInput input)
         {
+            if (TryHandleLineReading(input, _nightLines)) return;
             if (!input.Confirm) return;
             var dn = GameReflection.GetSingleton<DayNightManager>();
             if (dn == null) return;

@@ -395,6 +395,34 @@ namespace MilkiDeliveryAccess.Tests
             }
         }
 
+        [Theory]
+        [InlineData("en")]
+        [InlineData("th")]
+        public void FormatEntryAnnouncement_DoesNotDuplicateDeliveryOrQuestTagAlreadyInName(string lang)
+        {
+            var loc = new LocalizationManager();
+            Assert.True(loc.SetLanguage(lang));
+
+            string delivTag = loc.T("scanner.tag.delivery");
+            string questTag = loc.T("scanner.tag.quest");
+            var scanner = new WorldScannerModel();
+            var entry = new ScannerEntry(
+                "grandma",
+                $"Grandma Yuma ({delivTag}, {questTag})",
+                loc.T("scanner.cat.NpcAndDelivery"),
+                ScannerCategory.NpcAndDelivery,
+                worldX: 4f,
+                distanceMeters: 8f,
+                RelativeDirection.Right,
+                hasQuest: true,
+                hasDelivery: true);
+
+            string formatted = scanner.FormatEntryAnnouncement(entry, loc, index: 0, total: 1);
+            AssertCleanSpeech(formatted, lang, "dedupe tags");
+            Assert.Single(Regex.Matches(formatted, Regex.Escape(delivTag), RegexOptions.IgnoreCase));
+            Assert.Single(Regex.Matches(formatted, Regex.Escape(questTag), RegexOptions.IgnoreCase));
+        }
+
         private static void AssertCleanSpeech(string text, string lang, string context)
         {
             Assert.False(AccidentalDoublePeriodRegex.IsMatch(text), $"Double period in {lang} ({context}): '{text}'");
