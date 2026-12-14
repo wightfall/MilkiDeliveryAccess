@@ -51,18 +51,50 @@ namespace MilkiDeliveryAccess.Demo.Systems
             RebuildPoints();
             if (_points.Count == 0) return;
 
-            // Default selection: first connected travel target when from Signpost, else current location
-            if (UIManager.Map.IsFromSignpost)
+            bool isFromSignpost = UIManager.Map != null && UIManager.Map.IsFromSignpost;
+            if (_settings.AutoReadScreenTransitions)
+            {
+                _speech.Enqueue(
+                    _loc.T(isFromSignpost ? "mod.map.mode_travel" : "mod.map.mode_browse"),
+                    SpeechPriority.Queued);
+            }
+
+            // Default selection: first connected travel target when from Signpost, else current location (or EndLocationId while traveling)
+            if (isFromSignpost)
             {
                 int connIdx = _points.FindIndex(p => Database.World.AreLocationsConnected(TripManager.CurrentLocationId, p.LocationId));
                 _index = connIdx >= 0 ? connIdx : 0;
             }
-            else
+            else if (TripManager.CurrentLocationId != ELocationId.None)
             {
                 int curIdx = _points.FindIndex(p => p.LocationId == TripManager.CurrentLocationId);
                 _index = curIdx >= 0 ? curIdx : 0;
             }
+            else if (TripManager.EndLocationId != ELocationId.None)
+            {
+                int destIdx = _points.FindIndex(p => p.LocationId == TripManager.EndLocationId);
+                _index = destIdx >= 0 ? destIdx : 0;
+            }
+            else
+            {
+                _index = 0;
+            }
 
+            SelectAndAnnounce(SpeechPriority.Queued);
+        }
+
+        public void ReannounceCurrent()
+        {
+            if (!Singleton<UIManager>.HasInstance || UIManager.Map == null || UIManager.Map.State != EMenuState.Opened)
+            {
+                return;
+            }
+            if (_points.Count == 0)
+            {
+                RebuildPoints();
+                if (_points.Count == 0) return;
+            }
+            _index = Mathf.Clamp(_index, 0, _points.Count - 1);
             SelectAndAnnounce(SpeechPriority.Queued);
         }
 
@@ -249,16 +281,28 @@ namespace MilkiDeliveryAccess.Demo.Systems
             string locName = ResolveLocationDisplayName(data, locationId, _loc);
 
             ELocationId curLoc = TripManager.CurrentLocationId;
-            bool isHere = curLoc == locationId;
+            bool isTraveling = curLoc == ELocationId.None && TripManager.State == ETripState.Traveling;
+            bool isHere = curLoc != ELocationId.None && curLoc == locationId;
             bool isConnected = !isHere && curLoc != ELocationId.None
                 && Database.World.AreLocationsConnected(curLoc, locationId);
             bool isBlockedDirect = !isHere && !isConnected && curLoc != ELocationId.None
                 && ProgressData.IsPathBlocked(curLoc, locationId)
                 && HasRawPath(curLoc, locationId);
+            bool isFromSignpost = Singleton<UIManager>.HasInstance && UIManager.Map != null && UIManager.Map.IsFromSignpost;
 
             if (isHere)
             {
                 parts.Add($"{locName}, {_loc.T("mod.dir.here")}");
+            }
+            else if (isTraveling && locationId == TripManager.EndLocationId)
+            {
+                parts.Add(locName);
+                parts.Add(_loc.T("mod.map.ongoing_dest"));
+            }
+            else if (isTraveling && locationId == TripManager.StartLocationId)
+            {
+                parts.Add(locName);
+                parts.Add(_loc.T("mod.map.ongoing_start"));
             }
             else if (isConnected)
             {
@@ -268,24 +312,28 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 {
                     var roadInfo = TripParams.GetRoadTypeInfo(path.DataObject.RoadType);
                     string reqState = roadInfo.IsRequirementsMet()
-                        ? _loc.T("mod.ui.map_connected")
-                        : _loc.T("mod.ui.map_locked_tires");
+                        ? _loc.T(isFromSignpost ? "mod.ui.map_connected" : "mod.map.connected_browse")
+                        : FormatRequiredTiresText(roadInfo);
                     bool isSlow = PlayerData.Energy < path.DataObject.EnergyCost;
-                    int minutes = isSlow ? Mathf.RoundToInt(12f / TripParams.NoEnergyMoveSpeedRatio) : 12;
-                    string roadName = !string.IsNullOrWhiteSpace(roadInfo.DisplayedName)
+                    float rawTimeUnits = isSlow ? Mathf.RoundToInt(12f / TripParams.NoEnergyMoveSpeedRatio) : 12f;
+                    string durText = MilkiDeliveryAccessPlugin.Instance != null
+                        ? MilkiDeliveryAccessPlugin.Instance.FormatGameDuration(rawTimeUnits)
+                        : _loc.FormatDurationMinutes(Mathf.RoundToInt(rawTimeUnits * 5f));
+                    string rawRoadName = !string.IsNullOrWhiteSpace(roadInfo.DisplayedName)
                         ? _loc.TranslateGameText(roadInfo.DisplayedName)
                         : path.DataObject.RoadType.ToString();
-                    string roadDetail = $"{roadName}, {_loc.T("mod.ui.cost_energy", path.DataObject.EnergyCost)}, {_loc.T("mod.map.travel_time", minutes)}";
+                    string roadName = _loc.T("mod.map.road_type", rawRoadName);
+                    string roadDetail = $"{roadName}, {_loc.T("mod.ui.cost_energy", path.DataObject.EnergyCost)}, {_loc.T("mod.map.travel_duration", durText)}";
                     if (isSlow)
                     {
-                        roadDetail = $"{roadDetail}, {_loc.TranslateGameText("Slow")}";
+                        roadDetail = $"{roadDetail}, {_loc.T("mod.visual.low_energy_slow")}";
                     }
                     parts.Add(reqState);
                     parts.Add(roadDetail);
                 }
                 else
                 {
-                    parts.Add(_loc.T("mod.ui.map_connected"));
+                    parts.Add(_loc.T(isFromSignpost ? "mod.ui.map_connected" : "mod.map.connected_browse"));
                 }
             }
             else if (isBlockedDirect)
@@ -296,9 +344,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 if (path != null && path.DataObject != null)
                 {
                     var roadInfo = TripParams.GetRoadTypeInfo(path.DataObject.RoadType);
-                    string roadName = !string.IsNullOrWhiteSpace(roadInfo.DisplayedName)
+                    string rawRoadName = !string.IsNullOrWhiteSpace(roadInfo.DisplayedName)
                         ? _loc.TranslateGameText(roadInfo.DisplayedName)
                         : path.DataObject.RoadType.ToString();
+                    string roadName = _loc.T("mod.map.road_type", rawRoadName);
                     parts.Add($"{roadName}, {_loc.T("mod.ui.cost_energy", path.DataObject.EnergyCost)}");
                 }
             }
@@ -321,7 +370,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     if (ch != null && ch.DataObject != null && !string.IsNullOrWhiteSpace(ch.DataObject.DisplayName))
                     {
                         string chName = _loc.TranslateGameText(ch.DataObject.DisplayName);
-                        int pct = Mathf.RoundToInt(ch.LoveRatio * 100f);
+                        int pct = ch.LoveMax > 0 ? Mathf.RoundToInt(ch.LoveRatio * 100f) : 0;
                         parts.Add($"{chName} ({pct}%)");
                     }
                     else
@@ -335,7 +384,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (DeliveriesManager.HasDelivery(locationId) && DayNightManager.DayState != EDayState.Night)
             {
                 var deliv = DeliveriesManager.GetDeliveryInfo(locationId);
-                string delivText = _loc.TranslateGameText($"Deliver {deliv.MilkCount} fresh milk");
+                string delivText = _loc.T("mod.delivery.request", deliv.MilkCount);
                 bool hasEnoughMilk = PlayerData.Inventory != null && PlayerData.Inventory.GetMilkCount() >= deliv.MilkCount;
                 parts.Add(_settings.AnnounceVisualCues && hasEnoughMilk
                     ? $"{_loc.T("mod.visual.delivery_ready")}, {delivText}"
@@ -347,32 +396,42 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 parts.Add(GetLocationQuestCueText(locationId));
             }
 
-            // Pickable resources & utilities when revealed
-            if (data != null && dobj != null && data.IsActivityRevealed && !_settings.ConciseSpeech)
+            // Pickable resources & utilities when revealed (or undiscovered-activity indicator when hidden)
+            if (data != null && dobj != null && !_settings.ConciseSpeech)
             {
-                if (dobj.PickableItemIds != null && dobj.PickableItemIds.Length > 0)
-                {
-                    var names = new List<string>();
-                    foreach (var itemId in dobj.PickableItemIds)
-                    {
-                        var itemObj = Database.Items.GetItemDataObject(itemId);
-                        if (itemObj != null && !string.IsNullOrWhiteSpace(itemObj.DisplayName))
-                        {
-                            names.Add(_loc.TranslateGameText(itemObj.DisplayName));
-                        }
-                    }
-                    if (names.Count > 0) parts.Add(string.Join(", ", names));
-                }
+                bool hasResources = dobj.PickableItemIds != null && dobj.PickableItemIds.Length > 0;
+                bool hasUtilities = dobj.UtilityIds != null && dobj.UtilityIds.Length > 0;
 
-                if (dobj.UtilityIds != null && dobj.UtilityIds.Length > 0)
+                if (data.IsActivityRevealed)
                 {
-                    var names = new List<string>();
-                    foreach (var uId in dobj.UtilityIds)
+                    if (hasResources)
                     {
-                        var uInfo = UIParams.GetUtilityInfo(uId);
-                        if (!string.IsNullOrEmpty(uInfo.Name)) names.Add(_loc.TranslateGameText(uInfo.Name));
+                        var names = new List<string>();
+                        foreach (var itemId in dobj.PickableItemIds!)
+                        {
+                            var itemObj = Database.Items.GetItemDataObject(itemId);
+                            if (itemObj != null && !string.IsNullOrWhiteSpace(itemObj.DisplayName))
+                            {
+                                names.Add(_loc.TranslateGameText(itemObj.DisplayName));
+                            }
+                        }
+                        if (names.Count > 0) parts.Add(string.Join(", ", names));
                     }
-                    if (names.Count > 0) parts.Add(string.Join(", ", names));
+
+                    if (hasUtilities)
+                    {
+                        var names = new List<string>();
+                        foreach (var uId in dobj.UtilityIds!)
+                        {
+                            var uInfo = UIParams.GetUtilityInfo(uId);
+                            if (!string.IsNullOrEmpty(uInfo.Name)) names.Add(_loc.TranslateGameText(uInfo.Name));
+                        }
+                        if (names.Count > 0) parts.Add(string.Join(", ", names));
+                    }
+                }
+                else if (hasResources || hasUtilities)
+                {
+                    parts.Add(_loc.T("mod.map.unrevealed_activity"));
                 }
             }
 
@@ -493,8 +552,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
             try
             {
-                var objs = typeof(CharactersDatabase).GetField("_characterDataObjects", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
-                    ?.GetValue(Database.Characters) as CharacterDataObject[];
+                var objs = GameReflection.GetField<CharacterDataObject[]>(GameReflection.CharactersDb_DataObjects, Database.Characters);
                 if (objs != null)
                 {
                     bool exists = false;
@@ -529,7 +587,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (!Singleton<UIManager>.HasInstance || UIManager.Map == null) return null;
             var map = GameReflection.GetField<Map>(GameReflection.MapUI_Map, UIManager.Map);
             if (map == null) return null;
-            var paths = typeof(Map).GetField("_paths", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(map) as MapPath[];
+            var paths = GameReflection.GetField<MapPath[]>(GameReflection.Map_Paths, map);
             if (paths == null) return Database.World.GetPathData(a, b);
             for (int i = 0; i < paths.Length; i++)
             {
@@ -540,6 +598,26 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 }
             }
             return null;
+        }
+
+        private string FormatRequiredTiresText(RoadTypeInfo roadInfo)
+        {
+            try
+            {
+                if (roadInfo.RequiredUpgrade != EUpgradeId.None && GameReflection.HasMultiSceneSingleton<Database>() && Database.Upgrades != null)
+                {
+                    var upgObj = Database.Upgrades.GetUpgradeDataObject(roadInfo.RequiredUpgrade);
+                    if (upgObj != null && !string.IsNullOrWhiteSpace(upgObj.DisplayName))
+                    {
+                        return _loc.T("mod.map.requires_tires", _loc.TranslateGameText(upgObj.DisplayName));
+                    }
+                }
+            }
+            catch
+            {
+                // Fallback below
+            }
+            return _loc.T("mod.ui.map_locked_tires");
         }
 
         private void TryTravelToSelected()
@@ -570,12 +648,19 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 var roadInfo = TripParams.GetRoadTypeInfo(path.DataObject.RoadType);
                 if (!roadInfo.IsRequirementsMet())
                 {
-                    _speech.Enqueue(_loc.T("mod.ui.map_locked_tires"), SpeechPriority.Interrupt);
+                    _speech.Enqueue(FormatRequiredTiresText(roadInfo), SpeechPriority.Interrupt);
                     return;
                 }
             }
 
-            UIManager.Map.SelectDestination(pt.LocationId);
+            try
+            {
+                UIManager.Map.SelectDestination(pt.LocationId);
+            }
+            catch (Exception ex)
+            {
+                MilkiDeliveryAccessPlugin.LogDebug($"Map.SelectDestination({pt.LocationId}) guarded error before confirm: {ex.Message}");
+            }
             _audio.RunWithCueFallback(() => UIManager.Map.ConfirmDestination(), ModAudioCue.UiActivate);
         }
 
@@ -588,16 +673,31 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 if (quests != null)
                 {
                     bool hasAvailable = false;
-                    bool hasOngoing = false;
+                    bool hasReadyToTurnIn = false;
+                    bool hasIntermediateOngoing = false;
                     for (int i = 0; i < quests.Length; i++)
                     {
                         var q = quests[i];
                         if (q == null || !q.IsActive || !q.IsQuestActionAtLocation(locationId)) continue;
-                        if (q.Status == EQuestStatus.Available) hasAvailable = true;
-                        else if (q.Status == EQuestStatus.Ongoing) hasOngoing = true;
+                        if (q.Status == EQuestStatus.Available)
+                        {
+                            hasAvailable = true;
+                        }
+                        else if (q.Status == EQuestStatus.Ongoing)
+                        {
+                            if (WorldNavigationController.IsQuestLikelyAtTurnInStep(q))
+                            {
+                                hasReadyToTurnIn = true;
+                            }
+                            else
+                            {
+                                hasIntermediateOngoing = true;
+                            }
+                        }
                     }
 
-                    if (hasOngoing) return _loc.T("mod.visual.quest_complete_ready");
+                    if (hasReadyToTurnIn) return _loc.T("mod.visual.quest_complete_ready");
+                    if (hasIntermediateOngoing) return _loc.T("mod.visual.quest_objective");
                     if (hasAvailable) return _loc.T("mod.visual.quest_available");
                 }
             }

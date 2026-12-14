@@ -483,7 +483,15 @@ namespace MilkiDeliveryAccess.Core.Navigation
             if (entry.HasQuest)
             {
                 string questTag = loc.T("scanner.tag.quest");
-                if (cleanName.IndexOf(questTag, StringComparison.OrdinalIgnoreCase) < 0)
+                string questReadyTag = loc.T("mod.visual.quest_complete_ready");
+                string questObjTag = loc.T("mod.visual.quest_objective");
+                string ongoingGameTag = loc.TranslateGameText("Has an ongoing quest");
+                bool alreadyHasQuestCue =
+                    cleanName.IndexOf(questTag, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    (!string.IsNullOrEmpty(questReadyTag) && cleanName.IndexOf(questReadyTag, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                    (!string.IsNullOrEmpty(questObjTag) && cleanName.IndexOf(questObjTag, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                    (!string.IsNullOrEmpty(ongoingGameTag) && cleanName.IndexOf(ongoingGameTag, StringComparison.OrdinalIgnoreCase) >= 0);
+                if (!alreadyHasQuestCue)
                 {
                     parts.Add(questTag);
                 }

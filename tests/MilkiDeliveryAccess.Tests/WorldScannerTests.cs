@@ -423,6 +423,48 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Single(Regex.Matches(formatted, Regex.Escape(questTag), RegexOptions.IgnoreCase));
         }
 
+        [Theory]
+        [InlineData("en")]
+        [InlineData("th")]
+        public void FormatEntryAnnouncement_DeduplicatesQuestReadyAndObjectiveTags(string lang)
+        {
+            var loc = new LocalizationManager();
+            Assert.True(loc.SetLanguage(lang));
+
+            string questTag = loc.T("scanner.tag.quest");
+            string readyCue = loc.T("mod.visual.quest_complete_ready");
+            string objCue = loc.T("mod.visual.quest_objective");
+            var scanner = new WorldScannerModel();
+
+            var readyEntry = new ScannerEntry(
+                "yoyo",
+                $"Yoyo ({readyCue})",
+                loc.T("scanner.cat.NpcAndDelivery"),
+                ScannerCategory.NpcAndDelivery,
+                worldX: 2f,
+                distanceMeters: 4f,
+                RelativeDirection.Right,
+                hasQuest: true);
+            string formattedReady = scanner.FormatEntryAnnouncement(readyEntry, loc, index: 0, total: 1);
+            AssertCleanSpeech(formattedReady, lang, "dedupe ready quest cue");
+            Assert.Contains(readyCue, formattedReady);
+            Assert.DoesNotContain(questTag, formattedReady);
+
+            var objEntry = new ScannerEntry(
+                "machine",
+                $"Vending Machine ({objCue})",
+                loc.T("scanner.cat.ShopAndStations"),
+                ScannerCategory.ShopAndStations,
+                worldX: 5f,
+                distanceMeters: 10f,
+                RelativeDirection.Right,
+                hasQuest: true);
+            string formattedObj = scanner.FormatEntryAnnouncement(objEntry, loc, index: 0, total: 1);
+            AssertCleanSpeech(formattedObj, lang, "dedupe objective quest cue");
+            Assert.Contains(objCue, formattedObj);
+            Assert.DoesNotContain(questTag, formattedObj);
+        }
+
         private static void AssertCleanSpeech(string text, string lang, string context)
         {
             Assert.False(AccidentalDoublePeriodRegex.IsMatch(text), $"Double period in {lang} ({context}): '{text}'");

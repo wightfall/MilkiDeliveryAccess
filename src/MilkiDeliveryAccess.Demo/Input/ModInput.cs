@@ -1,13 +1,28 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using MilkiDeliveryAccess.Core.Input;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
 namespace MilkiDeliveryAccess.Demo.Input
 {
+    internal readonly struct ControllerDeviceNotice
+    {
+        public bool Connected { get; }
+        public string ControllerName { get; }
+
+        public ControllerDeviceNotice(bool connected, string controllerName)
+        {
+            Connected = connected;
+            ControllerName = controllerName ?? string.Empty;
+        }
+    }
+
     /// <summary>
     /// Unified Keyboard + Gamepad input polling for Milki Delivery Demo (Unity 6 InputSystem + Legacy fallback).
+    /// Tracks controller plug/unplug events via <see cref="InputSystem.onDeviceChange"/> and automatically switches
+    /// between Controller and Keyboard prompt modes on deliberate input (drift-safe).
     /// Application.isFocused-safe (Steam Overlay / Alt-Tab safe) and avoids Shift+Tab conflicts with Steam Overlay
     /// unless explicitly enabled in Mod Settings.
     /// </summary>
@@ -40,15 +55,33 @@ namespace MilkiDeliveryAccess.Demo.Input
         private readonly object _textLock = new object();
         private readonly List<char> _pendingTextChars = new List<char>(16);
         private readonly List<char> _typedChars = new List<char>(16);
+        private readonly object _deviceLock = new object();
+        private readonly Queue<ControllerDeviceNotice> _pendingDeviceNotices = new Queue<ControllerDeviceNotice>();
+        private readonly InputModeTracker _modeTracker;
         private Keyboard? _subscribedKeyboard;
+        private bool _subscribedDeviceChange;
         private int _swallowNativeTextFrames;
         private bool _disposed;
+
+        private bool _prevLeftTriggerHeld;
+        private bool _prevRightTriggerHeld;
+        private bool _prevLeftStickActive;
+        private bool _prevRightStickActive;
 
         private bool _verifyModifiersAfterFocusRegain;
         private int _skipFramesAfterFocusRegain;
         private float _shiftUnverifiedHeldSeconds;
         private float _ctrlUnverifiedHeldSeconds;
         private float _altUnverifiedHeldSeconds;
+
+        public ModInput(InputModeTracker? modeTracker = null)
+        {
+            _modeTracker = modeTracker ?? new InputModeTracker();
+            InitializeDeviceTracking();
+        }
+
+        public InputModeTracker ModeTracker => _modeTracker;
+        public InputMode ActiveMode => _modeTracker.ActiveMode;
 
         [DllImport("user32.dll")]
         private static extern short GetAsyncKeyState(int vKey);
@@ -78,6 +111,15 @@ namespace MilkiDeliveryAccess.Demo.Input
         public bool GamepadEast { get; private set; }
         public bool GamepadWest { get; private set; }
         public bool GamepadNorth { get; private set; }
+        public bool GamepadStart { get; private set; }
+        public bool GamepadLeftShoulder { get; private set; }
+        public bool GamepadRightShoulder { get; private set; }
+        public bool GamepadScannerToggle { get; private set; }
+        public bool GamepadBeaconToggle { get; private set; }
+        public bool GamepadTent { get; private set; }
+        public bool GamepadHudStatus { get; private set; }
+        public bool GamepadLocationBrief { get; private set; }
+        public bool GamepadSignpost { get; private set; }
 
         // Global mod keys
         public bool HelpF1 { get; private set; }
@@ -151,9 +193,149 @@ namespace MilkiDeliveryAccess.Demo.Input
         {
             if (_disposed) return;
             _disposed = true;
+            UnsubscribeDeviceChange();
             UnsubscribeKeyboard();
             ClearPendingText();
+            DiscardPendingDeviceNotices();
             _typedChars.Clear();
+        }
+
+        public bool TryDequeueDeviceNotice(out ControllerDeviceNotice notice)
+        {
+            lock (_deviceLock)
+            {
+                if (_pendingDeviceNotices.Count > 0)
+                {
+                    notice = _pendingDeviceNotices.Dequeue();
+                    return true;
+                }
+            }
+
+            notice = default;
+            return false;
+        }
+
+        public void DiscardPendingDeviceNotices()
+        {
+            lock (_deviceLock)
+            {
+                _pendingDeviceNotices.Clear();
+            }
+        }
+
+        public bool SimulateDeviceChangeForDebug(bool connected, int deviceId, string? rawDisplayName)
+        {
+            if (_disposed) return false;
+
+            if (connected)
+            {
+                if (_modeTracker.TryHandleControllerConnected(deviceId, rawDisplayName, null, out string name))
+                {
+                    EnqueueDeviceNotice(connected: true, name);
+                    return true;
+                }
+                return false;
+            }
+
+            if (_modeTracker.TryHandleControllerDisconnected(deviceId, rawDisplayName, null, out string discName))
+            {
+                EnqueueDeviceNotice(connected: false, discName);
+                return true;
+            }
+            return false;
+        }
+
+        private void InitializeDeviceTracking()
+        {
+            try
+            {
+                var all = Gamepad.all;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    var gp = all[i];
+                    if (gp != null)
+                    {
+                        _modeTracker.SeedConnectedController(gp.deviceId, gp.displayName, gp.description.product);
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore InputSystem enumeration errors during early init or unit stubs
+            }
+
+            try
+            {
+                InputSystem.onDeviceChange += HandleDeviceChange;
+                _subscribedDeviceChange = true;
+            }
+            catch
+            {
+                _subscribedDeviceChange = false;
+            }
+        }
+
+        private void UnsubscribeDeviceChange()
+        {
+            if (!_subscribedDeviceChange)
+            {
+                return;
+            }
+
+            _subscribedDeviceChange = false;
+            try
+            {
+                InputSystem.onDeviceChange -= HandleDeviceChange;
+            }
+            catch
+            {
+                // Ignore teardown errors
+            }
+        }
+
+        private void HandleDeviceChange(InputDevice device, InputDeviceChange change)
+        {
+            if (_disposed || device is not Gamepad gp)
+            {
+                return;
+            }
+
+            try
+            {
+                switch (change)
+                {
+                    case InputDeviceChange.Added:
+                    case InputDeviceChange.Reconnected:
+                        if (_modeTracker.TryHandleControllerConnected(gp.deviceId, gp.displayName, gp.description.product, out string connName))
+                        {
+                            EnqueueDeviceNotice(connected: true, connName);
+                        }
+                        break;
+
+                    case InputDeviceChange.Removed:
+                    case InputDeviceChange.Disconnected:
+                        if (_modeTracker.TryHandleControllerDisconnected(gp.deviceId, gp.displayName, gp.description.product, out string discName))
+                        {
+                            EnqueueDeviceNotice(connected: false, discName);
+                        }
+                        break;
+                }
+            }
+            catch
+            {
+                // Never throw back into Unity's native InputSystem device callback
+            }
+        }
+
+        private void EnqueueDeviceNotice(bool connected, string controllerName)
+        {
+            lock (_deviceLock)
+            {
+                if (_pendingDeviceNotices.Count < 16)
+                {
+                    _pendingDeviceNotices.Enqueue(new ControllerDeviceNotice(connected, controllerName));
+                }
+            }
         }
 
         private void EnsureKeyboardTextSubscription(Keyboard? kb)
@@ -278,6 +460,9 @@ namespace MilkiDeliveryAccess.Demo.Input
             Enter = Space = Cancel = false;
             TabPrev = TabNext = Comma = Period = false;
             GamepadSouth = GamepadEast = GamepadWest = GamepadNorth = false;
+            GamepadStart = GamepadLeftShoulder = GamepadRightShoulder = false;
+            GamepadScannerToggle = GamepadBeaconToggle = GamepadTent = false;
+            GamepadHudStatus = GamepadLocationBrief = GamepadSignpost = false;
             HelpF1 = ShiftF1 = RepeatF2 = LanguageF4 = ReconnectF5 = false;
             ModSettingsF6 = WorldScannerF7 = DebugF9 = ShiftF9 = StopSpeechCtrl = false;
             BufferPrevMsg = BufferNextMsg = BufferFirstMsg = BufferLastMsg = false;
@@ -295,6 +480,10 @@ namespace MilkiDeliveryAccess.Demo.Input
             _lastRStickY = 0;
             _rStickNavTimerX = 0f;
             _rStickNavTimerY = 0f;
+            _prevLeftTriggerHeld = false;
+            _prevRightTriggerHeld = false;
+            _prevLeftStickActive = false;
+            _prevRightStickActive = false;
         }
 
         public bool QueueSyntheticKey(string keyName)
@@ -362,7 +551,11 @@ namespace MilkiDeliveryAccess.Demo.Input
                 _ => null
             };
             if (act == null) return false;
-            _syntheticQueue.Enqueue(act);
+            _syntheticQueue.Enqueue(m =>
+            {
+                m._modeTracker.NotifyKeyboardInput();
+                act(m);
+            });
             return true;
         }
 
@@ -382,10 +575,20 @@ namespace MilkiDeliveryAccess.Demo.Input
                 "lt_rstick_right" => m => m.BufferLastCat = true,
                 "south" or "a" => m => m.GamepadSouth = true,
                 "east" or "b" => m => { m.GamepadEast = true; m.Cancel = true; },
-                "west" or "x" => m => m.GamepadWest = true,
-                "north" or "y" => m => m.GamepadNorth = true,
-                "lb" or "leftshoulder" => m => { m.TabPrev = true; m.WorldTargetPrev = true; },
-                "rb" or "rightshoulder" => m => { m.TabNext = true; m.WorldTargetNext = true; },
+                "west" or "x" => m => { m.GamepadWest = true; m.GamepadScannerToggle = true; },
+                "north" or "y" => m => { m.GamepadNorth = true; m.GamepadHudStatus = true; },
+                "lt_x" => m => m.GamepadBeaconToggle = true,
+                "rt_x" => m => m.GamepadTent = true,
+                "lt_y" => m => m.GamepadLocationBrief = true,
+                "rt_y" => m => m.GamepadSignpost = true,
+                "select" or "view" => m => m.HelpF1 = true,
+                "lt_select" => m => m.ShiftF1 = true,
+                "rt_select" => m => m.ModSettingsF6 = true,
+                "start" or "menu" => m => m.GamepadStart = true,
+                "l3" => m => m.StopSpeechCtrl = true,
+                "r3" => m => m.RepeatF2 = true,
+                "lb" or "leftshoulder" => m => { m.GamepadLeftShoulder = true; m.TabPrev = true; m.WorldTargetPrev = true; },
+                "rb" or "rightshoulder" => m => { m.GamepadRightShoulder = true; m.TabNext = true; m.WorldTargetNext = true; },
                 "dpad_up" => m => m.Up = true,
                 "dpad_down" => m => m.Down = true,
                 "dpad_left" => m => { m.Left = true; m.WorldTargetPrev = true; },
@@ -393,7 +596,11 @@ namespace MilkiDeliveryAccess.Demo.Input
                 _ => null
             };
             if (act == null) return false;
-            _syntheticQueue.Enqueue(act);
+            _syntheticQueue.Enqueue(m =>
+            {
+                m._modeTracker.NotifyControllerInput();
+                act(m);
+            });
             return true;
         }
 
@@ -446,7 +653,11 @@ namespace MilkiDeliveryAccess.Demo.Input
             }
 
             if (filtered.Count == 0) return false;
-            _syntheticQueue.Enqueue(m => m._typedChars.AddRange(filtered));
+            _syntheticQueue.Enqueue(m =>
+            {
+                m._modeTracker.NotifyKeyboardInput();
+                m._typedChars.AddRange(filtered);
+            });
             return true;
         }
 
@@ -549,27 +760,17 @@ namespace MilkiDeliveryAccess.Demo.Input
                 return;
             }
 
-            // Global F-keys & Ctrl
-            bool f1 = WasPressed(kb, Key.F1, KeyCode.F1);
-            bool gpHelp = gp != null && (gp.selectButton.wasPressedThisFrame || (gp.leftStickButton.isPressed && gp.rightStickButton.wasPressedThisFrame));
-            ShiftF1 = f1 && shift;
-            HelpF1 = (f1 && !shift) || gpHelp;
-            RepeatF2 = WasPressed(kb, Key.F2, KeyCode.F2);
-            LanguageF4 = WasPressed(kb, Key.F4, KeyCode.F4);
-            ReconnectF5 = WasPressed(kb, Key.F5, KeyCode.F5);
-            ModSettingsF6 = WasPressed(kb, Key.F6, KeyCode.F6);
-            WorldScannerF7 = WasPressed(kb, Key.F7, KeyCode.F7);
-            bool f9 = WasPressed(kb, Key.F9, KeyCode.F9);
-            ShiftF9 = f9 && shift && !ctrl;
-            DebugF9 = f9 && !shift && !ctrl;
-            StopSpeechCtrl = WasPressed(kb, Key.LeftCtrl, KeyCode.LeftControl) || WasPressed(kb, Key.RightCtrl, KeyCode.RightControl);
-
             // Left & Right Stick navigation with independent X/Y repeat timers (prevents diagonal re-pulse)
             int stickX = 0;
             int stickY = 0;
             bool stickLeftPulse = false, stickRightPulse = false, stickUpPulse = false, stickDownPulse = false;
             bool rLeftPulse = false, rRightPulse = false, rUpPulse = false, rDownPulse = false;
             bool ltHeld = false;
+            bool rtHeld = false;
+            bool ltRising = false;
+            bool rtRising = false;
+            bool lsRising = false;
+            bool rsRising = false;
             if (gp != null)
             {
                 Vector2 ls = gp.leftStick.ReadValue();
@@ -593,6 +794,18 @@ namespace MilkiDeliveryAccess.Demo.Input
                 StepStickAxis(rStickY, ref _lastRStickY, ref _rStickNavTimerY, dt, out rDownPulse, out rUpPulse);
 
                 ltHeld = gp.leftTrigger.ReadValue() > 0.5f;
+                rtHeld = gp.rightTrigger.ReadValue() > 0.5f;
+                ltRising = ltHeld && !_prevLeftTriggerHeld;
+                rtRising = rtHeld && !_prevRightTriggerHeld;
+                _prevLeftTriggerHeld = ltHeld;
+                _prevRightTriggerHeld = rtHeld;
+
+                bool lsActive = ls.magnitude >= StickDeadzone;
+                bool rsActive = rs.magnitude >= StickDeadzone;
+                lsRising = lsActive && !_prevLeftStickActive;
+                rsRising = rsActive && !_prevRightStickActive;
+                _prevLeftStickActive = lsActive;
+                _prevRightStickActive = rsActive;
             }
             else
             {
@@ -604,7 +817,35 @@ namespace MilkiDeliveryAccess.Demo.Input
                 _lastRStickY = 0;
                 _rStickNavTimerX = 0f;
                 _rStickNavTimerY = 0f;
+                _prevLeftTriggerHeld = false;
+                _prevRightTriggerHeld = false;
+                _prevLeftStickActive = false;
+                _prevRightStickActive = false;
             }
+
+            // Global F-keys, Ctrl & Gamepad global shortcuts
+            bool f1 = WasPressed(kb, Key.F1, KeyCode.F1);
+            bool gpSelect = gp != null && gp.selectButton.wasPressedThisFrame;
+            bool gpStart = gp != null && gp.startButton.wasPressedThisFrame;
+            bool gpL3 = gp != null && gp.leftStickButton.wasPressedThisFrame;
+            bool gpR3 = gp != null && gp.rightStickButton.wasPressedThisFrame;
+            bool gpHelp = (!ltHeld && !rtHeld && gpSelect) || (gp != null && gp.leftStickButton.isPressed && gpR3);
+            bool gpShiftHelp = ltHeld && !rtHeld && gpSelect;
+            bool gpModSettings = rtHeld && !ltHeld && gpSelect;
+            bool gpRepeat = gpR3 && (gp == null || !gp.leftStickButton.isPressed);
+            bool gpStopSpeech = gpL3;
+
+            ShiftF1 = (f1 && shift && !ctrl) || gpShiftHelp;
+            HelpF1 = (f1 && !shift && !ctrl) || gpHelp;
+            RepeatF2 = (!ctrl && WasPressed(kb, Key.F2, KeyCode.F2)) || gpRepeat;
+            LanguageF4 = !ctrl && WasPressed(kb, Key.F4, KeyCode.F4);
+            ReconnectF5 = !ctrl && WasPressed(kb, Key.F5, KeyCode.F5);
+            ModSettingsF6 = (!ctrl && WasPressed(kb, Key.F6, KeyCode.F6)) || gpModSettings;
+            WorldScannerF7 = !ctrl && WasPressed(kb, Key.F7, KeyCode.F7);
+            bool f9 = WasPressed(kb, Key.F9, KeyCode.F9);
+            ShiftF9 = f9 && shift && !ctrl;
+            DebugF9 = f9 && !shift && !ctrl;
+            StopSpeechCtrl = WasPressed(kb, Key.LeftCtrl, KeyCode.LeftControl) || WasPressed(kb, Key.RightCtrl, KeyCode.RightControl) || gpStopSpeech;
 
             bool dpadUp = gp != null && gp.dpad.up.wasPressedThisFrame;
             bool dpadDown = gp != null && gp.dpad.down.wasPressedThisFrame;
@@ -635,11 +876,21 @@ namespace MilkiDeliveryAccess.Demo.Input
             GamepadEast = gp != null && gp.buttonEast.wasPressedThisFrame;
             GamepadWest = gp != null && gp.buttonWest.wasPressedThisFrame;
             GamepadNorth = gp != null && gp.buttonNorth.wasPressedThisFrame;
+            GamepadStart = gpStart;
+
+            GamepadScannerToggle = GamepadWest && !ltHeld && !rtHeld;
+            GamepadBeaconToggle = GamepadWest && ltHeld && !rtHeld;
+            GamepadTent = GamepadWest && rtHeld && !ltHeld;
+            GamepadHudStatus = GamepadNorth && !ltHeld && !rtHeld;
+            GamepadLocationBrief = GamepadNorth && ltHeld && !rtHeld;
+            GamepadSignpost = GamepadNorth && rtHeld && !ltHeld;
 
             Cancel = WasPressed(kb, Key.Escape, KeyCode.Escape) || GamepadEast;
 
             bool lb = gp != null && gp.leftShoulder.wasPressedThisFrame;
             bool rb = gp != null && gp.rightShoulder.wasPressedThisFrame;
+            GamepadLeftShoulder = lb;
+            GamepadRightShoulder = rb;
             bool lBracketRaw = !ctrl && WasPressed(kb, Key.LeftBracket, KeyCode.LeftBracket);
             bool rBracketRaw = !ctrl && WasPressed(kb, Key.RightBracket, KeyCode.RightBracket);
             TabPrev = (lBracketRaw && !shift) || lb;
@@ -718,6 +969,27 @@ namespace MilkiDeliveryAccess.Demo.Input
             }
             BikeRideAxis = Mathf.Clamp(ride, -1f, 1f);
 
+            // Automatic Controller vs. Keyboard adaptive prompt mode detection (updated BEFORE controllers run this frame).
+            // Any keyboard key switches immediately back to Keyboard; deliberate (drift-safe) controller input switches to Controller.
+            bool anyControllerInput = gp != null && (
+                GamepadSouth || GamepadEast || GamepadWest || GamepadNorth
+                || dpadUp || dpadDown || dpadLeft || dpadRight
+                || lb || rb || gpSelect || gpStart || gpL3 || gpR3
+                || ltRising || rtRising
+                || lsRising || rsRising
+                || stickLeftPulse || stickRightPulse || stickUpPulse || stickDownPulse
+                || rLeftPulse || rRightPulse || rUpPulse || rDownPulse);
+            bool anyKeyboardInput = HasAnyKeyboardKeyPressed(kb, anyControllerInput) || _typedChars.Count > 0;
+
+            if (anyKeyboardInput)
+            {
+                _modeTracker.NotifyKeyboardInput();
+            }
+            else if (anyControllerInput)
+            {
+                _modeTracker.NotifyControllerInput();
+            }
+
             // Apply at most one queued synthetic debug input (only populated when EnableDebugCommands is active)
             ApplyPendingSynthetic();
             if (_syntheticRideFrames > 0)
@@ -727,7 +999,11 @@ namespace MilkiDeliveryAccess.Demo.Input
             }
             if (!enableShiftTabNavigation)
             {
-                ShiftTab = false;
+                if (ShiftTab)
+                {
+                    ShiftTab = false;
+                    WorldTargetPrev = arrowLeft || dpadLeft || lb;
+                }
             }
         }
 
@@ -858,6 +1134,71 @@ namespace MilkiDeliveryAccess.Demo.Input
             {
                 return false;
             }
+        }
+
+        private static bool HasAnyKeyboardKeyPressed(Keyboard? kb, bool anyControllerInput)
+        {
+            if (kb != null)
+            {
+                var anyKey = kb.anyKey;
+                if (anyKey != null)
+                {
+                    if (anyKey.wasPressedThisFrame)
+                    {
+                        return true;
+                    }
+
+                    // Catch newly pressed keys while another key (e.g. Shift/Ctrl) is already held down.
+                    if (anyKey.isPressed)
+                    {
+                        var allKeys = kb.allKeys;
+                        for (int i = 0; i < allKeys.Count; i++)
+                        {
+                            if (allKeys[i].wasPressedThisFrame)
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Fallback for virtual / accessibility keyboard events that arrive via Win32 WM_KEYDOWN without raw scan codes,
+            // strictly gated so gamepad/mouse button presses never falsely trigger Keyboard mode.
+            if (anyControllerInput || AnyGamepadUpdatedThisFrame())
+            {
+                return false;
+            }
+
+            return UnityEngine.Input.anyKeyDown
+                && !UnityEngine.Input.GetMouseButtonDown(0)
+                && !UnityEngine.Input.GetMouseButtonDown(1)
+                && !UnityEngine.Input.GetMouseButtonDown(2)
+                && !UnityEngine.Input.GetMouseButtonDown(3)
+                && !UnityEngine.Input.GetMouseButtonDown(4)
+                && !UnityEngine.Input.GetMouseButtonDown(5)
+                && !UnityEngine.Input.GetMouseButtonDown(6);
+        }
+
+        private static bool AnyGamepadUpdatedThisFrame()
+        {
+            try
+            {
+                var all = Gamepad.all;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    if (all[i] != null && all[i].wasUpdatedThisFrame)
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore InputSystem enumeration errors
+            }
+
+            return false;
         }
 
         private static bool WasPressed(Keyboard? kb, Key newKey, KeyCode legacyKey)

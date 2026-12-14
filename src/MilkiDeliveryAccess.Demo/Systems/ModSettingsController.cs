@@ -190,21 +190,36 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (_model.Settings.FirstLetterNavigation && input.HasTypedText)
             {
+                var steps = FirstLetterHelper.CollectSearchSteps(_firstLetter, input);
                 SettingsActionResult? lastResult = null;
                 string lastQuery = string.Empty;
-                var chars = input.TypedChars;
-                for (int i = 0; i < chars.Count; i++)
+                bool anyWrapped = false;
+                for (int i = 0; i < steps.Count; i++)
                 {
-                    if (_firstLetter.TryProcessCharacter(chars[i], out string query, out bool cycleFromNext))
-                    {
-                        lastQuery = query;
-                        lastResult = _model.FindFirstLetter(query, _loc, cycleFromNext);
-                    }
+                    lastQuery = steps[i].Query;
+                    lastResult = _model.FindFirstLetter(steps[i].Query, _loc, steps[i].CycleFromNext);
+                    if (lastResult.Value.Wrapped) anyWrapped = true;
                 }
 
                 if (lastResult.HasValue)
                 {
-                    EmitFirstLetterResult(lastResult.Value, lastQuery);
+                    var finalRes = lastResult.Value;
+                    if (anyWrapped && !finalRes.Wrapped)
+                    {
+                        finalRes = new SettingsActionResult(
+                            finalRes.Announcement,
+                            moved: finalRes.Moved,
+                            changed: finalRes.Changed,
+                            hitBoundary: finalRes.HitBoundary,
+                            changedGroup: finalRes.ChangedGroup,
+                            previewCue: finalRes.PreviewCue,
+                            wasReset: finalRes.WasReset,
+                            changedSettingId: finalRes.ChangedSettingId,
+                            changedSettingName: finalRes.ChangedSettingName,
+                            changedSettingValue: finalRes.ChangedSettingValue,
+                            wrapped: true);
+                    }
+                    EmitFirstLetterResult(finalRes, lastQuery);
                 }
                 return true;
             }

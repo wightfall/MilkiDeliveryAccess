@@ -5,6 +5,7 @@ using System.IO;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
+using MilkiDeliveryAccess.Core.Input;
 using MilkiDeliveryAccess.Core.Serialization;
 using MilkiDeliveryAccess.Core.Text;
 
@@ -17,6 +18,7 @@ namespace MilkiDeliveryAccess.Core.Localization
     public sealed class LocalizationManager
     {
         public const string DefaultLanguage = "en";
+        public const string GamepadKeySuffix = ".gamepad";
 
         private static readonly Regex DayPattern = new Regex(@"^DAY\s+(\d+)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex DistancePattern = new Regex(@"^(\d+(?:\.\d+)?)\s*m$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -28,6 +30,8 @@ namespace MilkiDeliveryAccess.Core.Localization
         private static readonly Regex LastSaveHoursPattern = new Regex(@"^Last save:\s*(\d+)\s*hour(?:s)?\s*ago\.?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex LastSaveJustNowPattern = new Regex(@"^Last save:\s*(?:just now|< ?1 minute ago|less than a minute ago)\.?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex LastSaveNeverPattern = new Regex(@"^Last save:\s*(?:never|none|-)\.?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex DeliverFreshMilkPattern = new Regex(@"^Deliver\s+(\d+)\s+fresh\s+milk\.?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex TrailingProgressCounterPattern = new Regex(@"^(.*?)(\s*\(\d+\s*/\s*\d+\))$", RegexOptions.Compiled);
 
         private readonly Dictionary<string, LanguageInfo> _languages = new Dictionary<string, LanguageInfo>(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> _languageOrder = new List<string>();
@@ -40,6 +44,12 @@ namespace MilkiDeliveryAccess.Core.Localization
         public event Action<string>? LanguageChanged;
 
         public string CurrentLanguage => _currentLanguage;
+
+        /// <summary>
+        /// Active input mode used by <see cref="T(string, object[])"/> to automatically prefer
+        /// <c>&lt;key&gt;.gamepad</c> prompts and help strings while using a controller.
+        /// </summary>
+        public InputMode ActiveInputMode { get; set; } = InputMode.Keyboard;
 
         public LanguageInfo CurrentLanguageInfo =>
             _languages.TryGetValue(_currentLanguage, out var info)
@@ -281,18 +291,27 @@ namespace MilkiDeliveryAccess.Core.Localization
         }
 
         /// <summary>
-        /// Looks up a localized mod UI string by key, falling back to English then the raw key.
+        /// Looks up a localized mod UI string by key (adapting automatically to <see cref="ActiveInputMode"/>
+        /// when a <c>.gamepad</c> variant exists), falling back to English then the raw key.
         /// </summary>
         public string T(string key, params object[] args)
+        {
+            return TForMode(ActiveInputMode, key, args);
+        }
+
+        /// <summary>
+        /// Looks up a localized mod UI string by key for an explicit <see cref="InputMode"/>.
+        /// When <paramref name="mode"/> is <see cref="InputMode.Controller"/>, prefers <c>&lt;key&gt;.gamepad</c>
+        /// in the active language before falling back to the base key in the active language, then English.
+        /// </summary>
+        public string TForMode(InputMode mode, string key, params object[] args)
         {
             if (string.IsNullOrEmpty(key))
             {
                 return string.Empty;
             }
 
-            string? template = LookupModString(_currentLanguage, key)
-                ?? LookupModString(DefaultLanguage, key)
-                ?? key;
+            string template = ResolveModTemplate(mode, key);
 
             if (args == null || args.Length == 0)
             {
@@ -310,12 +329,71 @@ namespace MilkiDeliveryAccess.Core.Localization
             }
         }
 
+        private string ResolveModTemplate(InputMode mode, string key)
+        {
+            if (mode == InputMode.Controller && !key.EndsWith(GamepadKeySuffix, StringComparison.Ordinal))
+            {
+                string gamepadKey = key + GamepadKeySuffix;
+                string? localizedGamepad = LookupModString(_currentLanguage, gamepadKey);
+                if (localizedGamepad != null)
+                {
+                    return localizedGamepad;
+                }
+
+                // Preserve active language's base string (e.g. community locale without .gamepad keys)
+                // rather than falling back to English mid-session.
+                if (!string.Equals(_currentLanguage, DefaultLanguage, StringComparison.OrdinalIgnoreCase))
+                {
+                    string? localizedBase = LookupModString(_currentLanguage, key);
+                    if (localizedBase != null)
+                    {
+                        return localizedBase;
+                    }
+
+                    string? defaultGamepad = LookupModString(DefaultLanguage, gamepadKey);
+                    if (defaultGamepad != null)
+                    {
+                        return defaultGamepad;
+                    }
+                }
+            }
+
+            return LookupModString(_currentLanguage, key)
+                ?? LookupModString(DefaultLanguage, key)
+                ?? key;
+        }
+
         /// <summary>
         /// Joins speech fragments using language-aware sentence punctuation for <see cref="CurrentLanguage"/>.
         /// </summary>
         public string JoinSentences(params string?[]? parts)
         {
             return TextSanitizer.JoinSentences(_currentLanguage, parts);
+        }
+
+        /// <summary>
+        /// Formats a duration in minutes using localized hour/minute phrases (never "H:MM minutes").
+        /// </summary>
+        public string FormatDurationMinutes(int totalMinutes)
+        {
+            if (totalMinutes < 0)
+            {
+                totalMinutes = 0;
+            }
+
+            int hours = totalMinutes / 60;
+            int mins = totalMinutes % 60;
+            if (hours == 0)
+            {
+                return T("mod.time.minutes", mins);
+            }
+            if (mins == 0)
+            {
+                return hours == 1 ? T("mod.time.hour_singular") : T("mod.time.hours", hours);
+            }
+            return hours == 1
+                ? T("mod.time.hour_singular_minutes", mins)
+                : T("mod.time.hours_minutes", hours, mins);
         }
 
         /// <summary>
@@ -499,6 +577,25 @@ namespace MilkiDeliveryAccess.Core.Localization
             {
                 translated = T("pattern.last_save_never");
                 return true;
+            }
+
+            var deliverMilkMatch = DeliverFreshMilkPattern.Match(text);
+            if (deliverMilkMatch.Success)
+            {
+                translated = T("mod.delivery.request", deliverMilkMatch.Groups[1].Value);
+                return true;
+            }
+
+            var counterMatch = TrailingProgressCounterPattern.Match(text);
+            if (counterMatch.Success)
+            {
+                string baseText = counterMatch.Groups[1].Value.Trim();
+                string counterSuffix = counterMatch.Groups[2].Value;
+                if (baseText.Length > 0 && TryLookupGameTranslation(_currentLanguage, baseText, baseText, out string baseTranslated))
+                {
+                    translated = baseTranslated + counterSuffix;
+                    return true;
+                }
             }
 
             // Colon-separated "Label: Value" where either side is known

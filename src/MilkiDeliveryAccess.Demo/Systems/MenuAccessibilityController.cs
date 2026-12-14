@@ -190,6 +190,17 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     break;
             }
 
+            if (!IsWoodTabOpened(target))
+            {
+                _audio.PlayModCue(ModAudioCue.UiBoundary);
+                return;
+            }
+
+            if (target == ScreenId.InGamePauseSettings && MilkiDeliveryAccessPlugin.Instance?.FocusManager != null)
+            {
+                MilkiDeliveryAccessPlugin.Instance.FocusManager.SuppressNextPauseHeader = true;
+            }
+
             string screenName = HelpRegistry.GetScreenName(target, _loc);
             string announcement = _settings.EffectiveAnnounceRoles
                 ? _loc.T("mod.ui.tab_switched", screenName)
@@ -197,6 +208,19 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _speech.Enqueue(
                 announcement,
                 _settings.InterruptOnNavigation ? SpeechPriority.Interrupt : SpeechPriority.Queued);
+        }
+
+        private static bool IsWoodTabOpened(ScreenId tab)
+        {
+            if (!Singleton<UIManager>.HasInstance) return false;
+            return tab switch
+            {
+                ScreenId.Inventory => UIManager.Inventory != null && UIManager.Inventory.State == EMenuState.Opened,
+                ScreenId.Map => UIManager.Map != null && UIManager.Map.State == EMenuState.Opened,
+                ScreenId.Quests => UIManager.Quests != null && UIManager.Quests.State == EMenuState.Opened,
+                ScreenId.InGamePauseSettings => UIManager.Settings != null && UIManager.Settings.State == EMenuState.Opened,
+                _ => false
+            };
         }
     }
 }

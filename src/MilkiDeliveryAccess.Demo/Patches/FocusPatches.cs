@@ -32,12 +32,14 @@ namespace MilkiDeliveryAccess.Demo.Patches
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "MenuPanelMain_Open", "MenuPanelMain", "Open", self, postfixMethodName: nameof(MenuPanelMain_Open_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "InputsManager_RefreshMenuActions", "InputsManager", "RefreshMenuActions", self, postfixMethodName: nameof(InputsManager_RefreshMenuActions_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "InputsManager_OnUISubmit", "InputsManager", "OnUISubmit", self, prefixMethodName: nameof(InputsManager_OnUISubmit_Prefix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "InputsManager_OnUIMouseClick", "InputsManager", "OnUIMouseClick", self, prefixMethodName: nameof(InputsManager_OnUIMouseClick_Prefix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "InputsManager_OnUICancel", "InputsManager", "OnUICancel", self, prefixMethodName: nameof(InputsManager_OnUICancel_Prefix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "InputsManager_OnPlayerInventory", "InputsManager", "OnPlayerInventory", self, prefixMethodName: nameof(InputsManager_OnPlayerInventory_Prefix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "InputsManager_OnPlayerMap", "InputsManager", "OnPlayerMap", self, prefixMethodName: nameof(InputsManager_OnPlayerMap_Prefix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "SettingsUI_Close", "SettingsUI", "Close", self, postfixMethodName: nameof(SettingsUI_Close_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "SaveReset_Open", "SaveReset", "Open", self, postfixMethodName: nameof(SaveReset_Open_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "SaveReset_Close", "SaveReset", "Close", self, postfixMethodName: nameof(SaveReset_Close_Postfix));
-            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "SaveReset_OnButtonYesClicked", "SaveReset", "OnButtonYesClicked", self, postfixMethodName: nameof(SaveReset_OnButtonYesClicked_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "SaveReset_OnButtonYesClicked", "SaveReset", "OnButtonYesClicked", self, prefixMethodName: nameof(SaveReset_OnButtonYesClicked_Prefix), postfixMethodName: nameof(SaveReset_OnButtonYesClicked_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "FarmFoodSlot_OnInputMouseClick", "FarmFoodSlot", "OnInputMouseClick", self, prefixMethodName: nameof(FarmFoodSlot_OnInputMouseClick_Prefix));
         }
 
@@ -71,7 +73,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
             }
         }
 
-        private static void InputsManager_RefreshMenuActions_Postfix()
+        private static void InputsManager_RefreshMenuActions_Postfix(InputsManager __instance)
         {
             try
             {
@@ -80,6 +82,15 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 if (EventSystem.current != null)
                 {
                     EventSystem.current.sendNavigationEvents = false;
+                }
+
+                // Belt-and-suspenders guard: detach uiInputModule.submit so Unity's InputSystemUIInputModule
+                // can NEVER double-fire a button (e.g. InteractionUI's _choiceButton) behind FocusManager's back.
+                // InputsManager.OnUISubmit (used by DialogueUI) listens to PlayerInput's UI/Submit action directly.
+                var playerInput = GameReflection.GetField<PlayerInput>(GameReflection.Inputs_PlayerInput, __instance);
+                if (playerInput != null && playerInput.uiInputModule != null)
+                {
+                    playerInput.uiInputModule.submit = null;
                 }
             }
             catch (Exception ex)
@@ -93,6 +104,16 @@ namespace MilkiDeliveryAccess.Demo.Patches
             try
             {
                 if (!Application.isFocused) return false;
+                if (SceneTransitionManager.IsLoading) return false;
+                if (Singleton<TEMP_LettersManager>.HasInstance && TEMP_LettersManager.IsActive) return false;
+
+                // Ignore Alt+Enter (fullscreen toggle) so it never accidentally advances dialogue.
+                var kb = Keyboard.current;
+                bool altHeld = kb != null
+                    ? (kb.leftAltKey.isPressed || kb.rightAltKey.isPressed)
+                    : (UnityEngine.Input.GetKey(KeyCode.LeftAlt) || UnityEngine.Input.GetKey(KeyCode.RightAlt));
+                if (altHeld) return false;
+
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
                 if (plugin != null && plugin.IsAnyModOverlayOpen)
                 {
@@ -104,6 +125,42 @@ namespace MilkiDeliveryAccess.Demo.Patches
             {
                 ResilientPatcher.LogPatchError("InputsManager.OnUISubmit", ex);
                 return true;
+            }
+        }
+
+        private static bool InputsManager_OnUIMouseClick_Prefix(InputAction.CallbackContext context)
+        {
+            try
+            {
+                if (!Application.isFocused) return false;
+                var plugin = MilkiDeliveryAccessPlugin.Instance;
+                if (plugin != null && plugin.IsAnyModOverlayOpen)
+                {
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("InputsManager.OnUIMouseClick", ex);
+                return true;
+            }
+        }
+
+        private static void SettingsUI_Close_Postfix(SettingsUI __instance)
+        {
+            try
+            {
+                if (__instance == null) return;
+                var inGameSettings = GameReflection.GetField<MenuPanel>(GameReflection.SettingsUI_InGameSettings, __instance);
+                if (inGameSettings != null && inGameSettings.IsOpened)
+                {
+                    inGameSettings.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("SettingsUI.Close", ex);
             }
         }
 
@@ -187,12 +244,25 @@ namespace MilkiDeliveryAccess.Demo.Patches
             }
         }
 
-        private static void SaveReset_OnButtonYesClicked_Postfix(SaveReset __instance)
+        private static void SaveReset_OnButtonYesClicked_Prefix(SaveReset __instance, out bool __state)
+        {
+            __state = false;
+            try
+            {
+                __state = GameReflection.GetBool(GameReflection.SaveReset_IsSure, __instance, false);
+            }
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("SaveReset.OnButtonYesClicked.Prefix", ex);
+            }
+        }
+
+        private static void SaveReset_OnButtonYesClicked_Postfix(SaveReset __instance, bool __state)
         {
             try
             {
                 bool isSure = GameReflection.GetBool(GameReflection.SaveReset_IsSure, __instance, false);
-                if (isSure)
+                if (!__state && isSure)
                 {
                     var plugin = MilkiDeliveryAccessPlugin.Instance;
                     plugin?.SpeakModKey("mod.ui.save_reset_step2", SpeechPriority.High);
@@ -222,14 +292,46 @@ namespace MilkiDeliveryAccess.Demo.Patches
             }
         }
 
+        private static bool IsCowFeedingAnimationActive()
+        {
+            if (!Singleton<UIManager>.HasInstance || UIManager.FarmCow == null || UIManager.FarmCow.State != EMenuState.Opened)
+            {
+                return false;
+            }
+            if (ScreenDetector.IsFarmResultsOpen)
+            {
+                return false;
+            }
+            return PlayerData.CowWasFedToday || GameReflection.IsCowHappinessBarAnimating();
+        }
+
+        private static bool IsAnyUiPanelClosing()
+        {
+            if (!Singleton<UIManager>.HasInstance) return false;
+            return (UIManager.Inventory != null && UIManager.Inventory.State == EMenuState.Closing)
+                || (UIManager.Map != null && UIManager.Map.State == EMenuState.Closing)
+                || (UIManager.Quests != null && UIManager.Quests.State == EMenuState.Closing)
+                || (UIManager.Settings != null && UIManager.Settings.State == EMenuState.Closing)
+                || (UIManager.Shop != null && UIManager.Shop.State == EMenuState.Closing)
+                || (UIManager.Upgrades != null && UIManager.Upgrades.State == EMenuState.Closing)
+                || (UIManager.FarmCow != null && UIManager.FarmCow.State == EMenuState.Closing)
+                || (UIManager.Dialogue != null && UIManager.Dialogue.State == EMenuState.Closing)
+                || (UIManager.Interaction != null && UIManager.Interaction.State == EMenuState.Closing)
+                || (UIManager.Delivery != null && UIManager.Delivery.State == EMenuState.Closing);
+        }
+
         private static bool ShouldBlockGameCancel(MilkiDeliveryAccessPlugin plugin)
         {
             if (plugin.IsAnyModOverlayOpen
+                || SceneTransitionManager.IsLoading
+                || SceneTransitionManager.CurrentScene == SceneTransitionManager.SCENE_GAME_INTRO
                 || ScreenDetector.IsSaveResetOpen
                 || ScreenDetector.IsFarmResultsOpen
                 || plugin.IsSelectingCowFood
+                || IsCowFeedingAnimationActive()
                 || (Singleton<TEMP_LettersManager>.HasInstance && TEMP_LettersManager.IsActive)
-                || (Singleton<DayNightManager>.HasInstance && DayNightManager.IsSleeping))
+                || (Singleton<DayNightManager>.HasInstance && DayNightManager.IsSleeping)
+                || (Singleton<ActionsManager>.HasInstance && ActionsManager.IsActing))
             {
                 return true;
             }
@@ -246,10 +348,15 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 }
             }
 
-            // Block UIManager.OnUICancel during in-game Settings subpanel, InteractionUI, and DeliveryUI
+            // Block UIManager.OnUICancel during in-game Settings subpanel, DialogueUI, InteractionUI, DeliveryUI, or Closing transitions
             // (prevents spurious Wood Panel close SFX/animation or double-close)
             if (Singleton<UIManager>.HasInstance)
             {
+                if (IsAnyUiPanelClosing())
+                {
+                    return true;
+                }
+
                 if (UIManager.Settings != null && UIManager.Settings.State == EMenuState.Opened)
                 {
                     var inGameSettings = GameReflection.GetField<MenuPanel>(GameReflection.SettingsUI_InGameSettings, UIManager.Settings);
@@ -259,12 +366,17 @@ namespace MilkiDeliveryAccess.Demo.Patches
                     }
                 }
 
-                if (UIManager.Interaction != null && UIManager.Interaction.State == EMenuState.Opened)
+                if (UIManager.Dialogue != null && UIManager.Dialogue.State != EMenuState.Closed)
                 {
                     return true;
                 }
 
-                if (UIManager.Delivery != null && UIManager.Delivery.State == EMenuState.Opened)
+                if (UIManager.Interaction != null && UIManager.Interaction.State != EMenuState.Closed)
+                {
+                    return true;
+                }
+
+                if (UIManager.Delivery != null && UIManager.Delivery.State != EMenuState.Closed)
                 {
                     return true;
                 }
@@ -276,6 +388,9 @@ namespace MilkiDeliveryAccess.Demo.Patches
         private static bool ShouldBlockHudHotkeys()
         {
             if (!Application.isFocused) return true;
+            if (SceneTransitionManager.IsLoading) return true;
+            if (SceneTransitionManager.CurrentScene != SceneTransitionManager.SCENE_GAME_MAIN) return true;
+
             var plugin = MilkiDeliveryAccessPlugin.Instance;
             if (plugin == null) return false;
 
@@ -283,8 +398,10 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 || ScreenDetector.IsSaveResetOpen
                 || ScreenDetector.IsFarmResultsOpen
                 || plugin.IsSelectingCowFood
+                || IsCowFeedingAnimationActive()
                 || (Singleton<TEMP_LettersManager>.HasInstance && TEMP_LettersManager.IsActive)
-                || (Singleton<DayNightManager>.HasInstance && DayNightManager.IsSleeping))
+                || (Singleton<DayNightManager>.HasInstance && DayNightManager.IsSleeping)
+                || (Singleton<ActionsManager>.HasInstance && ActionsManager.IsActing))
             {
                 return true;
             }

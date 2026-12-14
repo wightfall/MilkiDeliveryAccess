@@ -13,13 +13,14 @@ namespace MilkiDeliveryAccess.Core.Updating
     /// and selects matching release assets (.zip mod packages for Demo/Full, and single-file .exe
     /// preferred over legacy .zip for Installer updates).
     /// </summary>
-    public sealed class GitHubUpdateChecker
+    public sealed class GitHubUpdateChecker : IDisposable
     {
         public const string UserAgent = "MilkiDeliveryAccess-Updater/" + ModInfo.Version;
 
         private readonly string _owner;
         private readonly string _repo;
         private readonly HttpClient _http;
+        private readonly bool _ownsHttpClient;
 
         public GitHubUpdateChecker(
             string owner = ModInfo.GitHubOwner,
@@ -28,7 +29,16 @@ namespace MilkiDeliveryAccess.Core.Updating
         {
             _owner = owner ?? throw new ArgumentNullException(nameof(owner));
             _repo = repo ?? throw new ArgumentNullException(nameof(repo));
+            _ownsHttpClient = httpClient == null;
             _http = httpClient ?? CreateDefaultHttpClient();
+        }
+
+        public void Dispose()
+        {
+            if (_ownsHttpClient)
+            {
+                _http.Dispose();
+            }
         }
 
         public string ReleasesApiUrl => $"https://api.github.com/repos/{_owner}/{_repo}/releases";
@@ -44,11 +54,24 @@ namespace MilkiDeliveryAccess.Core.Updating
                 using var request = new HttpRequestMessage(HttpMethod.Get, ReleasesApiUrl);
                 request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
                 request.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
+                request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
 
                 using HttpResponseMessage response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
                 {
-                    return UpdateCheckResult.Fail(currentVersion, $"GitHub API returned HTTP {(int)response.StatusCode}.");
+                    int code = (int)response.StatusCode;
+                    if ((code == 403 || code == 429) &&
+                        response.Headers.TryGetValues("X-RateLimit-Remaining", out var remVals))
+                    {
+                        foreach (string rem in remVals)
+                        {
+                            if (string.Equals(rem?.Trim(), "0", StringComparison.Ordinal))
+                            {
+                                return UpdateCheckResult.Fail(currentVersion, $"GitHub API rate limit exceeded (HTTP {code}).");
+                            }
+                        }
+                    }
+                    return UpdateCheckResult.Fail(currentVersion, $"GitHub API returned HTTP {code}.");
                 }
 
                 string json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
@@ -56,6 +79,10 @@ namespace MilkiDeliveryAccess.Core.Updating
                 var latest = SelectLatestRelease(releases, includePreReleases);
                 var asset = latest?.FindAssetForEdition(targetEdition);
                 return UpdateCheckResult.Ok(currentVersion, latest, asset);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {

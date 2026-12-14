@@ -43,6 +43,10 @@ namespace MilkiDeliveryAccess.Core.Updating
             @"""\d+""\s+""([A-Za-z]:\\\\[^""]+|/[^""]+)""",
             RegexOptions.Compiled);
 
+        private static readonly Regex AcfInstallDirRegex = new Regex(
+            @"""installdir""\s+""([^""]+)""",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         /// <summary>
         /// Parses Steam's libraryfolders.vdf text (supports both modern "path" format and legacy numbered entries).
         /// </summary>
@@ -130,17 +134,20 @@ namespace MilkiDeliveryAccess.Core.Updating
                 return GameEdition.Full;
             }
 
-            // 3. Check Steam appmanifest files in parent steamapps directory
+            // 3. Check Steam appmanifest files in parent steamapps directory by matching "installdir"
             try
             {
                 string? commonDir = Path.GetDirectoryName(directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
                 string? steamAppsDir = commonDir != null ? Path.GetDirectoryName(commonDir) : null;
                 if (!string.IsNullOrEmpty(steamAppsDir))
                 {
-                    if (File.Exists(Path.Combine(steamAppsDir!, $"appmanifest_{ModInfo.DemoSteamAppId}.acf")) &&
-                        folderName.IndexOf("Demo", StringComparison.OrdinalIgnoreCase) >= 0)
+                    if (AcfMatchesInstallDir(Path.Combine(steamAppsDir!, $"appmanifest_{ModInfo.DemoSteamAppId}.acf"), folderName))
                     {
                         return GameEdition.Demo;
+                    }
+                    if (AcfMatchesInstallDir(Path.Combine(steamAppsDir!, $"appmanifest_{ModInfo.FullSteamAppId}.acf"), folderName))
+                    {
+                        return GameEdition.Full;
                     }
                 }
             }
@@ -213,7 +220,7 @@ namespace MilkiDeliveryAccess.Core.Updating
                 string fullPath;
                 try
                 {
-                    fullPath = Path.GetFullPath(candidateDir);
+                    fullPath = Path.GetFullPath(candidateDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                 }
                 catch
                 {
@@ -249,6 +256,31 @@ namespace MilkiDeliveryAccess.Core.Updating
             }
 
             return found;
+        }
+
+        private static bool AcfMatchesInstallDir(string acfPath, string folderName)
+        {
+            if (!File.Exists(acfPath) || string.IsNullOrWhiteSpace(folderName))
+            {
+                return false;
+            }
+
+            try
+            {
+                string content = File.ReadAllText(acfPath);
+                var m = AcfInstallDirRegex.Match(content);
+                if (m.Success)
+                {
+                    string installDir = m.Groups[1].Value.Trim();
+                    return string.Equals(installDir, folderName, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch
+            {
+                // Ignore unreadable manifest
+            }
+
+            return false;
         }
 
         private static string UnescapeVdfPath(string raw)

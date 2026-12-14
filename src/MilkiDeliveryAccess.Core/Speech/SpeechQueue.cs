@@ -114,12 +114,14 @@ namespace MilkiDeliveryAccess.Core.Speech
         {
             get
             {
+                Func<string?>? provider;
+                string fallback;
                 lock (_lock)
                 {
-                    return _languageCodeProvider != null
-                        ? (_languageCodeProvider() ?? _languageCode)
-                        : _languageCode;
+                    provider = _languageCodeProvider;
+                    fallback = _languageCode;
                 }
+                return provider != null ? (provider() ?? fallback) : fallback;
             }
             set
             {

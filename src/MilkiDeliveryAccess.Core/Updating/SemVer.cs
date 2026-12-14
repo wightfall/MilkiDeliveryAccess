@@ -10,7 +10,7 @@ namespace MilkiDeliveryAccess.Core.Updating
     public readonly struct SemVer : IComparable<SemVer>, IEquatable<SemVer>
     {
         private static readonly Regex SemVerRegex = new Regex(
-            @"^[vV]?(?<major>0|[1-9]\d*)\.(?<minor>0|[1-9]\d*)\.(?<patch>0|[1-9]\d*)(?:-(?<pre>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+(?<build>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$",
+            @"^[vV]?(?<major>0|[1-9]\d*)\.(?<minor>0|[1-9]\d*)\.(?<patch>0|[1-9]\d*)(?:-(?<pre>(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+(?<build>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$",
             RegexOptions.Compiled);
 
         public int Major { get; }
@@ -120,7 +120,7 @@ namespace MilkiDeliveryAccess.Core.Updating
 
         public override bool Equals(object? obj) => obj is SemVer other && Equals(other);
 
-        public override int GetHashCode() => HashCode.Combine(Major, Minor, Patch, PreRelease);
+        public override int GetHashCode() => HashCode.Combine(Major, Minor, Patch, PreRelease ?? string.Empty);
 
         public override string ToString()
         {

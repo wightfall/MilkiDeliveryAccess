@@ -54,14 +54,14 @@ namespace MilkiDeliveryAccess.Core.Updating
 
         public GitHubReleaseAsset? FindAssetForEdition(GameEdition edition)
         {
-            string prefix = edition switch
+            string? prefix = edition switch
             {
                 GameEdition.Demo => EditionMetadata.Demo.ReleaseAssetPrefix,
                 GameEdition.Full => EditionMetadata.Full.ReleaseAssetPrefix,
-                _ => "MilkiDeliveryAccess-"
+                _ => null
             };
 
-            return FindZipAssetByPrefix(prefix);
+            return prefix != null ? FindZipAssetByPrefix(prefix) : null;
         }
 
         public GitHubReleaseAsset? FindDemoAsset() =>

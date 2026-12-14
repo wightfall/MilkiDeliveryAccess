@@ -31,7 +31,10 @@ namespace MilkiDeliveryAccess.Demo.Patches
         private static int _questRewardDepth;
         private static int _completeQuestDepth;
         private static int _suppressResourceFxDepth;
+        private static int _suppressQuestBadgeDepth;
         private static readonly Dictionary<Quest, string> _pendingQuestRewards = new Dictionary<Quest, string>();
+
+        internal static bool PendingInventoryFirstItemWasNew { get; private set; }
 
         private static bool _badgeBaselineInitialized;
         private static bool _lastHadUnreadQuest;
@@ -58,6 +61,8 @@ namespace MilkiDeliveryAccess.Demo.Patches
             _questRewardDepth = 0;
             _completeQuestDepth = 0;
             _suppressResourceFxDepth = 0;
+            _suppressQuestBadgeDepth = 0;
+            PendingInventoryFirstItemWasNew = false;
             _pendingQuestRewards.Clear();
             _badgeBaselineInitialized = false;
             _lastHadUnreadQuest = false;
@@ -90,27 +95,76 @@ namespace MilkiDeliveryAccess.Demo.Patches
             }
         }
 
+        internal static bool ConsumePendingInventoryFirstItemWasNew()
+        {
+            bool val = PendingInventoryFirstItemWasNew;
+            PendingInventoryFirstItemWasNew = false;
+            return val;
+        }
+
         internal static void Register(Harmony harmony, PatchHealthReport report, ManualLogSource? logger)
         {
             Type self = typeof(GameplayPatches);
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "SoundsManager_PlaySound", "SoundsManager", "PlaySound", self, prefixMethodName: nameof(SoundsManager_PlaySound_Prefix), postfixMethodName: nameof(SoundsManager_PlaySound_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "SpeedButtonsController_Refresh", "SpeedButtonsController", "Refresh", self, postfixMethodName: nameof(SpeedButtonsController_Refresh_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "QuestsUI_Refresh", "QuestsUI", "Refresh", self, prefixMethodName: nameof(QuestsUI_Refresh_Prefix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "InventoryUI_Open", "InventoryUI", "Open", self, prefixMethodName: nameof(InventoryUI_Open_Prefix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "ActionsManager_CompleteAction", "ActionsManager", "CompleteAction", self, prefixMethodName: nameof(ActionsManager_CompleteAction_Prefix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "ActionsManager_CancelAction", "ActionsManager", "CancelAction", self, prefixMethodName: nameof(ActionsManager_CancelAction_Prefix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "RoadEventsManager_SpawnRandomAnimal", "RoadEventsManager", "SpawnRandomAnimal", self, postfixMethodName: nameof(RoadEventsManager_SpawnRandomAnimal_Postfix));
-            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "DayNightManager_ChangeDayState", "DayNightManager", "ChangeDayState", self, postfixMethodName: nameof(DayNightManager_ChangeDayState_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "DayNightManager_ChangeDayState", "DayNightManager", "ChangeDayState", self, prefixMethodName: nameof(DayNightManager_ChangeDayState_Prefix), postfixMethodName: nameof(DayNightManager_ChangeDayState_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "DayNightManager_StartNewDay", "DayNightManager", "StartNewDay", self, postfixMethodName: nameof(DayNightManager_StartNewDay_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "PlayerData_ChangeEnergy", "PlayerData", "ChangeEnergy", self, prefixMethodName: nameof(PlayerData_ChangeEnergy_Prefix), postfixMethodName: nameof(PlayerData_ChangeEnergy_Postfix));
-            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Quest_StartQuest", "Quest", "StartQuest", self, postfixMethodName: nameof(Quest_StartQuest_Postfix));
-            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Quest_ChangeStep", "Quest", "ChangeStep", self, postfixMethodName: nameof(Quest_ChangeStep_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Quest_StartQuest", "Quest", "StartQuest", self, prefixMethodName: nameof(Quest_StartOrStep_Prefix), postfixMethodName: nameof(Quest_StartQuest_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Quest_ChangeStep", "Quest", "ChangeStep", self, prefixMethodName: nameof(Quest_StartOrStep_Prefix), postfixMethodName: nameof(Quest_ChangeStep_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Quest_CompleteQuest", "Quest", "CompleteQuest", self, prefixMethodName: nameof(Quest_CompleteQuest_Prefix), postfixMethodName: nameof(Quest_CompleteQuest_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Quest_GiveRewards", "Quest", "GiveRewards", self, prefixMethodName: nameof(Quest_GiveRewards_Prefix), postfixMethodName: nameof(Quest_GiveRewards_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "BikeFX_AddResourceChangeFX", "BikeFX", "AddResourceChangeFX", self, postfixMethodName: nameof(BikeFX_AddResourceChangeFX_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "SaveManager_LoadMainAndSettingsSave", "SaveManager", "LoadMainAndSettingsSave", self, postfixMethodName: nameof(SaveManager_SyncSettingsSaveData_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "SaveManager_SaveSettings", "SaveManager", "SaveSettings", self, postfixMethodName: nameof(SaveManager_SyncSettingsSaveData_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "SaveManager_BuildAndSaveMain", "SaveManager", "BuildAndSaveMain", self, postfixMethodName: nameof(SaveManager_BuildAndSaveMain_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "UpgradesData_LevelUpUpgrade", "UpgradesData", "LevelUpUpgrade", self, postfixMethodName: nameof(UpgradesData_LevelUpUpgrade_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "ProgressData_UnblockPath", "ProgressData", "UnblockPath", self, postfixMethodName: nameof(ProgressData_UnblockPath_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "HUDMenuButtons_Refresh", "HUDMenuButtons", "Refresh", self, postfixMethodName: nameof(HUDMenuButtons_Refresh_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "FullScreenAnimationsManager_LaunchLoveGain", "FullScreenAnimationsManager", "LaunchLoveGain", self, postfixMethodName: nameof(FullScreenAnimationsManager_LaunchLoveGain_Postfix));
+        }
+
+        private static void SaveManager_SyncSettingsSaveData_Postfix()
+        {
+            try
+            {
+                // Vanilla SaveManager.SettingsSaveData is a static field initialized once at type-load instead of forwarding _settingsSaveData.
+                // Keeping it synced ensures SettingsData.LoadSave() preserves IsAutoClickAnimals and IsBigCursor across scene loads!
+                if (GameReflection.SaveManager_SettingsSaveData != null)
+                {
+                    object? raw = GameReflection.SaveManager_SettingsSaveData.GetValue(null);
+                    if (raw is SettingsSaveData latest)
+                    {
+                        SaveManager.SettingsSaveData = latest;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("SaveManager.SyncSettingsSaveData", ex);
+            }
+        }
+
+        private static void InventoryUI_Open_Prefix(InventoryUI __instance)
+        {
+            try
+            {
+                PendingInventoryFirstItemWasNew = false;
+                if (PlayerData.Inventory != null && PlayerData.Inventory.Items != null && PlayerData.Inventory.Items.Count > 0)
+                {
+                    // Snapshot item 0's IsNew BEFORE InventoryUI.Open() -> Refresh() -> SetSelectedItem() clears it to false.
+                    PendingInventoryFirstItemWasNew = PlayerData.Inventory.Items[0] != null && PlayerData.Inventory.Items[0].IsNew;
+                }
+            }
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("InventoryUI.Open.Prefix", ex);
+            }
         }
 
         private static void SoundsManager_PlaySound_Prefix(ESoundName soundName, out bool __state)
@@ -283,19 +337,36 @@ namespace MilkiDeliveryAccess.Demo.Patches
             }
         }
 
-        private static void DayNightManager_ChangeDayState_Postfix(EDayState newDayState)
+        private static void DayNightManager_ChangeDayState_Prefix(EDayState newDayState, out bool __state)
+        {
+            __state = false;
+            try
+            {
+                __state = Singleton<DayNightManager>.HasInstance && DayNightManager.DayState != newDayState;
+            }
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("DayNightManager.ChangeDayState.Prefix", ex);
+            }
+        }
+
+        private static void DayNightManager_ChangeDayState_Postfix(EDayState newDayState, bool __state)
         {
             try
             {
+                if (!__state) return;
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || !plugin.CanSpeakGameEvent()) return;
+                if (plugin == null) return;
                 if (SceneTransitionManager.CurrentScene != SceneTransitionManager.SCENE_GAME_MAIN) return;
 
                 string phase = plugin.Loc.T("mod.daystate." + newDayState.ToString().ToLowerInvariant());
                 string time = plugin.Loc.TranslateGameText($"{PlayerData.GetDisplayedTimeOfDay()} {PlayerData.GetDisplayedAmPm().ToUpperInvariant()}");
                 string msg = $"{phase}, {time}";
-                plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
                 plugin.RecordGameplayMessage(BufferCategory.TimeAndStatus, msg);
+                if (plugin.CanSpeakGameEvent())
+                {
+                    plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                }
             }
             catch (Exception ex)
             {
@@ -351,7 +422,9 @@ namespace MilkiDeliveryAccess.Demo.Patches
                     }
                     else
                     {
-                        string lowMsg = $"{plugin.Loc.TranslateGameText("Slow")}, {plugin.Loc.T("mod.ui.cost_energy", 0)}";
+                        string lowMsg = plugin.Loc.JoinSentences(
+                            plugin.Loc.T("mod.visual.low_energy_slow"),
+                            plugin.Loc.T("mod.ui.cost_energy", 0));
                         plugin.RecordGameplayMessage(BufferCategory.TimeAndStatus, lowMsg);
                     }
                 }
@@ -362,16 +435,30 @@ namespace MilkiDeliveryAccess.Demo.Patches
             }
         }
 
-        private static void Quest_StartQuest_Postfix(Quest __instance)
+        private static void Quest_StartOrStep_Prefix(out bool __state)
         {
+            _suppressQuestBadgeDepth++;
+            __state = true;
+        }
+
+        private static void Quest_StartQuest_Postfix(Quest __instance, bool __state)
+        {
+            if (__state && _suppressQuestBadgeDepth > 0)
+            {
+                _suppressQuestBadgeDepth--;
+            }
+
             try
             {
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || __instance == null || !plugin.CanSpeakGameEvent()) return;
-                plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing);
+                if (plugin == null || __instance == null) return;
                 string msg = plugin.Loc.T("mod.ui.quest_new", plugin.Loc.TranslateGameText(__instance.DisplayedName));
-                plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
                 plugin.RecordGameplayMessage(BufferCategory.Quests, msg);
+                if (plugin.CanSpeakGameEvent())
+                {
+                    plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing);
+                    plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                }
             }
             catch (Exception ex)
             {
@@ -379,13 +466,17 @@ namespace MilkiDeliveryAccess.Demo.Patches
             }
         }
 
-        private static void Quest_ChangeStep_Postfix(Quest __instance)
+        private static void Quest_ChangeStep_Postfix(Quest __instance, bool __state)
         {
+            if (__state && _suppressQuestBadgeDepth > 0)
+            {
+                _suppressQuestBadgeDepth--;
+            }
+
             try
             {
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || __instance == null || !plugin.CanSpeakGameEvent()) return;
-                plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing);
+                if (plugin == null || __instance == null) return;
 
                 string name = plugin.Loc.TranslateGameText(__instance.DisplayedName);
                 var objs = __instance.GetQuestObjectives();
@@ -394,8 +485,12 @@ namespace MilkiDeliveryAccess.Demo.Patches
                     : string.Empty;
 
                 string msg = plugin.Loc.JoinSentences(plugin.Loc.T("mod.ui.quest_step", name), latest);
-                plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
                 plugin.RecordGameplayMessage(BufferCategory.Quests, msg);
+                if (plugin.CanSpeakGameEvent())
+                {
+                    plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing);
+                    plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                }
             }
             catch (Exception ex)
             {
@@ -532,6 +627,21 @@ namespace MilkiDeliveryAccess.Demo.Patches
                         break;
                     }
 
+                    case EResourceChangeType.Time:
+                    {
+                        string dur = plugin.FormatGameDuration(abs);
+                        msg = effect.Amount > 0
+                            ? plugin.Loc.T("mod.fx.time_gain", dur)
+                            : plugin.Loc.T("mod.fx.time_loss", dur);
+                        category = BufferCategory.TimeAndStatus;
+                        break;
+                    }
+
+                    case EResourceChangeType.Love:
+                        msg = plugin.Loc.T("mod.ui.love_gain");
+                        category = BufferCategory.Deliveries;
+                        break;
+
                     default:
                         return;
                 }
@@ -604,6 +714,50 @@ namespace MilkiDeliveryAccess.Demo.Patches
             }
         }
 
+        private static void ProgressData_UnblockPath_Postfix(ELocationId locationId1, ELocationId locationId2)
+        {
+            try
+            {
+                if (SceneTransitionManager.CurrentScene != SceneTransitionManager.SCENE_GAME_MAIN) return;
+                var plugin = MilkiDeliveryAccessPlugin.Instance;
+                if (plugin == null) return;
+
+                string name1 = ResolveLocationDisplayName(plugin, locationId1);
+                string name2 = ResolveLocationDisplayName(plugin, locationId2);
+                string msg = plugin.Loc.T("mod.visual.path_unblocked", name1, name2);
+                plugin.RecordGameplayMessage(BufferCategory.Travel, msg);
+                if (plugin.CanSpeakGameEvent())
+                {
+                    plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing);
+                    plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                }
+            }
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("ProgressData.UnblockPath", ex);
+            }
+        }
+
+        private static string ResolveLocationDisplayName(MilkiDeliveryAccessPlugin plugin, ELocationId locationId)
+        {
+            try
+            {
+                if (GameReflection.HasMultiSceneSingleton<Database>() && Database.World != null)
+                {
+                    var obj = Database.World.GetLocationDataObject(locationId);
+                    if (obj != null && !string.IsNullOrWhiteSpace(obj.DisplayName))
+                    {
+                        return plugin.Loc.TranslateGameText(obj.DisplayName);
+                    }
+                }
+            }
+            catch
+            {
+                // Fallback below
+            }
+            return locationId.ToString();
+        }
+
         private static void HUDMenuButtons_Refresh_Postfix()
         {
             try
@@ -640,7 +794,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
                     return;
                 }
 
-                if (questBadgeAppeared)
+                if (questBadgeAppeared && _suppressQuestBadgeDepth == 0)
                 {
                     string qMsg = plugin.Loc.T("mod.visual.new_quest_badge");
                     plugin.Speech.Enqueue(qMsg, SpeechPriority.Queued);
@@ -665,10 +819,10 @@ namespace MilkiDeliveryAccess.Demo.Patches
             try
             {
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || !plugin.CanSpeakGameEvent()) return;
-                plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing);
+                if (plugin == null) return;
 
                 string msg;
+                string progressTag = string.Empty;
                 string questUnlockedTag = string.Empty;
 
                 if (characterData != null && characterData.DataObject != null)
@@ -678,12 +832,21 @@ namespace MilkiDeliveryAccess.Demo.Patches
                         ? plugin.Loc.T("mod.fx.love_gain", charName, 1)
                         : $"{charName}: {plugin.Loc.T("mod.ui.love_gain")}";
 
+                    if (characterData.LoveMax > 0)
+                    {
+                        progressTag = plugin.Loc.T("pattern.ratio", characterData.Love, (int)characterData.LoveMax);
+                    }
+
+                    // Note: CharacterData.AddLove() calls LaunchLoveGain() BEFORE quest.MakeQuestAvailable() runs on the next line,
+                    // so quest.Status is still EQuestStatus.None at this exact moment when Love reaches LoveMax.
                     if (plugin.Settings.AnnounceVisualCues
                         && characterData.DataObject.QuestId != EQuestId.None
                         && GameReflection.HasMultiSceneSingleton<QuestsManager>())
                     {
                         var quest = QuestsManager.GetQuest(characterData.DataObject.QuestId);
-                        if (quest != null && quest.Status == EQuestStatus.Available && characterData.Love >= characterData.LoveMax)
+                        if (quest != null
+                            && (quest.Status == EQuestStatus.None || quest.Status == EQuestStatus.Available)
+                            && characterData.Love >= characterData.LoveMax)
                         {
                             questUnlockedTag = plugin.Loc.T("mod.visual.quest_available");
                         }
@@ -694,9 +857,13 @@ namespace MilkiDeliveryAccess.Demo.Patches
                     msg = plugin.Loc.T("mod.ui.love_gain");
                 }
 
-                string finalMsg = plugin.Loc.JoinSentences(msg, questUnlockedTag);
-                plugin.Speech.Enqueue(finalMsg, SpeechPriority.Queued);
+                string finalMsg = plugin.Loc.JoinSentences(msg, progressTag, questUnlockedTag);
                 plugin.RecordGameplayMessage(BufferCategory.Deliveries, finalMsg);
+                if (plugin.CanSpeakGameEvent())
+                {
+                    plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing);
+                    plugin.Speech.Enqueue(finalMsg, SpeechPriority.Queued);
+                }
             }
             catch (Exception ex)
             {
@@ -729,12 +896,12 @@ namespace MilkiDeliveryAccess.Demo.Patches
                                 : plugin.Loc.T("mod.fx.energy_loss", abs));
                             break;
                         case EResourceChangeType.Time:
-                            parts.Add(plugin.Loc.T("mod.ui.cost_time", TextFormattingHelper.GetDisplayedTime(abs)));
+                            parts.Add(plugin.FormatGameDuration(abs));
                             break;
                         case EResourceChangeType.Item:
                         {
                             string itemName = ResolveItemDisplayName(plugin, eff.ItemId);
-                            parts.Add($"{itemName} x{abs}");
+                            parts.Add(plugin.Loc.T("mod.ui.cost_item", abs, itemName));
                             break;
                         }
                         case EResourceChangeType.Love:

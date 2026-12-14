@@ -1025,5 +1025,52 @@ namespace MilkiDeliveryAccess.Tests
                 Assert.False(StrayThaiPeriodRegex.IsMatch(text), $"Stray ASCII period in TH ({context}): '{text}'");
             }
         }
+
+        [Fact]
+        public void ChoiceSettings_RespectWrapMenusAndSetBoundaryFlags()
+        {
+            var loc = new LocalizationManager();
+            var settings = ModSettingsData.CreateDefaults();
+            settings.WrapMenus = false;
+            settings.TravelMilestoneMeters = 25;
+            settings.ScannerCategory = ScannerCategory.All;
+
+            var model = new ModSettingsMenuModel(settings);
+            model.Open(loc);
+
+            // Navigate to travel_milestone_meters (Choice: 25, 50, 100)
+            while (model.CurrentItem == null || model.CurrentItem.Id != "travel_milestone_meters")
+            {
+                model.MoveNext(loc);
+            }
+
+            // At min (25) with WrapMenus = false -> AdjustLeft hits boundary
+            var hitMin = model.AdjustLeft(loc);
+            Assert.False(hitMin.Changed);
+            Assert.True(hitMin.HitBoundary);
+            Assert.False(hitMin.Wrapped);
+            Assert.True(model.LastHitBoundary);
+            Assert.Equal(25, settings.TravelMilestoneMeters);
+
+            // Step to max (100) then hit boundary on AdjustRight
+            Assert.True(model.AdjustRight(loc).Changed);
+            Assert.Equal(50, settings.TravelMilestoneMeters);
+            Assert.True(model.AdjustRight(loc).Changed);
+            Assert.Equal(100, settings.TravelMilestoneMeters);
+
+            var hitMax = model.AdjustRight(loc);
+            Assert.False(hitMax.Changed);
+            Assert.True(hitMax.HitBoundary);
+            Assert.False(hitMax.Wrapped);
+
+            // Enable WrapMenus -> AdjustRight wraps cleanly from 100 -> 25
+            settings.WrapMenus = true;
+            var wrappedRes = model.AdjustRight(loc);
+            Assert.True(wrappedRes.Changed);
+            Assert.True(wrappedRes.Wrapped);
+            Assert.False(wrappedRes.HitBoundary);
+            Assert.True(model.LastWrapped);
+            Assert.Equal(25, settings.TravelMilestoneMeters);
+        }
     }
 }

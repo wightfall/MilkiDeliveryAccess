@@ -12,7 +12,7 @@ namespace MilkiDeliveryAccess.Tests
 {
     public sealed class LocalizationKeyAuditTests
     {
-        private const int ExpectedModKeyCount = 565;
+        private const int ExpectedModKeyCount = 728;
         private const int ExpectedGameThKeyCount = 944;
 
         // Matches static string literals passed as the complete first argument to .T("..."), T("..."), .L("..."), or L("...").
@@ -153,6 +153,18 @@ namespace MilkiDeliveryAccess.Tests
             {
                 Assert.True(extTh.TryGetValue(kvp.Key, out string? v) && v == kvp.Value, $"locales/mod_th.txt mismatch on '{kvp.Key}'");
                 Assert.False(AccidentalDoublePeriodRegex.IsMatch(kvp.Value), $"Accidental double period in mod_th.txt key '{kvp.Key}': '{kvp.Value}'");
+            }
+
+            // Every .gamepad adaptive key must have a valid base key in both EN and TH (catches typos / orphaned suffixes).
+            var enGamepadKeys = embEn.Keys.Where(k => k.EndsWith(LocalizationManager.GamepadKeySuffix, StringComparison.Ordinal)).ToList();
+            var thGamepadKeys = embTh.Keys.Where(k => k.EndsWith(LocalizationManager.GamepadKeySuffix, StringComparison.Ordinal)).ToList();
+            Assert.True(enGamepadKeys.Count >= 80, $"Expected at least 80 .gamepad keys, found {enGamepadKeys.Count}");
+            Assert.Equal(enGamepadKeys.OrderBy(k => k, StringComparer.Ordinal), thGamepadKeys.OrderBy(k => k, StringComparer.Ordinal));
+            foreach (string gpKey in enGamepadKeys)
+            {
+                string baseKey = gpKey.Substring(0, gpKey.Length - LocalizationManager.GamepadKeySuffix.Length);
+                Assert.True(embEn.ContainsKey(baseKey), $"Orphaned EN .gamepad key '{gpKey}' has no base key '{baseKey}'");
+                Assert.True(embTh.ContainsKey(baseKey), $"Orphaned TH .gamepad key '{gpKey}' has no base key '{baseKey}'");
             }
         }
 

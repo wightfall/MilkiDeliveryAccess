@@ -9,6 +9,7 @@ using HarmonyLib;
 using MilkiDeliveryAccess.Core;
 using MilkiDeliveryAccess.Core.Diagnostics;
 using MilkiDeliveryAccess.Core.Help;
+using MilkiDeliveryAccess.Core.Input;
 using MilkiDeliveryAccess.Core.Localization;
 using MilkiDeliveryAccess.Core.Settings;
 using MilkiDeliveryAccess.Core.Speech;
@@ -16,6 +17,7 @@ using MilkiDeliveryAccess.Demo.Audio;
 using MilkiDeliveryAccess.Demo.Config;
 using MilkiDeliveryAccess.Demo.Input;
 using MilkiDeliveryAccess.Demo.Patches;
+using MilkiDeliveryAccess.Demo.Reflection;
 using MilkiDeliveryAccess.Demo.Systems;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -43,6 +45,7 @@ namespace MilkiDeliveryAccess.Demo
         internal LocalizationManager Loc { get; private set; } = null!;
         internal ModSettingsData Settings { get; private set; } = null!;
         internal PatchHealthReport PatchHealth { get; private set; } = new PatchHealthReport();
+        internal InputModeTracker InputModeTracker { get; private set; } = null!;
         internal AudioBeaconSystem? Audio { get; private set; }
         internal FocusManager? FocusManager { get; private set; }
         internal MessageBufferController? MessageBuffer { get; private set; }
@@ -121,9 +124,12 @@ namespace MilkiDeliveryAccess.Demo
             Loc.LanguageChanged += OnLanguageChanged;
             Logger.LogInfo($"Localization ready: current='{Loc.CurrentLanguage}', externalFiles={loadedLocales}, activeGameTranslations={Loc.GetGameCatalogCount(Loc.CurrentLanguage)}.");
 
-            // 4. Audio Beacon + Accessibility Controllers
+            // 4. Audio Beacon + Input Mode Tracking + Accessibility Controllers
             Audio = new AudioBeaconSystem(gameObject, Settings);
-            _input = new ModInput();
+            InputModeTracker = new InputModeTracker();
+            InputModeTracker.ModeChanged += OnInputModeChanged;
+            _input = new ModInput(InputModeTracker);
+            Loc.ActiveInputMode = InputModeTracker.ActiveMode;
             _screenDetector = new ScreenDetector();
             FocusManager = new FocusManager(Speech, Loc, Audio, Settings);
 
@@ -210,12 +216,22 @@ namespace MilkiDeliveryAccess.Demo
                 $"HarmonyPatchesApplied={patchCount} (Healthy={PatchHealth.SucceededCount}/{PatchHealth.TotalCount}, Failed={PatchHealth.FailedCount})");
         }
 
+        private void OnInputModeChanged(InputMode mode)
+        {
+            if (Loc != null)
+            {
+                Loc.ActiveInputMode = mode;
+            }
+            LogDebug($"InputModeChanged -> {mode}");
+        }
+
         private void OnLanguageChanged(string newCode)
         {
             if (Speech != null)
             {
                 Speech.LanguageCode = newCode;
             }
+            FocusManager?.OnLanguageChanged();
             LogDebug($"LanguageChanged -> '{newCode}'");
         }
 
@@ -227,6 +243,25 @@ namespace MilkiDeliveryAccess.Demo
             }
 
             ScreenId underlying = _screenDetector.Detect(false, false, false);
+            if (underlying == ScreenId.FarmCow && ScreenDetector.IsFarmResultsOpen)
+            {
+                _fsi?.RestoreFarmResultsAfterOverlayClose(announce);
+                return;
+            }
+            if (underlying == ScreenId.Map)
+            {
+                if (announce) _mapNav?.ReannounceCurrent();
+                return;
+            }
+            if (underlying == ScreenId.Inventory
+                || underlying == ScreenId.Quests
+                || underlying == ScreenId.Upgrades
+                || underlying == ScreenId.Shop
+                || underlying == ScreenId.FarmCow)
+            {
+                if (announce) _fsi?.ReannounceCurrentScreen(underlying);
+                return;
+            }
             FocusManager?.RestoreAfterOverlayClose(savedSelection, underlying, announce);
         }
 
@@ -240,6 +275,8 @@ namespace MilkiDeliveryAccess.Demo
             _helpBrowser?.SyncSettings();
             _worldScanner?.SyncSettings();
             MessageBuffer?.SyncSettings();
+            FocusManager?.SyncSettings();
+            _fsi?.SyncSettings();
 
             try
             {
@@ -292,7 +329,12 @@ namespace MilkiDeliveryAccess.Demo
                 Logger.LogWarning($"OnSceneLoaded session reset warning: {ex.Message}");
             }
             RunSubsystem("FocusManager", () => FocusManager?.OnSceneReset());
+            DialogueAndPopupPatches.ResetLastSpeaker();
+            _worldNav?.ResetLocationTracking();
+            _fsi?.ClearFarmResultsState();
+            _fsi?.ClearFarmCowSelectionState();
             _menuCtrl?.ResetFirstLetter();
+            _appliedAutoClickPref = false;
             _lastScreen = ScreenId.Unknown;
 
             // Probe for a dedicated screen reader (e.g. Windows Narrator UIA) as early as possible
@@ -353,6 +395,7 @@ namespace MilkiDeliveryAccess.Demo
             if (!hasFocus)
             {
                 RunSubsystem("AudioBeaconSystem", () => Audio?.StopAll());
+                RunSubsystem("WorldNavigationController", () => _worldNav?.CancelManualRiding());
                 LogDebug("Application lost focus (Alt-Tab / Steam Overlay) — paused mod input and beacon.");
             }
             else
@@ -419,6 +462,7 @@ namespace MilkiDeliveryAccess.Demo
             if (!Application.isFocused)
             {
                 _input.Clear();
+                _input.DiscardPendingDeviceNotices();
                 if (Settings.EnableDebugCommands && _debugRunner != null)
                 {
                     ScreenId bgScreen = RunSubsystem(
@@ -446,6 +490,19 @@ namespace MilkiDeliveryAccess.Demo
             }
 
             _input.Poll(Settings.EnableShiftTabNavigation);
+
+            // Announce controller plug/unplug events (InputSystem.onDeviceChange) cleanly on the Unity main thread
+            while (_input.TryDequeueDeviceNotice(out var deviceNotice))
+            {
+                string connMsg = InputModeTracker.FormatConnectionAnnouncement(Loc, deviceNotice.Connected, deviceNotice.ControllerName);
+                Logger.LogInfo(
+                    $"Controller {(deviceNotice.Connected ? "connected" : "disconnected")}: '{deviceNotice.ControllerName}' " +
+                    $"(connectedCount={InputModeTracker.ConnectedControllerCount}, inputMode={InputModeTracker.ActiveMode})");
+                if (!string.IsNullOrEmpty(connMsg))
+                {
+                    Speech.Enqueue(connMsg, SpeechPriority.High);
+                }
+            }
 
             ScreenId currentScreen = RunSubsystem(
                 "ScreenDetector",
@@ -487,8 +544,8 @@ namespace MilkiDeliveryAccess.Demo
                 return;
             }
 
-            // 3. F7 World Scanner toggle (active during GameplayStopped or closing if already open)
-            if (_input.WorldScannerF7)
+            // 3. F7 / Controller X World Scanner toggle (active during GameplayStopped or closing if already open)
+            if (_input.WorldScannerF7 || (!_worldScanner.IsOpen && currentScreen == ScreenId.GameplayStopped && _input.GamepadScannerToggle))
             {
                 if (_worldScanner.IsOpen)
                 {
@@ -506,6 +563,21 @@ namespace MilkiDeliveryAccess.Demo
                     });
                     return;
                 }
+            }
+
+            // 3a. Controller Start opens Pause Menu during gameplay (and resumes from Pause Menu via FocusManager)
+            if (_input.GamepadStart
+                && !IsAnyModOverlayOpen
+                && (currentScreen == ScreenId.GameplayStopped || currentScreen == ScreenId.GameplayTraveling)
+                && Singleton<UIManager>.HasInstance
+                && !UIManager.IsAnyMenuOpened)
+            {
+                RunSubsystem("MenuAccessibilityController", () =>
+                {
+                    _worldNav.CancelManualRiding();
+                    UIManager.OpenSettings();
+                });
+                return;
             }
 
             // 3b. Opt-in debug hotkeys (F9 status, Shift+F9 audit_cues; strictly disabled unless EnableDebugCommands == true)
@@ -591,6 +663,18 @@ namespace MilkiDeliveryAccess.Demo
                 _worldNav.CancelManualRiding();
             }
 
+            // Clear Cow Nook food-picker state whenever leaving FarmCow so Escape/I/M can never stay blocked
+            if (previous == ScreenId.FarmCow && current != ScreenId.FarmCow)
+            {
+                _fsi?.ClearFarmCowSelectionState();
+            }
+
+            // Reset location tracking when waking from NightSummary so waking up at the same location always announces the new day brief
+            if (previous == ScreenId.NightSummary && current != ScreenId.NightSummary)
+            {
+                _worldNav?.ResetLocationTracking();
+            }
+
             // Always reset type-ahead buffers AND discard opening-hotkey text bleed
             // whenever the active screen changes (e.g. pressing I, M, Q, G, or E).
             _input?.DiscardTypedText(swallowNextNativeFrame: true);
@@ -632,12 +716,12 @@ namespace MilkiDeliveryAccess.Demo
             if (current == ScreenId.GameplayStopped)
             {
                 GameplayPatches.MarkGameplayEntered();
-                RunSubsystem("WorldNavigationController", () => _worldNav.OnEnteredWorldStop());
+                RunSubsystem("WorldNavigationController", () => _worldNav?.OnEnteredWorldStop());
             }
             else if (current == ScreenId.GameplayTraveling)
             {
                 GameplayPatches.MarkGameplayEntered();
-                RunSubsystem("WorldNavigationController", () => _worldNav.OnEnteredTraveling());
+                RunSubsystem("WorldNavigationController", () => _worldNav?.OnEnteredTraveling());
             }
             else
             {
@@ -750,6 +834,8 @@ namespace MilkiDeliveryAccess.Demo
             _helpBrowser?.SyncSettings();
             _worldScanner?.SyncSettings();
             MessageBuffer?.SyncSettings();
+            FocusManager?.SyncSettings();
+            _fsi?.SyncSettings();
 
             try
             {
@@ -778,14 +864,41 @@ namespace MilkiDeliveryAccess.Demo
             return _input != null && _input.QueueSyntheticPad(actionName);
         }
 
+        internal bool SimulateControllerDeviceForDebug(bool connected, int deviceId, string? displayName)
+        {
+            return _input != null && _input.SimulateDeviceChangeForDebug(connected, deviceId, displayName);
+        }
+
+        internal InputMode SetInputModeForDebug(InputMode mode)
+        {
+            InputModeTracker?.SetMode(mode);
+            if (Loc != null)
+            {
+                Loc.ActiveInputMode = mode;
+            }
+            return InputModeTracker != null ? InputModeTracker.ActiveMode : mode;
+        }
+
         internal void DiscardTypedText(bool swallowNextNativeFrame = false)
         {
             _input?.DiscardTypedText(swallowNextNativeFrame);
         }
 
-        internal void SetFarmResultsLines(IReadOnlyList<string> lines)
+        internal void SetupFarmResults(IReadOnlyList<string> lines, string summaryAnnouncement, bool announceOpen = true)
         {
-            _fsi?.SetFarmResultsLines(lines);
+            if (_fsi != null)
+            {
+                _fsi.SetupFarmResults(lines, summaryAnnouncement, announceOpen);
+            }
+            else if (announceOpen && !string.IsNullOrEmpty(summaryAnnouncement))
+            {
+                Speech?.Enqueue(summaryAnnouncement, SpeechPriority.Queued);
+            }
+        }
+
+        internal void ClearFarmResultsState()
+        {
+            _fsi?.ClearFarmResultsState();
         }
 
         internal string DumpMapPointsForDebug()
@@ -813,9 +926,27 @@ namespace MilkiDeliveryAccess.Demo
             Speech?.Enqueue(Loc.T(key, args), priority);
         }
 
-        internal string FormatCosts(ResourceChangeEffect[] costs)
+        internal string FormatCosts(ResourceChangeEffect[] costs, bool includeOwned = false, string? loveCharacterName = null)
         {
-            return _fsi != null ? _fsi.FormatCosts(costs) : string.Empty;
+            return _fsi != null ? _fsi.FormatCosts(costs, includeOwned, loveCharacterName) : string.Empty;
+        }
+
+        internal string FormatGameDuration(float timeUnits)
+        {
+            float absUnits = Mathf.Abs(timeUnits);
+            float hoursPerDay = Math.Max(1f, TripParams.HourEnd - TripParams.HourStart);
+            float maxTime = Math.Max(1f, TripParams.MaxTime);
+            float hoursSpan = hoursPerDay * absUnits / maxTime;
+            TimeSpan ts = TimeSpan.FromHours(hoursSpan);
+            int hours = (int)ts.TotalHours;
+            int step = Math.Max(1, TripParams.MinutesDisplay);
+            int mins = Mathf.FloorToInt((float)ts.Minutes / step) * step;
+            int totalMinutes = hours * 60 + mins;
+            if (totalMinutes == 0 && absUnits > 0f)
+            {
+                totalMinutes = Math.Max(1, Mathf.RoundToInt(hoursSpan * 60f));
+            }
+            return Loc.FormatDurationMinutes(totalMinutes);
         }
 
         private void OnDestroy()
@@ -825,14 +956,45 @@ namespace MilkiDeliveryAccess.Demo
             {
                 Loc.LanguageChanged -= OnLanguageChanged;
             }
+            if (InputModeTracker != null)
+            {
+                InputModeTracker.ModeChanged -= OnInputModeChanged;
+            }
             _helpBrowser?.ForceCloseOnTeardown();
             _modSettings?.ForceCloseOnTeardown();
             _worldScanner?.ForceCloseOnTeardown();
             _input?.Dispose();
-            Audio?.StopAll();
+            Audio?.Dispose();
+            RestoreGameInputSystemOnTeardown();
             _harmony?.UnpatchSelf();
             Speech?.Dispose();
             Instance = null;
+            Log = null;
+        }
+
+        private static void RestoreGameInputSystemOnTeardown()
+        {
+            try
+            {
+                var inputsMgr = GameReflection.GetMultiSceneSingleton<InputsManager>();
+                if (inputsMgr != null)
+                {
+                    var playerInput = GameReflection.GetField<UnityEngine.InputSystem.PlayerInput>(GameReflection.Inputs_PlayerInput, inputsMgr);
+                    var submitRef = GameReflection.GetField<UnityEngine.InputSystem.InputActionReference>(GameReflection.Inputs_SubmitRef, inputsMgr);
+                    if (playerInput != null && playerInput.uiInputModule != null && submitRef != null)
+                    {
+                        playerInput.uiInputModule.submit = submitRef;
+                    }
+                    if (EventSystem.current != null)
+                    {
+                        EventSystem.current.sendNavigationEvents = InputsManager.IsInMenu;
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore teardown errors
+            }
         }
     }
 }

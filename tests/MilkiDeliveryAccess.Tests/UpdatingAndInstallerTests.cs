@@ -525,6 +525,180 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Null(ModInstallerEngine.ReadInstallManifest(missing));
         }
 
+        [Fact]
+        public void SemVer_RejectsLeadingZeroNumericPrerelease_AndHashCodeConsistent()
+        {
+            Assert.False(SemVer.TryParse("1.0.0-01", out _));
+            Assert.False(SemVer.TryParse("1.0.0-alpha.01", out _));
+            Assert.False(SemVer.TryParse("1.0.0-00", out _));
+
+            Assert.True(SemVer.TryParse("1.0.0-0", out var zeroPre));
+            Assert.True(SemVer.TryParse("1.0.0-0alpha", out var alphaNumPre));
+            Assert.Equal("0", zeroPre.PreRelease);
+            Assert.Equal("0alpha", alphaNumPre.PreRelease);
+
+            var a = SemVer.Parse("1.4.1");
+            var b = new SemVer(1, 4, 1);
+            Assert.Equal(a, b);
+            Assert.Equal(a.GetHashCode(), b.GetHashCode());
+        }
+
+        [Fact]
+        public void GitHubReleaseInfo_UnknownEditionReturnsNull_AndChecksumsAssetDetected()
+        {
+            var release = new GitHubReleaseInfo(
+                "v1.4.1",
+                SemVer.Parse("1.4.1"),
+                "v1.4.1",
+                "https://example.com/v1.4.1",
+                "Notes",
+                isPreRelease: false,
+                isDraft: false,
+                "2026-12-14T00:00:00Z",
+                new[]
+                {
+                    new GitHubReleaseAsset("MilkiDeliveryAccess-Demo-v1.4.1-win-x64.zip", "https://example.com/demo.zip", 1024),
+                    new GitHubReleaseAsset("SHA256SUMS.txt", "https://example.com/SHA256SUMS.txt", 128)
+                });
+
+            Assert.Null(release.FindAssetForEdition(GameEdition.Unknown));
+            Assert.Equal("SHA256SUMS.txt", release.FindChecksumsAsset()?.Name);
+        }
+
+        [Fact]
+        public async Task GitHubUpdateChecker_CancellationPropagates_AndRateLimitDetected()
+        {
+            // 1. CancellationToken cancellation propagates OperationCanceledException
+            using var cancelClient = new HttpClient(new StubHttpHandler((_, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+            }));
+            using var cancelChecker = new GitHubUpdateChecker("owner", "repo", cancelClient);
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                cancelChecker.CheckForUpdateAsync(SemVer.Parse("1.0.0"), GameEdition.Demo, cancellationToken: cts.Token));
+
+            // 2. HTTP 403 with X-RateLimit-Remaining: 0 reports rate limit cleanly
+            using var rateLimitClient = new HttpClient(new StubHttpHandler((_, _) =>
+            {
+                var resp = new HttpResponseMessage(HttpStatusCode.Forbidden);
+                resp.Headers.TryAddWithoutValidation("X-RateLimit-Remaining", "0");
+                return Task.FromResult(resp);
+            }));
+            using var rateChecker = new GitHubUpdateChecker("owner", "repo", rateLimitClient);
+            var rateRes = await rateChecker.CheckForUpdateAsync(SemVer.Parse("1.0.0"), GameEdition.Demo);
+            Assert.False(rateRes.Success);
+            Assert.Contains("rate limit", rateRes.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void ModInstallerEngine_Sha256ParseAndVerify_AndTwoPassZipSlipAndConfigUninstall()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "mdaccess-hardening-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempRoot);
+            try
+            {
+                // 1. SHA-256 parse & verify
+                string sampleFile = Path.Combine(tempRoot, "MilkiDeliveryAccess-Demo-v1.4.1-win-x64.zip");
+                File.WriteAllText(sampleFile, "verified-payload", new UTF8Encoding(false));
+                string computed = ModInstallerEngine.ComputeFileSha256Hex(sampleFile);
+                Assert.Equal(64, computed.Length);
+
+                string sumsContent = $"{computed}  MilkiDeliveryAccess-Demo-v1.4.1-win-x64.zip\n" +
+                                     $"{new string('a', 64)} *OtherAsset.exe\n";
+                Assert.Equal(computed, ModInstallerEngine.ParseExpectedSha256(sumsContent, "MilkiDeliveryAccess-Demo-v1.4.1-win-x64.zip"));
+                Assert.True(ModInstallerEngine.VerifyFileSha256(sampleFile, computed.ToUpperInvariant()));
+                Assert.False(ModInstallerEngine.VerifyFileSha256(sampleFile, new string('0', 64)));
+
+                // 2. Two-pass Zip Slip writes ZERO files when entry 2 is malicious
+                string gameDir = Path.Combine(tempRoot, "sub", "Milki Delivery Demo");
+                CreateFakeGameInstall(gameDir, withBepInEx: false, appId: ModInfo.DemoSteamAppId);
+
+                string mixedMaliciousZip = Path.Combine(tempRoot, "mixed_evil.zip");
+                CreateTestZip(mixedMaliciousZip, new Dictionary<string, string>
+                {
+                    ["BepInEx/plugins/MilkiDeliveryAccess/good.dll"] = "should-not-be-written",
+                    ["../../evil_second.txt"] = "pwned"
+                });
+                var zipRes = ModInstallerEngine.InstallFromZip(mixedMaliciousZip, gameDir, "1.4.1", GameEdition.Demo);
+                Assert.False(zipRes.Success);
+                Assert.False(File.Exists(Path.Combine(gameDir, "BepInEx", "plugins", "MilkiDeliveryAccess", "good.dll")));
+                Assert.False(File.Exists(Path.Combine(tempRoot, "evil_second.txt")));
+
+                // 3. Uninstall(removeBepInEx: false, removeUserConfig: true) removes runtime mod config while keeping BepInEx
+                string cleanZip = Path.Combine(tempRoot, "clean.zip");
+                CreateTestZip(cleanZip, new Dictionary<string, string>
+                {
+                    ["winhttp.dll"] = "doorstop",
+                    ["BepInEx/core/BepInEx.dll"] = "core",
+                    ["BepInEx/config/BepInEx.cfg.recommended"] = "rec",
+                    ["BepInEx/plugins/MilkiDeliveryAccess/MilkiDeliveryAccess.Demo.dll"] = "mod"
+                });
+                Assert.True(ModInstallerEngine.InstallFromZip(cleanZip, gameDir, "1.4.1", GameEdition.Demo).Success);
+                string runtimeCfg = Path.Combine(gameDir, "BepInEx", "config", "com.milkideliveryaccess.demo.cfg");
+                File.WriteAllText(runtimeCfg, "Language = th", Encoding.UTF8);
+
+                var uninstRes = ModInstallerEngine.Uninstall(gameDir, removeBepInEx: false, removeUserConfig: true);
+                Assert.True(uninstRes.Success);
+                Assert.True(File.Exists(Path.Combine(gameDir, "winhttp.dll")));
+                Assert.False(File.Exists(runtimeCfg));
+                Assert.False(File.Exists(Path.Combine(gameDir, "BepInEx", "config", "BepInEx.cfg.recommended")));
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot))
+                {
+                    Directory.Delete(tempRoot, recursive: true);
+                }
+            }
+        }
+
+        [Fact]
+        public void SteamGameLocator_DetectEdition_ReadsAcfInstallDirAccurately()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "mdaccess-acf-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string steamApps = Path.Combine(tempRoot, "steamapps");
+                string customDemoDir = Path.Combine(steamApps, "common", "CustomMilkDir");
+                string otherDir = Path.Combine(steamApps, "common", "UnrelatedMilkDir");
+                Directory.CreateDirectory(Path.Combine(customDemoDir, "MilkiDelivery_Data", "Managed"));
+                File.WriteAllText(Path.Combine(customDemoDir, "MilkiDelivery.exe"), "exe");
+                File.WriteAllText(Path.Combine(customDemoDir, "MilkiDelivery_Data", "Managed", "Assembly-CSharp.dll"), "dll");
+
+                Directory.CreateDirectory(Path.Combine(otherDir, "MilkiDelivery_Data", "Managed"));
+                File.WriteAllText(Path.Combine(otherDir, "MilkiDelivery.exe"), "exe");
+                File.WriteAllText(Path.Combine(otherDir, "MilkiDelivery_Data", "Managed", "Assembly-CSharp.dll"), "dll");
+
+                File.WriteAllText(
+                    Path.Combine(steamApps, $"appmanifest_{ModInfo.DemoSteamAppId}.acf"),
+                    "\"AppState\"\n{\n  \"appid\" \"4694360\"\n  \"installdir\" \"CustomMilkDir\"\n}\n",
+                    Encoding.UTF8);
+
+                Assert.Equal(GameEdition.Demo, SteamGameLocator.DetectEdition(customDemoDir));
+                // otherDir does not match appmanifest_4694360.acf's "installdir", so it must NOT be misclassified as Demo
+                Assert.Equal(GameEdition.Full, SteamGameLocator.DetectEdition(otherDir));
+                Assert.Equal(GameEdition.Unknown, SteamGameLocator.DetectEdition(tempRoot));
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot))
+                {
+                    Directory.Delete(tempRoot, recursive: true);
+                }
+            }
+        }
+
+        private sealed class StubHttpHandler : HttpMessageHandler
+        {
+            private readonly Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> _handler;
+            public StubHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) => _handler = handler;
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+                _handler(request, cancellationToken);
+        }
+
         private static void CreateFakeGameInstall(string dir, bool withBepInEx, string appId)
         {
             Directory.CreateDirectory(Path.Combine(dir, "MilkiDelivery_Data", "Managed"));

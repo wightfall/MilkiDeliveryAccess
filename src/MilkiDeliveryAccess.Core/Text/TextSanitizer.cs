@@ -278,12 +278,12 @@ namespace MilkiDeliveryAccess.Core.Text
 
             return text
                 .Replace("&nbsp;", " ")
-                .Replace("&amp;", "&")
                 .Replace("&lt;", "<")
                 .Replace("&gt;", ">")
                 .Replace("&quot;", "\"")
                 .Replace("&#39;", "'")
-                .Replace("&apos;", "'");
+                .Replace("&apos;", "'")
+                .Replace("&amp;", "&");
         }
 
         private static string NormalizeTypography(string text)

@@ -735,6 +735,7 @@ namespace MilkiDeliveryAccess.Core.Settings
         private SettingsActionResult AdjustChoiceItem(SettingsMenuItem item, int delta, LocalizationManager loc)
         {
             LastHitBoundary = false;
+            LastWrapped = false;
             switch (item.Id)
             {
                 case "language":
@@ -742,8 +743,9 @@ namespace MilkiDeliveryAccess.Core.Settings
                     var langs = loc.AvailableLanguages;
                     if (langs.Count <= 1)
                     {
+                        LastHitBoundary = true;
                         ClearLastChange();
-                        return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: false);
+                        return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: false, hitBoundary: true);
                     }
 
                     int idx = 0;
@@ -756,7 +758,13 @@ namespace MilkiDeliveryAccess.Core.Settings
                         }
                     }
 
-                    int nextIdx = ((idx + delta) % langs.Count + langs.Count) % langs.Count;
+                    if (!TryStepChoiceIndex(idx, delta, langs.Count, out int nextIdx, out bool wrapped))
+                    {
+                        LastHitBoundary = true;
+                        ClearLastChange();
+                        return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: false, hitBoundary: true);
+                    }
+
                     string nextCode = langs[nextIdx].Code;
                     if (string.Equals(nextCode, loc.CurrentLanguage, StringComparison.OrdinalIgnoreCase))
                     {
@@ -764,6 +772,7 @@ namespace MilkiDeliveryAccess.Core.Settings
                         return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: false);
                     }
 
+                    LastWrapped = wrapped;
                     loc.SetLanguage(nextCode);
                     Settings.Language = loc.CurrentLanguage;
                     string label = TextSanitizer.NormalizeForSpeech(loc.T(item.LabelKey), loc.CurrentLanguage);
@@ -775,7 +784,8 @@ namespace MilkiDeliveryAccess.Core.Settings
                         changed: true,
                         changedSettingId: item.Id,
                         changedSettingName: label,
-                        changedSettingValue: valueText);
+                        changedSettingValue: valueText,
+                        wrapped: wrapped);
                 }
 
                 case "travel_milestone_meters":
@@ -784,7 +794,13 @@ namespace MilkiDeliveryAccess.Core.Settings
                     int normalized = ModSettingsData.NormalizeTravelMilestoneMeters(Settings.TravelMilestoneMeters);
                     int idx = Array.IndexOf(opts, normalized);
                     if (idx < 0) idx = 1;
-                    int nextIdx = ((idx + delta) % opts.Length + opts.Length) % opts.Length;
+                    if (!TryStepChoiceIndex(idx, delta, opts.Length, out int nextIdx, out bool wrapped))
+                    {
+                        LastHitBoundary = true;
+                        ClearLastChange();
+                        return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: false, hitBoundary: true);
+                    }
+
                     int nextMeters = opts[nextIdx];
                     if (nextMeters == Settings.TravelMilestoneMeters)
                     {
@@ -792,6 +808,7 @@ namespace MilkiDeliveryAccess.Core.Settings
                         return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: false);
                     }
 
+                    LastWrapped = wrapped;
                     Settings.TravelMilestoneMeters = nextMeters;
                     string label = TextSanitizer.NormalizeForSpeech(loc.T(item.LabelKey), loc.CurrentLanguage);
                     string valueText = TextSanitizer.NormalizeForSpeech(GetFormattedValue(item, loc), loc.CurrentLanguage);
@@ -802,7 +819,8 @@ namespace MilkiDeliveryAccess.Core.Settings
                         changed: true,
                         changedSettingId: item.Id,
                         changedSettingName: label,
-                        changedSettingValue: valueText);
+                        changedSettingValue: valueText,
+                        wrapped: wrapped);
                 }
 
                 case "scanner_category":
@@ -818,7 +836,13 @@ namespace MilkiDeliveryAccess.Core.Settings
                         }
                     }
 
-                    int nextIdx = ((idx + delta) % cats.Count + cats.Count) % cats.Count;
+                    if (!TryStepChoiceIndex(idx, delta, cats.Count, out int nextIdx, out bool wrapped))
+                    {
+                        LastHitBoundary = true;
+                        ClearLastChange();
+                        return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: false, hitBoundary: true);
+                    }
+
                     ScannerCategory nextCat = cats[nextIdx];
                     if (nextCat == Settings.ScannerCategory)
                     {
@@ -826,6 +850,7 @@ namespace MilkiDeliveryAccess.Core.Settings
                         return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: false);
                     }
 
+                    LastWrapped = wrapped;
                     Settings.ScannerCategory = nextCat;
                     string label = TextSanitizer.NormalizeForSpeech(loc.T(item.LabelKey), loc.CurrentLanguage);
                     string valueText = TextSanitizer.NormalizeForSpeech(GetFormattedValue(item, loc), loc.CurrentLanguage);
@@ -836,13 +861,49 @@ namespace MilkiDeliveryAccess.Core.Settings
                         changed: true,
                         changedSettingId: item.Id,
                         changedSettingName: label,
-                        changedSettingValue: valueText);
+                        changedSettingValue: valueText,
+                        wrapped: wrapped);
                 }
 
                 default:
                     ClearLastChange();
                     return new SettingsActionResult(FormatItemValueAnnouncement(item, loc), changed: false);
             }
+        }
+
+        private bool TryStepChoiceIndex(int currentIndex, int delta, int count, out int nextIndex, out bool wrapped)
+        {
+            wrapped = false;
+            nextIndex = currentIndex;
+            if (count <= 1 || delta == 0)
+            {
+                return false;
+            }
+
+            int raw = currentIndex + delta;
+            if (raw < 0)
+            {
+                if (!Settings.WrapMenus)
+                {
+                    return false;
+                }
+                nextIndex = ((raw % count) + count) % count;
+                wrapped = true;
+                return true;
+            }
+            if (raw >= count)
+            {
+                if (!Settings.WrapMenus)
+                {
+                    return false;
+                }
+                nextIndex = raw % count;
+                wrapped = true;
+                return true;
+            }
+
+            nextIndex = raw;
+            return true;
         }
 
         private SettingsActionResult ActivateActionItem(SettingsMenuItem item, LocalizationManager loc)

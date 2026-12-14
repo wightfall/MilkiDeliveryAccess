@@ -184,5 +184,62 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Equal("New milk recipes", reader.Lines[2]);
             Assert.Equal("Hidden collectibles", reader.Lines[3]);
         }
+
+        [Fact]
+        public void AnnouncePositionsFalse_OmitsLineNumbersAcrossAllMovesAndDynamicToggle_InEnglishAndThai()
+        {
+            var en = CreateLoc("en");
+            var enReader = new LineReaderModel(wrapNavigation: true, announcePositions: false);
+            enReader.SetLines(new[] { "Line A", "Line B", "Line C", "Line D", "Line E", "Line F" }, "en");
+
+            var cur = enReader.Current(en);
+            Assert.Equal("Line A", cur.Announcement);
+            Assert.DoesNotContain("Line 1 of 6", cur.Announcement, System.StringComparison.OrdinalIgnoreCase);
+
+            var next = enReader.MoveNext(en);
+            Assert.Equal("Line B", next.Announcement);
+            Assert.DoesNotContain("of 6", next.Announcement, System.StringComparison.OrdinalIgnoreCase);
+
+            var last = enReader.Last(en);
+            Assert.Equal("Line F", last.Announcement);
+            Assert.DoesNotContain("of 6", last.Announcement, System.StringComparison.OrdinalIgnoreCase);
+
+            var first = enReader.First(en);
+            Assert.Equal("Line A", first.Announcement);
+            Assert.DoesNotContain("of 6", first.Announcement, System.StringComparison.OrdinalIgnoreCase);
+
+            var prevWrap = enReader.MovePrevious(en);
+            Assert.Equal("Line F", prevWrap.Announcement);
+            Assert.DoesNotContain("of 6", prevWrap.Announcement, System.StringComparison.OrdinalIgnoreCase);
+
+            // Dynamically toggle AnnouncePositions on -> off
+            enReader.AnnouncePositions = true;
+            Assert.Contains("Line 6 of 6", enReader.Current(en).Announcement);
+            enReader.AnnouncePositions = false;
+            Assert.Equal("Line F", enReader.Current(en).Announcement);
+            Assert.DoesNotContain("Line 6 of 6", enReader.Current(en).Announcement, System.StringComparison.OrdinalIgnoreCase);
+
+            // Thai: zero "บรรทัดที่" and zero stray ASCII periods
+            var th = CreateLoc("th");
+            var thReader = new LineReaderModel(wrapNavigation: true, announcePositions: false);
+            thReader.SetLines(new[] { "บรรทัดหนึ่ง", "บรรทัดสอง", "บรรทัดสาม" }, "th");
+
+            var thCur = thReader.Current(th);
+            Assert.Equal("บรรทัดหนึ่ง", thCur.Announcement);
+            Assert.DoesNotContain("บรรทัดที่", thCur.Announcement, System.StringComparison.Ordinal);
+            Assert.DoesNotContain(".", thCur.Announcement, System.StringComparison.Ordinal);
+
+            var thNext = thReader.MoveNext(th);
+            Assert.Equal("บรรทัดสอง", thNext.Announcement);
+            Assert.DoesNotContain("บรรทัดที่", thNext.Announcement, System.StringComparison.Ordinal);
+            Assert.DoesNotContain("จาก 3", thNext.Announcement, System.StringComparison.Ordinal);
+            Assert.DoesNotContain(".", thNext.Announcement, System.StringComparison.Ordinal);
+
+            // Dynamic flip in Thai
+            thReader.AnnouncePositions = true;
+            Assert.Contains("บรรทัดที่ 2 จาก 3", thReader.Current(th).Announcement);
+            thReader.AnnouncePositions = false;
+            Assert.Equal("บรรทัดสอง", thReader.Current(th).Announcement);
+        }
     }
 }

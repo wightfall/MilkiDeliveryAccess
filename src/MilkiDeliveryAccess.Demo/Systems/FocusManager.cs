@@ -36,20 +36,26 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private readonly Dictionary<int, string> _labelOverrides = new Dictionary<int, string>();
         private readonly FirstLetterNavigator _firstLetter = new FirstLetterNavigator();
         private readonly LineReaderModel _dialogueLines = new LineReaderModel();
-        private readonly LineReaderModel _letterLines = new LineReaderModel();
-        private readonly LineReaderModel _interactionLines = new LineReaderModel();
-        private readonly LineReaderModel _deliveryLines = new LineReaderModel();
-        private readonly LineReaderModel _nightLines = new LineReaderModel();
+        private readonly PopupLineAndButtonNavigator _letterNav = new PopupLineAndButtonNavigator();
+        private readonly PopupLineAndButtonNavigator _interactionNav = new PopupLineAndButtonNavigator();
+        private readonly PopupLineAndButtonNavigator _deliveryNav = new PopupLineAndButtonNavigator();
+        private readonly PopupLineAndButtonNavigator _nightNav = new PopupLineAndButtonNavigator();
 
         private GameObject? _lastSelected;
         private GameObject? _lastValidSelectable;
         private string? _lastDropdownOption;
         private GameObject? _lastAnnouncedLetterPanel;
+        private bool _interactionConfigured;
+        private bool _deliveryConfigured;
+        private bool _nightConfigured;
+        private bool _nightPassedOut;
         private bool _saveResetPendingFocus;
+        private bool _dialogueLineNavStarted;
         private int _creditsIndex;
         private int _settingsIndex;
 
         public bool SuppressNextFocusAnnouncement { get; set; }
+        public bool SuppressNextPauseHeader { get; set; }
 
         public FocusManager(
             PrismSpeechService speech,
@@ -61,42 +67,44 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _loc = loc ?? throw new ArgumentNullException(nameof(loc));
             _audio = audio ?? throw new ArgumentNullException(nameof(audio));
             _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            SyncSettings();
+        }
+
+        public void SyncSettings()
+        {
+            SyncLineReader(_dialogueLines);
+            SyncPopupNavigator(_letterNav);
+            SyncPopupNavigator(_interactionNav);
+            SyncPopupNavigator(_deliveryNav);
+            SyncPopupNavigator(_nightNav);
         }
 
         public void ClearDemoLetterState()
         {
             _lastAnnouncedLetterPanel = null;
-            _letterLines.Clear();
+            _letterNav.Clear();
         }
 
         public void SetDialogueLines(IEnumerable<string> lines)
         {
             SyncLineReader(_dialogueLines);
             _dialogueLines.SetLines(lines, _loc.CurrentLanguage);
-        }
-
-        public void SetInteractionLines(IEnumerable<string> lines)
-        {
-            SyncLineReader(_interactionLines);
-            _interactionLines.SetLines(lines, _loc.CurrentLanguage);
-        }
-
-        public void SetDeliveryLines(IEnumerable<string> lines)
-        {
-            SyncLineReader(_deliveryLines);
-            _deliveryLines.SetLines(lines, _loc.CurrentLanguage);
-        }
-
-        public void SetNightSummaryLines(IEnumerable<string> lines)
-        {
-            SyncLineReader(_nightLines);
-            _nightLines.SetLines(lines, _loc.CurrentLanguage);
+            _dialogueLineNavStarted = false;
         }
 
         private void SyncLineReader(LineReaderModel reader)
         {
             reader.WrapNavigation = _settings.WrapMenus;
             reader.AnnouncePositions = _settings.EffectiveAnnouncePositions;
+        }
+
+        private void SyncPopupNavigator(PopupLineAndButtonNavigator nav)
+        {
+            nav.SyncSettings(
+                arrowKeyLineReading: _settings.ArrowKeyLineReading,
+                wrapNavigation: _settings.WrapMenus,
+                announceRoles: _settings.EffectiveAnnounceRoles,
+                announcePositions: _settings.EffectiveAnnouncePositions);
         }
 
         private bool TryHandleLineReading(ModInput input, LineReaderModel reader)
@@ -113,7 +121,23 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             SyncLineReader(reader);
             LineReadResult res;
-            if (input.Down)
+            if (reader == _dialogueLines && !_dialogueLineNavStarted && reader.Count > 1)
+            {
+                _dialogueLineNavStarted = true;
+                if (input.Down || input.Home)
+                {
+                    res = reader.Current(_loc);
+                }
+                else if (input.Up)
+                {
+                    res = reader.MovePrevious(_loc);
+                }
+                else
+                {
+                    res = reader.Last(_loc);
+                }
+            }
+            else if (input.Down)
             {
                 res = reader.MoveNext(_loc);
             }
@@ -153,25 +177,44 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _firstLetter.Reset();
         }
 
+        public void OnLanguageChanged()
+        {
+            // Force active popup line-readers to rebuild lines in the newly selected language
+            // so pressing Up/Down after switching language via F4 never mixes old/new languages.
+            _interactionConfigured = false;
+            _deliveryConfigured = false;
+            _nightConfigured = false;
+        }
+
         public void OnSceneReset()
         {
             _lastSelected = null;
             _lastValidSelectable = null;
             _lastDropdownOption = null;
             _lastAnnouncedLetterPanel = null;
+            _interactionConfigured = false;
+            _deliveryConfigured = false;
+            _nightConfigured = false;
             _saveResetPendingFocus = false;
+            _dialogueLineNavStarted = false;
             SuppressNextFocusAnnouncement = false;
+            SuppressNextPauseHeader = false;
             _labelOverrides.Clear();
             _firstLetter.Reset();
             _dialogueLines.Clear();
-            _letterLines.Clear();
-            _interactionLines.Clear();
-            _deliveryLines.Clear();
-            _nightLines.Clear();
+            _letterNav.Clear();
+            _interactionNav.Clear();
+            _deliveryNav.Clear();
+            _nightNav.Clear();
         }
 
         public void OnScreenChanged(ScreenId screen)
         {
+            if (EventSystem.current != null)
+            {
+                EventSystem.current.sendNavigationEvents = false;
+            }
+
             // Always clear stale suppression so announcements never leak across screens
             SuppressNextFocusAnnouncement = false;
             _lastSelected = null;
@@ -179,11 +222,29 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _creditsIndex = 0;
             _settingsIndex = 0;
             _saveResetPendingFocus = false;
+            _dialogueLineNavStarted = false;
             _firstLetter.Reset();
 
             if (screen != ScreenId.DemoLetters)
             {
                 _lastAnnouncedLetterPanel = null;
+                _letterNav.Clear();
+            }
+            if (screen != ScreenId.InteractionPopup)
+            {
+                _interactionConfigured = false;
+                _interactionNav.Clear();
+            }
+            if (screen != ScreenId.DeliveryReceipt)
+            {
+                _deliveryConfigured = false;
+                _deliveryNav.Clear();
+            }
+            if (screen != ScreenId.NightSummary)
+            {
+                _nightConfigured = false;
+                _nightPassedOut = false;
+                _nightNav.Clear();
             }
 
             switch (screen)
@@ -268,10 +329,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         {
             return screen == ScreenId.MainMenu
                 || screen == ScreenId.SaveResetModal
-                || screen == ScreenId.InGamePauseSettings
-                || screen == ScreenId.InteractionPopup
-                || screen == ScreenId.DeliveryReceipt
-                || screen == ScreenId.NightSummary;
+                || screen == ScreenId.InGamePauseSettings;
         }
 
         public void HealCurrentScreenFocus(ScreenId screen)
@@ -279,6 +337,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (EventSystem.current != null)
             {
                 EventSystem.current.sendNavigationEvents = false;
+            }
+
+            if (TrySyncPopupNavigatorFocus(screen, out _, out _))
+            {
+                SuppressNextFocusAnnouncement = false;
+                return;
             }
 
             var valid = GetValidSelectablesForScreen(screen);
@@ -307,6 +371,21 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (EventSystem.current != null)
             {
                 EventSystem.current.sendNavigationEvents = false;
+            }
+
+            SyncSettings();
+
+            if (TrySyncPopupNavigatorFocus(screen, out var popupNav, out _))
+            {
+                if (announce && popupNav != null)
+                {
+                    string msg = popupNav.FormatCurrentAnnouncement(_loc);
+                    if (!string.IsNullOrEmpty(msg))
+                    {
+                        _speech.Enqueue(msg, SpeechPriority.Queued);
+                    }
+                }
+                return;
             }
 
             if (screen == ScreenId.Settings)
@@ -615,7 +694,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     if (current != null && plugin != null)
                     {
                         string content = _loc.TranslateGameText(current.Info.MainChoice.ContentText);
-                        string costs = plugin.FormatCosts(current.Info.MainChoice.CostEffects);
+                        string costs = plugin.FormatCosts(current.Info.MainChoice.CostEffects, includeOwned: true);
                         if (!string.IsNullOrEmpty(content) && !string.IsNullOrEmpty(costs))
                         {
                             return $"{content} ({costs})";
@@ -893,6 +972,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 _firstLetter.Reset();
             }
 
+            _settingsIndex = Mathf.Clamp(_settingsIndex, 0, rows.Count - 1);
             SettingsRowKind row = rows[_settingsIndex];
             switch (row)
             {
@@ -1092,7 +1172,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 SettingsRowKind.AutoClickAnimals => _loc.TranslateGameText("Auto click on animals"),
                 SettingsRowKind.BigCursor => _loc.TranslateGameText("Bigger cursor"),
                 SettingsRowKind.ResetSave => _loc.TranslateGameText("Reset Save"),
-                _ => _loc.TranslateGameText("Back")
+                _ => _loc.T("mod.ui.back")
             };
         }
 
@@ -1174,8 +1254,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     break;
                 default:
                     text = includeRoles
-                        ? $"{_loc.TranslateGameText("Back")}, {_loc.T("mod.ui.button")}"
-                        : _loc.TranslateGameText("Back");
+                        ? $"{_loc.T("mod.ui.back")}, {_loc.T("mod.ui.button")}"
+                        : _loc.T("mod.ui.back");
                     break;
             }
 
@@ -1252,7 +1332,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (backButton != null)
             {
-                list.Add((_loc.TranslateGameText("Back"), backButton));
+                list.Add((_loc.T("mod.ui.back"), backButton));
             }
 
             return list;
@@ -1346,6 +1426,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             else if (input.Confirm)
             {
                 _firstLetter.Reset();
+                _creditsIndex = Mathf.Clamp(_creditsIndex, 0, entries.Count - 1);
                 var entry = entries[_creditsIndex];
                 if (entry.ActionButton != null)
                 {
@@ -1379,6 +1460,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         private void AnnounceCreditEntry(List<(string Text, Button? ActionButton)> entries, SpeechPriority? priorityOverride = null)
         {
+            if (entries.Count == 0) return;
+            _creditsIndex = Mathf.Clamp(_creditsIndex, 0, entries.Count - 1);
             var e = entries[_creditsIndex];
             bool includeRoles = _settings.EffectiveAnnounceRoles;
             bool includePos = _settings.EffectiveAnnouncePositions;
@@ -1466,6 +1549,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
         /// <summary>
         /// Announces and focuses the active TEMP_LettersManager subpanel EXACTLY ONCE per activation.
         /// Uses Queued priority by default so startup mod.loaded and Demo welcome notice never cut each other off.
+        /// Models the screen cleanly as [read-only letter lines...] + [real interactive buttons...] with initial
+        /// focus on Button 0 so OK / Nice! / Got it! / Discord is immediately focused and announced.
         /// </summary>
         public void AnnounceAndFocusDemoLetter(bool useQueuedPriority = true)
         {
@@ -1491,7 +1576,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 string rawCollapsed = TextSanitizer.Sanitize(tmps[i].text, collapseNewlines: true);
                 if (!string.IsNullOrEmpty(rawCollapsed) && rawCollapsed != "n" && seen.Add(rawCollapsed))
                 {
-                    // Translate with newlines preserved so game_th.txt matches exact multi-line keys AND LineReaderModel gets clean lines!
+                    // Translate with newlines preserved so game_th.txt matches exact multi-line keys AND line reader gets clean lines!
                     string translated = _loc.TranslateGameText(tmps[i].text);
                     if (!string.IsNullOrWhiteSpace(translated))
                     {
@@ -1502,10 +1587,6 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
 
             var buttons = GetDemoLetterButtons(activePanel);
-            if (buttons.Count > 0)
-            {
-                SetSelectionSilent(buttons[0].gameObject);
-            }
 
             // Never lock _lastAnnouncedLetterPanel while child content is still inactive (e.g. Panel - Ending's
             // EndLetter Animator keeps child 'Letter' inactive until t=9.0s). HandleDemoLettersScreen retries once active.
@@ -1515,15 +1596,28 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
 
             _lastAnnouncedLetterPanel = activePanel;
-            SyncLineReader(_letterLines);
-            _letterLines.SetLines(readerSourceLines, _loc.CurrentLanguage, splitInlineBullets: true);
-            if (_letterLines.Count <= 1 && readerSourceLines.Count > 0)
-            {
-                _letterLines.SetText(string.Join("\n", readerSourceLines), _loc.CurrentLanguage, splitSingleLineSentences: true);
-            }
+            var buttonItems = BuildPopupButtonItems(buttons, fallbackLabel: _loc.T("installer.btn.close"));
+            SyncPopupNavigator(_letterNav);
+            _letterNav.Configure(
+                readerSourceLines,
+                buttonItems,
+                _loc.CurrentLanguage,
+                initialButtonIndex: 0,
+                splitInlineBullets: true,
+                splitSingleLineSentences: true);
+            SyncEventSystemFromNavigator(_letterNav, buttons);
 
             string announcement = _loc.JoinSentences(paragraphs.ToArray());
             _speech.Enqueue(announcement, useQueuedPriority ? SpeechPriority.Queued : SpeechPriority.Interrupt);
+            if (_letterNav.IsOnButton)
+            {
+                string buttonSpeech = _letterNav.FormatCurrentAnnouncement(_loc);
+                if (!string.IsNullOrEmpty(buttonSpeech))
+                {
+                    _speech.Enqueue(buttonSpeech, SpeechPriority.Queued);
+                }
+            }
+
             if (SceneTransitionManager.CurrentScene == SceneTransitionManager.SCENE_GAME_MAIN)
             {
                 var letterPanel = GameReflection.GetField<GameObject>(GameReflection.Letters_Letter, mgr);
@@ -1532,7 +1626,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     MilkiDeliveryAccessPlugin.Instance?.RecordGameplayMessage(BufferCategory.Dialogue, announcement);
                 }
             }
-            MilkiDeliveryAccessPlugin.LogDebug($"DemoLetter announced ('{activePanel.name}'): {announcement}");
+            MilkiDeliveryAccessPlugin.LogDebug($"DemoLetter announced ('{activePanel.name}', lines={_letterNav.TextLineCount}, buttons={_letterNav.ButtonCount}): {announcement}");
         }
 
         private List<Button> GetDemoLetterButtons(GameObject activePanel)
@@ -1570,64 +1664,44 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return;
             }
 
-            // When ArrowKeyLineReading is enabled, Up/Down/Home/End step through letter lines (or repeat single line),
-            // while Tab/Shift+Tab/Left/Right preserve full button access (e.g. Discord & Bye bye on Panel - Ending).
-            if (_settings.ArrowKeyLineReading && _letterLines.HasLines && (input.Up || input.Down || input.Home || input.End))
-            {
-                _firstLetter.Reset();
-                TryHandleLineReading(input, _letterLines);
-                return;
-            }
-
             var buttons = GetDemoLetterButtons(activePanel);
-            bool buttonNavKey = _settings.ArrowKeyLineReading
-                ? (input.Tab || input.ShiftTab || input.Left || input.Right)
-                : (input.Tab || input.ShiftTab || input.Left || input.Right || input.Up || input.Down || input.Home || input.End);
-            if (buttons.Count > 0 && buttonNavKey)
+
+            // Preserve Panel - Ending 9.0s Animator reveal guard: while Letter body & buttons are still inactive,
+            // do NOT allow accidental Enter to dismiss prematurely (Escape still skips early above).
+            if (_lastAnnouncedLetterPanel != activePanel && buttons.Count == 0)
             {
-                HandleStandardSelectableScreen(input, ToSelectables(buttons), allowCancel: false, onCancel: null);
                 return;
             }
 
-            if (input.Confirm)
-            {
-                // Do NOT accidentally dismiss Panel - Ending on an extra Enter press while its 9.0s Animator reveal
-                // is still hiding the Letter body and buttons (Escape still skips early if desired).
-                if (_lastAnnouncedLetterPanel != activePanel && buttons.Count == 0)
+            string fallbackLabel = _loc.T("installer.btn.close");
+            SyncPopupNavigator(_letterNav);
+            _letterNav.UpdateButtons(BuildPopupButtonItems(buttons, fallbackLabel), _loc.CurrentLanguage, focusFirstButtonIfNoneSelected: true);
+
+            HandlePopupNavigatorInput(
+                input,
+                _letterNav,
+                buttons,
+                onActivateButton: (btnIndex, btn) =>
                 {
-                    return;
-                }
-                _firstLetter.Reset();
-                var cur = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
-                var curBtn = cur != null ? cur.GetComponent<Button>() : null;
-                if (curBtn != null && buttons.Contains(curBtn))
-                {
-                    MilkiDeliveryAccessPlugin.LogDebug($"DemoLetter confirm button -> '{curBtn.gameObject.name}'");
-                    if (EventSystem.current != null)
+                    if (btn == null)
                     {
-                        EventSystem.current.SetSelectedGameObject(null);
+                        _audio.RunWithCueFallback(() => DismissActiveLetter(mgr), ModAudioCue.UiClose);
+                        return;
                     }
-                    bool isDiscord = HasPersistentMethod(curBtn, "OnDiscordButtonClicked") ||
-                                     curBtn.gameObject.name.IndexOf("Discord", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                    MilkiDeliveryAccessPlugin.LogDebug($"DemoLetter confirm button [{btnIndex}] -> '{btn.gameObject.name}'");
+                    ClearSelectionSilent();
+                    bool isDiscord = HasPersistentMethod(btn, "OnDiscordButtonClicked") ||
+                                     btn.gameObject.name.IndexOf("Discord", StringComparison.OrdinalIgnoreCase) >= 0;
                     if (!isDiscord)
                     {
                         ClearDemoLetterState();
                     }
                     _audio.RunWithCueFallback(
-                        () => curBtn.onClick.Invoke(),
+                        () => btn.onClick.Invoke(),
                         isDiscord ? ModAudioCue.UiActivate : ModAudioCue.UiClose);
-                }
-                else
-                {
-                    _audio.RunWithCueFallback(() => DismissActiveLetter(mgr), ModAudioCue.UiClose);
-                }
-                return;
-            }
-
-            if (buttons.Count > 0 && _settings.FirstLetterNavigation && input.HasTypedText)
-            {
-                HandleStandardSelectableScreen(input, ToSelectables(buttons), allowCancel: false, onCancel: null);
-            }
+                },
+                allowFirstLetter: true);
         }
 
         private static GameObject? GetActiveLetterSubpanel(TEMP_LettersManager mgr)
@@ -1702,32 +1776,89 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 SetSelectionSilent(buttons[0].gameObject);
             }
 
+            bool suppressHeader = SuppressNextPauseHeader;
+            SuppressNextPauseHeader = false;
+
             var saveTxt = GameReflection.GetField<TMP_Text>(GameReflection.SettingsUI_TextSaveTime, UIManager.Settings);
             string saveLine = saveTxt != null ? _loc.TranslateGameText(saveTxt.text) : string.Empty;
-            string screenName = HelpRegistry.GetScreenName(ScreenId.InGamePauseSettings, _loc);
-            string firstLabel = buttons.Count > 0 ? _loc.TranslateGameText(ExtractControlLabel(buttons[0].gameObject)) : string.Empty;
-            string msg = _loc.JoinSentences(screenName, saveLine, firstLabel);
-            _speech.Enqueue(msg, SpeechPriority.Queued);
+            string screenName = (_settings.AutoReadScreenTransitions && !suppressHeader)
+                ? HelpRegistry.GetScreenName(ScreenId.InGamePauseSettings, _loc)
+                : string.Empty;
+            string header = _loc.JoinSentences(screenName, saveLine);
+            if (!string.IsNullOrEmpty(header))
+            {
+                _speech.Enqueue(header, SpeechPriority.Queued);
+            }
+
+            if (buttons.Count > 0)
+            {
+                AnnounceGameObject(buttons[0].gameObject, 0, buttons.Count, SpeechPriority.Queued);
+            }
         }
 
         private void HandleInGamePauseScreen(ModInput input)
         {
             if (!Singleton<UIManager>.HasInstance || UIManager.Settings == null) return;
+            if (input.GamepadStart)
+            {
+                _firstLetter.Reset();
+                _audio.RunWithCueFallback(() => UIManager.CloseMainMenus(shouldCloseWoodPanel: true), ModAudioCue.UiClose);
+                return;
+            }
             var buttons = GetInGamePauseButtons();
             HandleStandardSelectableScreen(input, ToSelectables(buttons), allowCancel: false, onCancel: null);
         }
 
         // ---- InteractionUI ----
 
+        public void SetupInteractionPopup(string rawPrompt, bool announceOpen = true)
+        {
+            if (!Singleton<UIManager>.HasInstance || UIManager.Interaction == null) return;
+
+            var buttons = GetInteractionButtons();
+            var buttonItems = BuildPopupButtonItems(buttons, fallbackLabel: _loc.TranslateGameText("Continue"));
+            var promptLines = !string.IsNullOrWhiteSpace(rawPrompt)
+                ? new[] { rawPrompt }
+                : Array.Empty<string>();
+
+            SyncPopupNavigator(_interactionNav);
+            _interactionNav.Configure(
+                promptLines,
+                buttonItems,
+                _loc.CurrentLanguage,
+                initialButtonIndex: 0,
+                splitInlineBullets: false,
+                splitSingleLineSentences: false);
+            _interactionConfigured = true;
+            SyncEventSystemFromNavigator(_interactionNav, buttons);
+
+            if (announceOpen)
+            {
+                string promptSpeech = (_settings.EffectiveAnnounceGameDescriptions || buttonItems.Count == 0)
+                    ? rawPrompt
+                    : string.Empty;
+                string focusSpeech = _interactionNav.FormatCurrentAnnouncement(_loc);
+                string msg = _loc.JoinSentences(promptSpeech, focusSpeech);
+                if (!string.IsNullOrEmpty(msg))
+                {
+                    _speech.Enqueue(msg, SpeechPriority.Queued);
+                }
+            }
+        }
+
         private void EnsureInteractionFocus()
         {
             if (!Singleton<UIManager>.HasInstance || UIManager.Interaction == null) return;
-            var choiceBtn = GetInteractionChoiceUnityButton(GameReflection.InteractionUI_ChoiceButton);
-            var cancelBtn = GetInteractionChoiceUnityButton(GameReflection.InteractionUI_CancelButton);
-            var target = (choiceBtn != null && choiceBtn.interactable) ? choiceBtn : cancelBtn;
-            if (target != null)
+            if (!_interactionConfigured)
             {
-                SetSelectionSilent(target.gameObject);
+                var txt = GameReflection.GetField<TMP_Text>(GameReflection.InteractionUI_TextDialogue, UIManager.Interaction);
+                string rawPrompt = txt != null ? _loc.TranslateGameText(txt.text) : string.Empty;
+                SetupInteractionPopup(rawPrompt, announceOpen: false);
+            }
+            else
+            {
+                SyncPopupNavigator(_interactionNav);
+                SyncEventSystemFromNavigator(_interactionNav, GetInteractionButtons());
             }
         }
 
@@ -1742,85 +1873,66 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return;
             }
 
-            var list = GetInteractionSelectables();
-            if (list.Count == 0) return;
+            if (!_interactionConfigured)
+            {
+                EnsureInteractionFocus();
+            }
+
+            var buttons = GetInteractionButtons();
+            if (buttons.Count == 0 && !_interactionNav.HasContent) return;
 
             var choiceBtn = GetInteractionChoiceUnityButton(GameReflection.InteractionUI_ChoiceButton);
             var cancelBtn = GetInteractionChoiceUnityButton(GameReflection.InteractionUI_CancelButton);
-            var cur = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
-            bool hasValid = IsObjectInValidSelectables(cur, list, allowDisabled: true);
-            if (hasValid)
-            {
-                _lastValidSelectable = cur;
-            }
 
-            // When ArrowKeyLineReading is enabled, Up/Down/Home/End read prompt/choice/cancel lines,
-            // while Left/Right/Tab/Shift+Tab switch between Confirm and Cancel buttons!
-            if (_settings.ArrowKeyLineReading && _interactionLines.HasLines && (input.Up || input.Down || input.Home || input.End))
-            {
-                _firstLetter.Reset();
-                TryHandleLineReading(input, _interactionLines);
-                return;
-            }
+            SyncPopupNavigator(_interactionNav);
+            _interactionNav.UpdateButtons(
+                BuildPopupButtonItems(buttons, fallbackLabel: _loc.TranslateGameText("Continue")),
+                _loc.CurrentLanguage,
+                focusFirstButtonIfNoneSelected: true);
 
-            if (input.Home)
-            {
-                _firstLetter.Reset();
-                JumpSelection(list, 0);
-                return;
-            }
-
-            if (input.End)
-            {
-                _firstLetter.Reset();
-                JumpSelection(list, list.Count - 1);
-                return;
-            }
-
-            if (input.Up || input.Down || input.Left || input.Right || input.Tab || input.ShiftTab)
-            {
-                _firstLetter.Reset();
-                CycleSelection(list, forward: input.Down || input.Right || input.Tab);
-                return;
-            }
-
-            if (input.Confirm)
-            {
-                _firstLetter.Reset();
-                if (!hasValid)
+            HandlePopupNavigatorInput(
+                input,
+                _interactionNav,
+                buttons,
+                onActivateButton: (btnIndex, btn) =>
                 {
-                    GameObject fallback = PickDefaultSelectable(ScreenId.InteractionPopup, list);
-                    int fallbackIdx = list.FindIndex(s => s != null && s.gameObject == fallback);
-                    SetSelectionSilent(fallback);
-                    AnnounceGameObject(fallback, fallbackIdx, list.Count, SpeechPriority.Interrupt);
-                    return;
-                }
+                    if (btn == null) return;
+                    MilkiDeliveryAccessPlugin.LogDebug($"InteractionPopup activate button [{btnIndex}] -> '{btn.gameObject.name}'");
+                    if (cancelBtn != null && btn == cancelBtn)
+                    {
+                        _audio.RunWithCueFallback(() => UIManager.Interaction.OnCancelButtonClicked(), ModAudioCue.UiClose);
+                    }
+                    else if (choiceBtn != null && btn == choiceBtn)
+                    {
+                        if (choiceBtn.interactable)
+                        {
+                            _audio.RunWithCueFallback(() => UIManager.Interaction.OnMainChoiceButtonClicked(), ModAudioCue.UiActivate);
+                        }
+                        else
+                        {
+                            _speech.Enqueue(_loc.T("mod.ui.cannot_afford"), SpeechPriority.Interrupt);
+                        }
+                    }
+                    else if (btn.interactable)
+                    {
+                        _audio.RunWithCueFallback(() => btn.onClick.Invoke(), ModAudioCue.UiActivate);
+                    }
+                    else
+                    {
+                        _speech.Enqueue(_loc.T("mod.ui.cannot_afford"), SpeechPriority.Interrupt);
+                    }
+                },
+                allowFirstLetter: true);
+        }
 
-                if (cancelBtn != null && cur == cancelBtn.gameObject)
-                {
-                    _audio.RunWithCueFallback(() => UIManager.Interaction.OnCancelButtonClicked(), ModAudioCue.UiClose);
-                }
-                else if (choiceBtn != null && choiceBtn.interactable)
-                {
-                    _audio.RunWithCueFallback(() => UIManager.Interaction.OnMainChoiceButtonClicked(), ModAudioCue.UiActivate);
-                }
-                else
-                {
-                    _speech.Enqueue(_loc.T("mod.ui.cannot_afford"), SpeechPriority.Interrupt);
-                }
-                return;
-            }
-
-            if (TryHandleSelectableFirstLetter(input, list, cur))
-            {
-                return;
-            }
-
-            // Passively heal null/stale selection on idle frames without spamming speech
-            if (!hasValid && EventSystem.current != null)
-            {
-                SetSelectionSilent(PickDefaultSelectable(ScreenId.InteractionPopup, list));
-            }
+        private List<Button> GetInteractionButtons()
+        {
+            var list = new List<Button>(2);
+            var choiceBtn = GetInteractionChoiceUnityButton(GameReflection.InteractionUI_ChoiceButton);
+            var cancelBtn = GetInteractionChoiceUnityButton(GameReflection.InteractionUI_CancelButton);
+            if (choiceBtn != null && choiceBtn.gameObject.activeInHierarchy) list.Add(choiceBtn);
+            if (cancelBtn != null && cancelBtn.gameObject.activeInHierarchy) list.Add(cancelBtn);
+            return list;
         }
 
         private static Button? GetInteractionChoiceUnityButton(System.Reflection.FieldInfo? field)
@@ -1833,63 +1945,493 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         // ---- DeliveryUI ----
 
+        public void SetupDeliveryReceipt(IEnumerable<string> lines, string summaryAnnouncement, bool announceOpen = true)
+        {
+            if (!Singleton<UIManager>.HasInstance || UIManager.Delivery == null) return;
+
+            var buttons = GetDeliveryButtons();
+            string fallbackLabel = _loc.T("installer.btn.close");
+            var buttonItems = buttons.Count > 0
+                ? BuildPopupButtonItems(buttons, fallbackLabel)
+                : new List<PopupButtonItem> { new PopupButtonItem(fallbackLabel, isInteractable: true) };
+
+            SyncPopupNavigator(_deliveryNav);
+            _deliveryNav.Configure(lines, buttonItems, _loc.CurrentLanguage, initialButtonIndex: 0);
+            _deliveryConfigured = true;
+            SyncEventSystemFromNavigator(_deliveryNav, buttons);
+
+            if (announceOpen)
+            {
+                if (!string.IsNullOrEmpty(summaryAnnouncement))
+                {
+                    _speech.Enqueue(summaryAnnouncement, SpeechPriority.Queued);
+                }
+                string btnSpeech = _deliveryNav.FormatCurrentAnnouncement(_loc);
+                if (!string.IsNullOrEmpty(btnSpeech))
+                {
+                    _speech.Enqueue(btnSpeech, SpeechPriority.Queued);
+                }
+            }
+        }
+
+        private List<Button> GetDeliveryButtons()
+        {
+            if (!Singleton<UIManager>.HasInstance || UIManager.Delivery == null)
+            {
+                return new List<Button>();
+            }
+            return GetActiveButtons(UIManager.Delivery.gameObject);
+        }
+
         private void EnsureDeliveryFocus()
         {
             if (!Singleton<UIManager>.HasInstance || UIManager.Delivery == null) return;
-            var buttons = GetActiveButtons(UIManager.Delivery.gameObject);
-            if (buttons.Count > 0)
+            var buttons = GetDeliveryButtons();
+            if (!_deliveryConfigured)
             {
-                SetSelectionSilent(buttons[0].gameObject);
+                string fallbackLabel = _loc.T("installer.btn.close");
+                var buttonItems = buttons.Count > 0
+                    ? BuildPopupButtonItems(buttons, fallbackLabel)
+                    : new List<PopupButtonItem> { new PopupButtonItem(fallbackLabel, isInteractable: true) };
+                var info = GameReflection.GetField<DeliveryInfo>(GameReflection.DeliveryUI_DeliveryInfo, UIManager.Delivery);
+                IEnumerable<string> lines = (info.MilkCount > 0 || info.Money > 0)
+                    ? new[]
+                    {
+                        _loc.T("mod.line.delivery_header"),
+                        _loc.T("mod.line.delivery_bottles", info.MilkCount, info.PricePerBottle),
+                        _loc.T("mod.line.delivery_total", info.Money)
+                    }
+                    : Array.Empty<string>();
+                SyncPopupNavigator(_deliveryNav);
+                _deliveryNav.Configure(lines, buttonItems, _loc.CurrentLanguage, initialButtonIndex: 0);
+                _deliveryConfigured = true;
             }
+            else
+            {
+                SyncPopupNavigator(_deliveryNav);
+            }
+            SyncEventSystemFromNavigator(_deliveryNav, buttons);
         }
 
         private void HandleDeliveryScreen(ModInput input)
         {
             if (!Singleton<UIManager>.HasInstance || UIManager.Delivery == null) return;
-            if (TryHandleLineReading(input, _deliveryLines)) return;
-            if (input.Confirm || input.Cancel)
+
+            if (input.Cancel)
             {
+                _firstLetter.Reset();
                 _audio.RunWithCueFallback(() => UIManager.Delivery.OnQuitButtonClicked(), ModAudioCue.UiClose);
+                return;
             }
+
+            if (!_deliveryConfigured)
+            {
+                EnsureDeliveryFocus();
+            }
+
+            var buttons = GetDeliveryButtons();
+            string fallbackLabel = _loc.T("installer.btn.close");
+            var buttonItems = buttons.Count > 0
+                ? BuildPopupButtonItems(buttons, fallbackLabel)
+                : new List<PopupButtonItem> { new PopupButtonItem(fallbackLabel, isInteractable: true) };
+
+            SyncPopupNavigator(_deliveryNav);
+            _deliveryNav.UpdateButtons(buttonItems, _loc.CurrentLanguage, focusFirstButtonIfNoneSelected: true);
+
+            HandlePopupNavigatorInput(
+                input,
+                _deliveryNav,
+                buttons,
+                onActivateButton: (_, _) =>
+                {
+                    _audio.RunWithCueFallback(() => UIManager.Delivery.OnQuitButtonClicked(), ModAudioCue.UiClose);
+                },
+                allowFirstLetter: true);
         }
 
         // ---- NightPanel ----
 
-        private void EnsureNightPanelFocus()
+        public void SetupNightSummary(IEnumerable<string> lines, string summaryAnnouncement, bool announceOpen = true, bool isPassedOut = false)
         {
+            _nightPassedOut = isPassedOut;
+            var buttons = GetNightSummaryButtons();
+            string fallbackLabel = _loc.TranslateGameText("Sleep until tomorrow.");
+            var buttonItems = buttons.Count > 0
+                ? BuildPopupButtonItems(buttons, fallbackLabel)
+                : new List<PopupButtonItem> { new PopupButtonItem(fallbackLabel, isInteractable: true) };
+
+            SyncPopupNavigator(_nightNav);
+            _nightNav.Configure(lines, buttonItems, _loc.CurrentLanguage, initialButtonIndex: 0);
+            _nightConfigured = true;
+            SyncEventSystemFromNavigator(_nightNav, buttons);
+
+            if (announceOpen)
+            {
+                if (!string.IsNullOrEmpty(summaryAnnouncement))
+                {
+                    _speech.Enqueue(summaryAnnouncement, SpeechPriority.Queued);
+                }
+                string btnSpeech = _nightNav.FormatCurrentAnnouncement(_loc);
+                if (!string.IsNullOrEmpty(btnSpeech))
+                {
+                    _speech.Enqueue(btnSpeech, SpeechPriority.Queued);
+                }
+            }
+        }
+
+        private List<Button> GetNightSummaryButtons()
+        {
+            var result = new List<Button>(1);
             var dn = GameReflection.GetSingleton<DayNightManager>();
-            if (dn == null) return;
+            if (dn == null) return result;
             var panel = GameReflection.GetField<NightPanel>(GameReflection.DayNight_Panel, dn);
-            if (panel == null) return;
+            if (panel == null) return result;
             var farmBtn = GameReflection.GetField<GameObject>(GameReflection.NightPanel_SleepFarmBtn, panel);
             var tentBtn = GameReflection.GetField<GameObject>(GameReflection.NightPanel_SleepTentBtn, panel);
             GameObject? active = (farmBtn != null && farmBtn.activeSelf) ? farmBtn : tentBtn;
             if (active != null)
             {
                 var b = active.GetComponentInChildren<Button>();
-                var target = b != null ? b.gameObject : active;
-                SetSelectionSilent(target);
+                if (b != null && b.gameObject.activeInHierarchy)
+                {
+                    result.Add(b);
+                }
             }
+            return result;
+        }
+
+        private void EnsureNightPanelFocus()
+        {
+            var buttons = GetNightSummaryButtons();
+            if (!_nightConfigured)
+            {
+                string fallbackLabel = _loc.TranslateGameText("Sleep until tomorrow.");
+                var buttonItems = buttons.Count > 0
+                    ? BuildPopupButtonItems(buttons, fallbackLabel)
+                    : new List<PopupButtonItem> { new PopupButtonItem(fallbackLabel, isInteractable: true) };
+                var lines = new List<string>(7);
+                if (Singleton<PlayerData>.HasInstance)
+                {
+                    string dist = _loc.T("pattern.meters", PlayerData.DailyDistance);
+                    if (_nightPassedOut)
+                    {
+                        lines.Add(_loc.T("mod.night.passed_out"));
+                    }
+                    lines.Add(_loc.T("pattern.day", PlayerData.Day));
+                    lines.Add(_loc.T("mod.line.night_milk", PlayerData.DailyMilk));
+                    if (PlayerData.DailyMilk > 0)
+                    {
+                        lines.Add(_loc.T("mod.line.night_price", PlayerData.DailyMoney / PlayerData.DailyMilk));
+                    }
+                    lines.Add(_loc.T("mod.line.night_earned", PlayerData.DailyMoney));
+                    lines.Add(_loc.T("mod.line.night_total", PlayerData.Money));
+                    lines.Add(_loc.T("mod.line.night_distance", dist));
+                    var plugin = MilkiDeliveryAccessPlugin.Instance;
+                    if (plugin != null)
+                    {
+                        string cowLine = Patches.DialogueAndPopupPatches.BuildNightCowHappinessLine(plugin);
+                        if (!string.IsNullOrEmpty(cowLine))
+                        {
+                            lines.Add(cowLine);
+                        }
+                    }
+                }
+                SyncPopupNavigator(_nightNav);
+                _nightNav.Configure(lines, buttonItems, _loc.CurrentLanguage, initialButtonIndex: 0);
+                _nightConfigured = true;
+            }
+            else
+            {
+                SyncPopupNavigator(_nightNav);
+            }
+            SyncEventSystemFromNavigator(_nightNav, buttons);
         }
 
         private void HandleNightSummaryScreen(ModInput input)
         {
-            if (TryHandleLineReading(input, _nightLines)) return;
-            if (!input.Confirm) return;
             var dn = GameReflection.GetSingleton<DayNightManager>();
             if (dn == null) return;
             var panel = GameReflection.GetField<NightPanel>(GameReflection.DayNight_Panel, dn);
             if (panel == null) return;
 
-            var farmBtn = GameReflection.GetField<GameObject>(GameReflection.NightPanel_SleepFarmBtn, panel);
-            var tentBtn = GameReflection.GetField<GameObject>(GameReflection.NightPanel_SleepTentBtn, panel);
-            if (tentBtn != null && tentBtn.activeSelf)
+            if (!_nightConfigured)
             {
-                _audio.RunWithCueFallback(() => panel.OnSleepTentButtonClicked(), ModAudioCue.UiActivate);
+                EnsureNightPanelFocus();
             }
-            else if (farmBtn != null && farmBtn.activeSelf)
+
+            var buttons = GetNightSummaryButtons();
+            string fallbackLabel = _loc.TranslateGameText("Sleep until tomorrow.");
+            var buttonItems = buttons.Count > 0
+                ? BuildPopupButtonItems(buttons, fallbackLabel)
+                : new List<PopupButtonItem> { new PopupButtonItem(fallbackLabel, isInteractable: true) };
+
+            SyncPopupNavigator(_nightNav);
+            _nightNav.UpdateButtons(buttonItems, _loc.CurrentLanguage, focusFirstButtonIfNoneSelected: true);
+
+            HandlePopupNavigatorInput(
+                input,
+                _nightNav,
+                buttons,
+                onActivateButton: (_, _) =>
+                {
+                    var farmBtn = GameReflection.GetField<GameObject>(GameReflection.NightPanel_SleepFarmBtn, panel);
+                    var tentBtn = GameReflection.GetField<GameObject>(GameReflection.NightPanel_SleepTentBtn, panel);
+                    if (tentBtn != null && tentBtn.activeSelf)
+                    {
+                        _audio.RunWithCueFallback(() => panel.OnSleepTentButtonClicked(), ModAudioCue.UiActivate);
+                    }
+                    else if (farmBtn != null && farmBtn.activeSelf)
+                    {
+                        _audio.RunWithCueFallback(() => panel.OnSleepFarmButtonClicked(), ModAudioCue.UiActivate);
+                    }
+                },
+                allowFirstLetter: true);
+        }
+
+        // ---- Shared Button-Safe Popup Navigation Helpers ----
+
+        private bool TrySyncPopupNavigatorFocus(
+            ScreenId screen,
+            out PopupLineAndButtonNavigator? nav,
+            out List<Button> liveButtons)
+        {
+            nav = null;
+            liveButtons = new List<Button>();
+
+            switch (screen)
             {
-                _audio.RunWithCueFallback(() => panel.OnSleepFarmButtonClicked(), ModAudioCue.UiActivate);
+                case ScreenId.DemoLetters:
+                {
+                    var mgr = GameReflection.GetSingleton<TEMP_LettersManager>();
+                    var panel = (mgr != null && TEMP_LettersManager.IsActive) ? GetActiveLetterSubpanel(mgr) : null;
+                    if (panel != null)
+                    {
+                        liveButtons = GetDemoLetterButtons(panel);
+                    }
+                    nav = _letterNav;
+                    break;
+                }
+                case ScreenId.InteractionPopup:
+                    liveButtons = GetInteractionButtons();
+                    nav = _interactionNav;
+                    break;
+                case ScreenId.DeliveryReceipt:
+                    liveButtons = GetDeliveryButtons();
+                    nav = _deliveryNav;
+                    break;
+                case ScreenId.NightSummary:
+                    liveButtons = GetNightSummaryButtons();
+                    nav = _nightNav;
+                    break;
+                default:
+                    return false;
+            }
+
+            SyncPopupNavigator(nav);
+            SyncEventSystemFromNavigator(nav, liveButtons);
+            return true;
+        }
+
+        private List<PopupButtonItem> BuildPopupButtonItems(List<Button> buttons, string fallbackLabel)
+        {
+            var items = new List<PopupButtonItem>(buttons.Count);
+            for (int i = 0; i < buttons.Count; i++)
+            {
+                var btn = buttons[i];
+                string label = ExtractButtonLabelOrFallback(btn.gameObject, fallbackLabel);
+                items.Add(new PopupButtonItem(label, btn.interactable));
+            }
+            return items;
+        }
+
+        private string ExtractButtonLabelOrFallback(GameObject go, string fallbackLabel)
+        {
+            if (go == null) return fallbackLabel;
+
+            if (_labelOverrides.TryGetValue(go.GetInstanceID(), out string? forced) && !string.IsNullOrEmpty(forced))
+            {
+                return _loc.TranslateGameText(forced!);
+            }
+
+            if (Singleton<UIManager>.HasInstance && UIManager.Interaction != null && UIManager.Interaction.State == EMenuState.Opened)
+            {
+                var mainBtn = GetInteractionChoiceUnityButton(GameReflection.InteractionUI_ChoiceButton);
+                if (mainBtn != null && mainBtn.gameObject == go)
+                {
+                    string formatted = ExtractControlLabel(go);
+                    if (!string.IsNullOrEmpty(formatted) && !string.Equals(formatted, go.name, StringComparison.Ordinal))
+                    {
+                        return formatted;
+                    }
+                }
+            }
+
+            var tmps = go.GetComponentsInChildren<TMP_Text>(includeInactive: false);
+            var parts = new List<string>();
+            for (int i = 0; i < tmps.Length; i++)
+            {
+                string cleaned = TextSanitizer.Sanitize(tmps[i].text, collapseNewlines: true);
+                if (!string.IsNullOrEmpty(cleaned) && cleaned != "n" && !parts.Contains(cleaned))
+                {
+                    parts.Add(cleaned);
+                }
+            }
+            if (parts.Count > 0)
+            {
+                return _loc.TranslateGameText(string.Join(" ", parts));
+            }
+
+            var txts = go.GetComponentsInChildren<Text>(includeInactive: false);
+            for (int i = 0; i < txts.Length; i++)
+            {
+                string cleaned = TextSanitizer.Sanitize(txts[i].text, collapseNewlines: true);
+                if (!string.IsNullOrEmpty(cleaned))
+                {
+                    return _loc.TranslateGameText(cleaned);
+                }
+            }
+
+            return !string.IsNullOrEmpty(fallbackLabel) ? fallbackLabel : go.name;
+        }
+
+        private void SyncEventSystemFromNavigator(PopupLineAndButtonNavigator nav, List<Button> liveButtons)
+        {
+            if (nav.IsOnButton && nav.FocusedButtonIndex >= 0 && nav.FocusedButtonIndex < liveButtons.Count)
+            {
+                var target = liveButtons[nav.FocusedButtonIndex];
+                if (target != null && target.gameObject.activeInHierarchy)
+                {
+                    SetSelectionSilent(target.gameObject);
+                    return;
+                }
+            }
+
+            ClearSelectionSilent();
+        }
+
+        private void HandlePopupNavigatorInput(
+            ModInput input,
+            PopupLineAndButtonNavigator nav,
+            List<Button> liveButtons,
+            Action<int, Button?> onActivateButton,
+            bool allowFirstLetter)
+        {
+            if (!nav.HasVisibleItems)
+            {
+                return;
+            }
+
+            if (input.Home || input.End || input.Up || input.Down)
+            {
+                _firstLetter.Reset();
+                PopupNavResult res = input.Home ? nav.First(_loc)
+                    : input.End ? nav.Last(_loc)
+                    : input.Up ? nav.MovePrevious(_loc)
+                    : nav.MoveNext(_loc);
+                SyncEventSystemFromNavigator(nav, liveButtons);
+                EmitPopupNavResult(res);
+                return;
+            }
+
+            if (input.Tab || input.Right || input.ShiftTab || input.Left)
+            {
+                _firstLetter.Reset();
+                PopupNavResult res = (input.Tab || input.Right)
+                    ? nav.CycleNextButton(_loc)
+                    : nav.CyclePreviousButton(_loc);
+                SyncEventSystemFromNavigator(nav, liveButtons);
+                EmitPopupNavResult(res);
+                return;
+            }
+
+            if (input.Confirm)
+            {
+                _firstLetter.Reset();
+                PopupActivateResult act = nav.Activate(_loc);
+                switch (act.Kind)
+                {
+                    case PopupActivateKind.RepeatLine:
+                        if (act.HasSpeech)
+                        {
+                            _speech.Enqueue(act.Announcement, NavPriority(), langCode: null, allowDuplicate: true);
+                        }
+                        break;
+                    case PopupActivateKind.ButtonDisabled:
+                        if (act.HasSpeech)
+                        {
+                            _speech.Enqueue(act.Announcement, SpeechPriority.Interrupt);
+                        }
+                        break;
+                    case PopupActivateKind.ActivateButton:
+                    {
+                        Button? target = (act.ButtonIndex >= 0 && act.ButtonIndex < liveButtons.Count)
+                            ? liveButtons[act.ButtonIndex]
+                            : null;
+                        onActivateButton(act.ButtonIndex, target);
+                        break;
+                    }
+                }
+                return;
+            }
+
+            if (allowFirstLetter && _settings.FirstLetterNavigation && input.HasTypedText && nav.ButtonCount > 0)
+            {
+                var labels = new List<string>(nav.ButtonCount);
+                for (int i = 0; i < nav.ButtonCount; i++)
+                {
+                    labels.Add(nav.Buttons[i].Label);
+                }
+
+                int curIdx = nav.IsOnButton ? nav.FocusedButtonIndex : -1;
+                if (FirstLetterHelper.TryHandle(_firstLetter, input, labels, curIdx, _settings, _loc, _audio, _speech, out int matched))
+                {
+                    nav.SelectButton(matched);
+                    SyncEventSystemFromNavigator(nav, liveButtons);
+                    string msg = nav.FormatCurrentAnnouncement(_loc);
+                    if (!string.IsNullOrEmpty(msg))
+                    {
+                        _speech.Enqueue(msg, NavPriority());
+                    }
+                }
+                return;
+            }
+
+            // Passively keep EventSystem selection synced on idle frames without speaking
+            if (EventSystem.current != null)
+            {
+                EventSystem.current.sendNavigationEvents = false;
+                if (nav.IsOnButton && nav.FocusedButtonIndex >= 0 && nav.FocusedButtonIndex < liveButtons.Count)
+                {
+                    var expected = liveButtons[nav.FocusedButtonIndex]?.gameObject;
+                    if (expected != null && expected.activeInHierarchy && EventSystem.current.currentSelectedGameObject != expected)
+                    {
+                        SetSelectionSilent(expected);
+                    }
+                }
+                else if (!nav.IsOnButton && EventSystem.current.currentSelectedGameObject != null)
+                {
+                    ClearSelectionSilent();
+                }
+            }
+        }
+
+        private void EmitPopupNavResult(PopupNavResult res)
+        {
+            if (res.Wrapped)
+            {
+                _audio.PlayModCue(ModAudioCue.UiWrap);
+            }
+            else if (res.HitBoundary)
+            {
+                _audio.PlayModCue(ModAudioCue.UiBoundary);
+                return;
+            }
+
+            if (res.HasSpeech)
+            {
+                _speech.Enqueue(res.Announcement, NavPriority(), langCode: null, allowDuplicate: res.Repeated);
+                MilkiDeliveryAccessPlugin.LogDebug(
+                    $"PopupNav (item={res.ItemIndex + 1}/{res.TotalCount}, isBtn={res.IsOnButton}, btn={res.ButtonIndex}, line={res.TextLineIndex}, repeat={res.Repeated}): {res.Announcement}");
             }
         }
 
@@ -2076,6 +2618,22 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 }
             }
             return false;
+        }
+
+        private void ClearSelectionSilent()
+        {
+            SuppressNextFocusAnnouncement = true;
+            if (EventSystem.current != null)
+            {
+                EventSystem.current.sendNavigationEvents = false;
+                if (EventSystem.current.currentSelectedGameObject != null)
+                {
+                    EventSystem.current.SetSelectedGameObject(null);
+                }
+            }
+            SyncGameDefaultSelected(null);
+            _lastSelected = null;
+            SuppressNextFocusAnnouncement = false;
         }
 
         private void SetSelectionSilent(GameObject target)

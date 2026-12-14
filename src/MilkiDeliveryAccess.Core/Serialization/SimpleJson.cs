@@ -41,7 +41,9 @@ namespace MilkiDeliveryAccess.Core.Serialization
             var result = new Dictionary<string, string>(obj.Count, StringComparer.Ordinal);
             foreach (var kvp in obj)
             {
-                result[kvp.Key] = kvp.Value?.ToString() ?? string.Empty;
+                result[kvp.Key] = kvp.Value != null
+                    ? Convert.ToString(kvp.Value, CultureInfo.InvariantCulture) ?? string.Empty
+                    : string.Empty;
             }
             return result;
         }
@@ -489,7 +491,8 @@ namespace MilkiDeliveryAccess.Core.Serialization
                 {
                     return l;
                 }
-                if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double d))
+                if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) &&
+                    !double.IsNaN(d) && !double.IsInfinity(d))
                 {
                     return d;
                 }

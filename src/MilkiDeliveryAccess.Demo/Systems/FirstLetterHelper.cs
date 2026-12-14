@@ -18,6 +18,35 @@ namespace MilkiDeliveryAccess.Demo.Systems
     /// </summary>
     internal static class FirstLetterHelper
     {
+        internal static List<(string Query, bool CycleFromNext)> CollectSearchSteps(
+            FirstLetterNavigator nav,
+            ModInput input)
+        {
+            var steps = new List<(string Query, bool CycleFromNext)>();
+            var chars = input.TypedChars;
+            for (int i = 0; i < chars.Count; i++)
+            {
+                if (!nav.TryProcessCharacter(chars[i], out string query, out bool cycleFromNext))
+                {
+                    continue;
+                }
+
+                // When multiple characters arrive in the same frame and extend the current prefix
+                // (e.g. "ba" or "bz" via fast typing or queue_text), replace the intermediate prefix
+                // step so focus only moves on the final prefix and never silently shifts on a prefix miss.
+                if (!cycleFromNext && steps.Count > 0)
+                {
+                    steps[steps.Count - 1] = (query, false);
+                }
+                else
+                {
+                    steps.Add((query, cycleFromNext));
+                }
+            }
+
+            return steps;
+        }
+
         internal static bool TryHandle(
             FirstLetterNavigator nav,
             ModInput input,
@@ -35,33 +64,31 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return false;
             }
 
-            int workingIndex = currentIndex;
-            bool hadNavigableChar = false;
-            FirstLetterMatchResult last = default;
-            var chars = input.TypedChars;
-            for (int i = 0; i < chars.Count; i++)
+            var steps = CollectSearchSteps(nav, input);
+            if (steps.Count == 0)
             {
-                if (!nav.TryProcessCharacter(chars[i], out string query, out bool cycleFromNext))
-                {
-                    continue;
-                }
+                return false;
+            }
 
-                hadNavigableChar = true;
-                last = FirstLetterNavigator.FindMatch(labels, workingIndex, query, cycleFromNext, settings.WrapMenus);
+            int workingIndex = currentIndex;
+            bool anyWrapped = false;
+            FirstLetterMatchResult last = default;
+            for (int i = 0; i < steps.Count; i++)
+            {
+                last = FirstLetterNavigator.FindMatch(labels, workingIndex, steps[i].Query, steps[i].CycleFromNext, settings.WrapMenus);
+                if (last.Wrapped)
+                {
+                    anyWrapped = true;
+                }
                 if (last.Matched)
                 {
                     workingIndex = last.Index;
                 }
             }
 
-            if (!hadNavigableChar)
-            {
-                return false;
-            }
-
             if (last.Matched)
             {
-                if (last.Wrapped)
+                if (anyWrapped || last.Wrapped)
                 {
                     audio.PlayModCue(ModAudioCue.UiWrap);
                 }

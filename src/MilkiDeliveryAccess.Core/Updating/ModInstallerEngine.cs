@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using MilkiDeliveryAccess.Core.Edition;
 using MilkiDeliveryAccess.Core.Serialization;
@@ -75,8 +77,156 @@ namespace MilkiDeliveryAccess.Core.Updating
         {
             "winhttp.dll",
             "doorstop_config.ini",
-            ".doorstop_version"
+            ".doorstop_version",
+            "changelog.txt"
         };
+
+        private static readonly string[] ModRuntimeConfigFiles =
+        {
+            @"BepInEx\config\com.milkideliveryaccess.demo.cfg",
+            @"BepInEx\config\com.milkideliveryaccess.full.cfg",
+            @"BepInEx\config\BepInEx.cfg.recommended"
+        };
+
+        /// <summary>
+        /// Checks whether <c>MilkiDelivery.exe</c> is currently running (scoped to <paramref name="gameDir"/> when provided).
+        /// </summary>
+        public static bool IsGameRunning(string? gameDir = null)
+        {
+            string? expectedExe = null;
+            bool isTempFixture = false;
+            if (!string.IsNullOrWhiteSpace(gameDir))
+            {
+                try
+                {
+                    string fullDir = Path.GetFullPath(gameDir!).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    expectedExe = Path.Combine(fullDir, EditionMetadata.Demo.ExecutableName);
+                    string tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    isTempFixture = (fullDir + Path.DirectorySeparatorChar).StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase);
+                }
+                catch
+                {
+                    expectedExe = null;
+                }
+            }
+
+            Process[] procs;
+            try
+            {
+                procs = Process.GetProcessesByName("MilkiDelivery");
+            }
+            catch
+            {
+                return false;
+            }
+
+            bool found = false;
+            for (int i = 0; i < procs.Length; i++)
+            {
+                using (procs[i])
+                {
+                    if (found) continue;
+                    if (string.IsNullOrEmpty(expectedExe))
+                    {
+                        found = true;
+                        continue;
+                    }
+
+                    try
+                    {
+                        string? procPath = procs[i].MainModule?.FileName;
+                        if (!string.IsNullOrEmpty(procPath) &&
+                            string.Equals(Path.GetFullPath(procPath!), expectedExe, StringComparison.OrdinalIgnoreCase))
+                        {
+                            found = true;
+                        }
+                    }
+                    catch
+                    {
+                        // Cannot inspect elevated process path: assume running unless operating on an isolated temp test fixture.
+                        if (!isTempFixture)
+                        {
+                            found = true;
+                        }
+                    }
+                }
+            }
+
+            return found;
+        }
+
+        /// <summary>
+        /// Parses a <c>SHA256SUMS.txt</c> file (<c>&lt;64-hex&gt;  &lt;filename&gt;</c>) and returns the expected SHA-256 hex digest for <paramref name="assetFileName"/>.
+        /// </summary>
+        public static string? ParseExpectedSha256(string? checksumsContent, string? assetFileName)
+        {
+            if (string.IsNullOrWhiteSpace(checksumsContent) || string.IsNullOrWhiteSpace(assetFileName))
+            {
+                return null;
+            }
+
+            string targetName = Path.GetFileName(assetFileName!.Trim());
+            string[] lines = checksumsContent!.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                if (line.Length < 66 || line.StartsWith("#", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                int spaceIdx = line.IndexOfAny(new[] { ' ', '\t' });
+                if (spaceIdx != 64)
+                {
+                    continue;
+                }
+
+                string hex = line.Substring(0, 64);
+                bool validHex = true;
+                for (int h = 0; h < 64; h++)
+                {
+                    char c = hex[h];
+                    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+                    {
+                        validHex = false;
+                        break;
+                    }
+                }
+                if (!validHex) continue;
+
+                string filePart = line.Substring(spaceIdx).Trim().TrimStart('*');
+                string candidateName = Path.GetFileName(filePart);
+                if (string.Equals(candidateName, targetName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return hex.ToLowerInvariant();
+                }
+            }
+
+            return null;
+        }
+
+        public static string ComputeFileSha256Hex(string filePath)
+        {
+            using var sha = SHA256.Create();
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            byte[] hash = sha.ComputeHash(fs);
+            var sb = new StringBuilder(hash.Length * 2);
+            for (int i = 0; i < hash.Length; i++)
+            {
+                sb.Append(hash[i].ToString("x2"));
+            }
+            return sb.ToString();
+        }
+
+        public static bool VerifyFileSha256(string filePath, string expectedHex)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath) || string.IsNullOrWhiteSpace(expectedHex))
+            {
+                return false;
+            }
+            string actual = ComputeFileSha256Hex(filePath);
+            return string.Equals(actual, expectedHex.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
 
         public static InstallManifest? ReadInstallManifest(string gameDir)
         {
@@ -152,26 +302,32 @@ namespace MilkiDeliveryAccess.Core.Updating
 
                 using (var archive = ZipFile.OpenRead(zipPath))
                 {
-                    int totalEntries = archive.Entries.Count;
-                    int processed = 0;
-
+                    // Pass 1 (read-only): validate ALL entries for Zip Slip before mutating gameDir.
+                    var validatedEntries = new List<(ZipArchiveEntry Entry, string CanonicalRelative, string DestinationPath)>(archive.Entries.Count);
                     foreach (var entry in archive.Entries)
                     {
-                        processed++;
-                        // Skip directory entries
                         if (string.IsNullOrEmpty(entry.Name))
                         {
                             continue;
                         }
 
-                        string relativePath = entry.FullName.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
-                        string destinationPath = Path.GetFullPath(Path.Combine(gameDir, relativePath));
+                        string rawRelative = entry.FullName.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
+                        string destinationPath = Path.GetFullPath(Path.Combine(gameDir, rawRelative));
 
-                        // Guard against Zip Slip path traversal
                         if (!destinationPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
                         {
                             return InstallOperationResult.Fail($"Unsafe archive path detected: {entry.FullName}");
                         }
+
+                        string canonicalRelative = destinationPath.Substring(normalizedRoot.Length);
+                        validatedEntries.Add((entry, canonicalRelative, destinationPath));
+                    }
+
+                    // Pass 2: extract validated entries.
+                    int totalEntries = validatedEntries.Count;
+                    for (int i = 0; i < totalEntries; i++)
+                    {
+                        var (entry, relativePath, destinationPath) = validatedEntries[i];
 
                         // Preserve user config files on update/repair if requested
                         if (preserveExistingConfig &&
@@ -191,7 +347,7 @@ namespace MilkiDeliveryAccess.Core.Updating
                         entry.ExtractToFile(destinationPath, overwrite: true);
                         writtenRelativePaths.Add(relativePath);
 
-                        int pct = 10 + (int)((processed / (double)Math.Max(1, totalEntries)) * 75.0);
+                        int pct = 10 + (int)(((i + 1) / (double)Math.Max(1, totalEntries)) * 75.0);
                         progress?.Report(new InstallProgress(pct, "installer.stage.extracting", relativePath));
                     }
                 }
@@ -202,7 +358,7 @@ namespace MilkiDeliveryAccess.Core.Updating
                     var newSet = new HashSet<string>(writtenRelativePaths, StringComparer.OrdinalIgnoreCase);
                     foreach (string oldRel in previousManifest.InstalledFiles)
                     {
-                        if (!oldRel.StartsWith(PluginRelativeFolder, StringComparison.OrdinalIgnoreCase))
+                        if (!IsInsidePluginFolder(oldRel))
                         {
                             continue;
                         }
@@ -260,11 +416,14 @@ namespace MilkiDeliveryAccess.Core.Updating
                 {
                     foreach (string relPath in manifest.InstalledFiles)
                     {
-                        if (!removeBepInEx && !relPath.StartsWith(PluginRelativeFolder, StringComparison.OrdinalIgnoreCase))
+                        bool isPluginFile = IsInsidePluginFolder(relPath);
+                        bool isConfigFile = IsUserConfigPath(relPath);
+
+                        if (!removeBepInEx && !isPluginFile && !(removeUserConfig && isConfigFile))
                         {
                             continue;
                         }
-                        if (!removeUserConfig && IsUserConfigPath(relPath))
+                        if (!removeUserConfig && isConfigFile)
                         {
                             continue;
                         }
@@ -273,6 +432,20 @@ namespace MilkiDeliveryAccess.Core.Updating
                         if (fullPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(fullPath))
                         {
                             File.Delete(fullPath);
+                            removed++;
+                        }
+                    }
+                }
+
+                // When removeUserConfig is requested without removing BepInEx, also remove runtime-generated mod config files.
+                if (removeUserConfig && !removeBepInEx)
+                {
+                    for (int i = 0; i < ModRuntimeConfigFiles.Length; i++)
+                    {
+                        string cfgFull = Path.GetFullPath(Path.Combine(gameDir, ModRuntimeConfigFiles[i]));
+                        if (cfgFull.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(cfgFull))
+                        {
+                            File.Delete(cfgFull);
                             removed++;
                         }
                     }
@@ -308,6 +481,7 @@ namespace MilkiDeliveryAccess.Core.Updating
                     {
                         if (removeUserConfig)
                         {
+                            removed += CountFilesSafe(bepDir);
                             Directory.Delete(bepDir, recursive: true);
                         }
                         else
@@ -318,6 +492,7 @@ namespace MilkiDeliveryAccess.Core.Updating
                                 string subPath = Path.Combine(bepDir, sub);
                                 if (Directory.Exists(subPath))
                                 {
+                                    removed += CountFilesSafe(subPath);
                                     Directory.Delete(subPath, recursive: true);
                                 }
                             }
@@ -385,9 +560,28 @@ namespace MilkiDeliveryAccess.Core.Updating
             File.WriteAllText(cfgPath, minimalConfig, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
 
+        private static bool IsInsidePluginFolder(string relativePath)
+        {
+            string norm = relativePath.Replace('/', '\\').TrimStart('\\');
+            return norm.Equals(PluginRelativeFolder, StringComparison.OrdinalIgnoreCase) ||
+                   norm.StartsWith(PluginRelativeFolder + @"\", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static int CountFilesSafe(string directory)
+        {
+            try
+            {
+                return Directory.GetFiles(directory, "*", SearchOption.AllDirectories).Length;
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
         private static bool IsUserConfigPath(string relativePath)
         {
-            string norm = relativePath.Replace('/', '\\');
+            string norm = relativePath.Replace('/', '\\').TrimStart('\\');
             return norm.StartsWith(@"BepInEx\config\", StringComparison.OrdinalIgnoreCase);
         }
     }

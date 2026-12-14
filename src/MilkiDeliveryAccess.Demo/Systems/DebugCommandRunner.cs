@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using MilkiDeliveryAccess.Core.Help;
+using MilkiDeliveryAccess.Core.Input;
 using MilkiDeliveryAccess.Core.Localization;
 using MilkiDeliveryAccess.Core.Navigation;
 using MilkiDeliveryAccess.Core.Settings;
@@ -52,6 +53,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 {
                     _pending.Clear();
                     _waitTimer = 0f;
+                }
+                if (_batchDirty)
+                {
+                    FlushResultFile();
                 }
                 return;
             }
@@ -229,7 +234,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                                "open_menu <main|settings|credits|inventory|map|map_signpost|quests|pause|pause_settings|upgrades|shop|farmcow|delivery|night|interaction|dialogue|dialogue_multi>, " +
                                "close_menus, spawn_road_animal, spawn_road_event, spawn_road_dog, trigger_daystate <morning|day|sunset|night>, " +
                                "give_resources <money> <milk> <energy> [hay], teleport <ELocationId>, travel <ELocationId>, " +
-                               "set_setting <id> <value>, ride <left|right|stop> [frames], queue_key <key>, queue_key_text <key> <text>, queue_pad <action>, queue_text <text>, simulate_focus <false|true>, wait <ms>";
+                               "set_setting <id> <value>, ride <left|right|stop> [frames], queue_key <key>, queue_key_text <key> <text>, queue_pad <action>, queue_text <text>, simulate_focus <false|true>, simulate_device <connect|disconnect> [id] [name], input_mode [keyboard|controller], wait <ms>";
 
                     case "dump_map":
                         return _plugin.DumpMapPointsForDebug();
@@ -372,6 +377,13 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         _plugin.SimulateFocusForDebug(focused);
                         return $"ok: simulated OnApplicationFocus({focused})";
 
+                    case "simulate_device":
+                        yieldFrame = true;
+                        return ExecuteSimulateDevice(line, parts);
+
+                    case "input_mode":
+                        return ExecuteInputMode(parts);
+
                     case "wait":
                         if (parts.Length < 2 || !float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float ms) || ms < 0f)
                         {
@@ -406,7 +418,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 ? $"loc={TripManager.CurrentLocationId}, trip={TripManager.State}, day={PlayerData.Day}, phase={DayNightManager.DayState}, money={PlayerData.Money}, energy={PlayerData.Energy}/{PlayerData.MaxEnergy}{bikeInfo}"
                 : "inMainMenu";
             return $"scene='{scene}', screen={currentScreen}, selected='{selected}', sendNav={sendNav}, focused={Application.isFocused}, " +
-                   $"timeScale={Time.timeScale:0.##}, lang={_plugin.Loc.CurrentLanguage}, backend='{_plugin.Speech.ActiveBackendName}', " +
+                   $"timeScale={Time.timeScale:0.##}, lang={_plugin.Loc.CurrentLanguage}, inputMode={_plugin.InputModeTracker.ActiveMode}, controllers={_plugin.InputModeTracker.ConnectedControllerCount}, " +
+                   $"backend='{_plugin.Speech.ActiveBackendName}', " +
                    $"wrap={_plugin.Settings.WrapMenus}, shiftTab={_plugin.Settings.EnableShiftTabNavigation}, bufferAll={bufAll}, " +
                    $"gameSounds={Patches.GameplayPatches.GameSoundPlayCount}, {locInfo}";
         }
@@ -733,7 +746,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     inGameSettings.Close();
                 }
 
-                UIManager.CloseMainMenus(shouldCloseWoodPanel: true);
+                if (UIManager.IsAnyMenuOpened)
+                {
+                    UIManager.CloseMainMenus(shouldCloseWoodPanel: true);
+                }
                 UIManager.CloseShop();
                 UIManager.CloseFarmCow();
                 UIManager.CloseInteraction();
@@ -772,7 +788,20 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 return $"error: reflection method {label} missing";
             }
+            if (requirePath && World.Path != null && World.Path.Interactable != null)
+            {
+                if (Singleton<Bike>.HasInstance)
+                {
+                    Bike.Mover.ResetTarget();
+                }
+                UnityEngine.Object.Destroy(World.Path.Interactable.gameObject);
+            }
             method.Invoke(null, null);
+            if (requirePath && TripManager.State == ETripState.Traveling && World.Path != null && World.Path.Interactable != null && Singleton<Bike>.HasInstance)
+            {
+                Bike.Mover.ResetTarget();
+                Bike.Mover.SetTarget(World.Path.Interactable);
+            }
             return $"ok: invoked RoadEventsManager.{label}()";
         }
 
@@ -855,9 +884,19 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 return "error: travel requires Game - Main";
             }
+            if (TripManager.State != ETripState.WorldStop)
+            {
+                return $"error: travel requires WorldStop (current state={TripManager.State})";
+            }
             if (!Enum.TryParse(locArg, ignoreCase: true, out ELocationId locId) || locId == ELocationId.None)
             {
                 return $"error: unknown ELocationId '{locArg}'";
+            }
+
+            ELocationId cur = TripManager.CurrentLocationId;
+            if (cur == ELocationId.None || !Database.World.AreLocationsConnected(cur, locId))
+            {
+                return $"error: no unblocked path from {cur} to {locId}";
             }
 
             TripManager.TravelToLocation(locId);
@@ -982,6 +1021,70 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return $"error: no navigable characters in '{text}'";
             }
             return $"ok: queued text '{text}' ({text.Length} chars)";
+        }
+
+        private string ExecuteSimulateDevice(string rawLine, string[] parts)
+        {
+            if (parts.Length < 2)
+            {
+                return "error: usage simulate_device <connect|disconnect> [id] [name]";
+            }
+
+            string action = parts[1].ToLowerInvariant();
+            bool connected;
+            if (action == "connect" || action == "add" || action == "added" || action == "reconnect")
+            {
+                connected = true;
+            }
+            else if (action == "disconnect" || action == "remove" || action == "removed")
+            {
+                connected = false;
+            }
+            else
+            {
+                return $"error: unknown action '{parts[1]}' (use connect|disconnect)";
+            }
+
+            int deviceId = 9001;
+            int nameStartPart = 2;
+            if (parts.Length >= 3 && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedId))
+            {
+                deviceId = parsedId;
+                nameStartPart = 3;
+            }
+
+            string name = parts.Length > nameStartPart
+                ? string.Join(" ", parts, nameStartPart, parts.Length - nameStartPart)
+                : string.Empty;
+
+            bool emitted = _plugin.SimulateControllerDeviceForDebug(connected, deviceId, name);
+            return $"ok: simulate_device {(connected ? "connect" : "disconnect")} id={deviceId} name='{name}' emitted={emitted} mode={_plugin.InputModeTracker.ActiveMode} controllers={_plugin.InputModeTracker.ConnectedControllerCount}";
+        }
+
+        private string ExecuteInputMode(string[] parts)
+        {
+            if (parts.Length < 2)
+            {
+                return $"inputMode={_plugin.InputModeTracker.ActiveMode}, controllers={_plugin.InputModeTracker.ConnectedControllerCount}";
+            }
+
+            string raw = parts[1].ToLowerInvariant();
+            InputMode target;
+            if (raw == "keyboard" || raw == "kb")
+            {
+                target = InputMode.Keyboard;
+            }
+            else if (raw == "controller" || raw == "gamepad" || raw == "pad")
+            {
+                target = InputMode.Controller;
+            }
+            else
+            {
+                return $"error: invalid input_mode '{parts[1]}' (use keyboard|controller)";
+            }
+
+            InputMode actual = _plugin.SetInputModeForDebug(target);
+            return $"ok: inputMode={actual}";
         }
 
         private string ExecutePatchHealth()

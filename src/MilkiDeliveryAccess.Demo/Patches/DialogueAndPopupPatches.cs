@@ -7,6 +7,7 @@ using MilkiDeliveryAccess.Core.Speech;
 using MilkiDeliveryAccess.Core.Text;
 using MilkiDeliveryAccess.Demo.Reflection;
 using MilkiDeliveryAccess.Demo.Systems;
+using UnityEngine;
 
 namespace MilkiDeliveryAccess.Demo.Patches
 {
@@ -52,58 +53,90 @@ namespace MilkiDeliveryAccess.Demo.Patches
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Letters_OnButtonMenuClicked", "TEMP_LettersManager", "OnButtonMenuClicked", self, postfixMethodName: nameof(Letters_Dismissed_Postfix));
         }
 
-        private static void DialogueBubble_StartLine_Postfix(DialogueLine line)
+        private static void DialogueBubble_StartLine_Postfix(DialogueBubble __instance, DialogueLine line)
         {
             try
             {
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || !plugin.CanSpeakGameEvent()) return;
+                if (plugin == null) return;
 
                 string rawWithNewlines = TextSanitizer.Sanitize(line.Dialogue, collapseNewlines: false);
                 if (string.IsNullOrEmpty(rawWithNewlines)) return;
 
+                bool isTuto = __instance != null && __instance.GetComponentInParent<TutoDialogue>() != null;
+                bool isShopBubble = !isTuto
+                    && Singleton<UIManager>.HasInstance
+                    && UIManager.Shop != null
+                    && UIManager.Shop.State == EMenuState.Opened
+                    && (UIManager.Dialogue == null || UIManager.Dialogue.State != EMenuState.Opened);
+
                 string translatedWithNewlines = plugin.Loc.TranslateGameText(line.Dialogue);
                 string speaker = string.Empty;
-                if (!string.IsNullOrEmpty(line.Name))
+                if (isTuto)
                 {
-                    _lastSpeaker = plugin.Loc.TranslateGameText(line.Name);
-                    speaker = _lastSpeaker;
+                    if (!string.IsNullOrEmpty(line.Name))
+                    {
+                        speaker = plugin.Loc.TranslateGameText(line.Name);
+                    }
                 }
-                else if (!string.IsNullOrEmpty(_lastSpeaker))
+                else
                 {
-                    speaker = _lastSpeaker;
+                    if (!string.IsNullOrEmpty(line.Name))
+                    {
+                        _lastSpeaker = plugin.Loc.TranslateGameText(line.Name);
+                        speaker = _lastSpeaker;
+                    }
+                    else if (!string.IsNullOrEmpty(_lastSpeaker))
+                    {
+                        speaker = _lastSpeaker;
+                    }
                 }
 
-                // Populate line-by-line reader (single line stays Count==1 so Up/Down always repeats cleanly)
-                string[] rawSegments = TextSanitizer.Sanitize(translatedWithNewlines, collapseNewlines: false).Split('\n');
-                var readerLines = new List<string>(rawSegments.Length);
-                for (int i = 0; i < rawSegments.Length; i++)
+                // Populate line-by-line reader for actual dialogues (skip tutorial/shop side bubbles so they never clobber DialogueUI lines)
+                if (!isTuto && !isShopBubble)
                 {
-                    string seg = rawSegments[i].Trim();
-                    if (seg.Length == 0) continue;
-                    if (readerLines.Count == 0 && !string.IsNullOrEmpty(speaker))
+                    string[] rawSegments = TextSanitizer.Sanitize(translatedWithNewlines, collapseNewlines: false).Split('\n');
+                    var readerLines = new List<string>(rawSegments.Length);
+                    for (int i = 0; i < rawSegments.Length; i++)
                     {
-                        readerLines.Add(plugin.Loc.T("mod.ui.dialogue_speaker", speaker, seg));
+                        string seg = rawSegments[i].Trim();
+                        if (seg.Length == 0) continue;
+                        if (readerLines.Count == 0 && !string.IsNullOrEmpty(speaker))
+                        {
+                            readerLines.Add(plugin.Loc.T("mod.ui.dialogue_speaker", speaker, seg));
+                        }
+                        else
+                        {
+                            readerLines.Add(seg);
+                        }
                     }
-                    else
-                    {
-                        readerLines.Add(seg);
-                    }
+                    plugin.FocusManager?.SetDialogueLines(readerLines);
                 }
-                plugin.FocusManager?.SetDialogueLines(readerLines);
 
                 string msg = !string.IsNullOrEmpty(speaker)
                     ? plugin.Loc.T("mod.ui.dialogue_speaker", speaker, translatedWithNewlines)
                     : translatedWithNewlines;
 
-                // Queue the first line of a newly opened dialogue so event-driven speech
-                // (travel departure, road animal, love gain, quest completion/rewards, autosave) is NEVER cut off;
-                // subsequent user-advanced lines interrupt cleanly for responsive skipping.
-                SpeechPriority priority = _isFirstDialogueLineInOpen ? SpeechPriority.Queued : SpeechPriority.Interrupt;
-                _isFirstDialogueLineInOpen = false;
-
-                plugin.Speech.Enqueue(msg, priority);
                 plugin.RecordGameplayMessage(BufferCategory.Dialogue, msg);
+
+                // Queue the first line of a newly opened dialogue (and any shop/tutorial side bubble) so event-driven speech
+                // (travel departure, road animal, love gain, quest completion/rewards, new-item badge, autosave) is NEVER cut off;
+                // subsequent user-advanced lines interrupt cleanly for responsive skipping.
+                SpeechPriority priority;
+                if (isTuto || isShopBubble)
+                {
+                    priority = SpeechPriority.Queued;
+                }
+                else
+                {
+                    priority = _isFirstDialogueLineInOpen ? SpeechPriority.Queued : SpeechPriority.Interrupt;
+                    _isFirstDialogueLineInOpen = false;
+                }
+
+                if (plugin.CanSpeakGameEvent())
+                {
+                    plugin.Speech.Enqueue(msg, priority);
+                }
             }
             catch (Exception ex)
             {
@@ -140,41 +173,35 @@ namespace MilkiDeliveryAccess.Demo.Patches
             try
             {
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || interaction == null || !plugin.CanSpeakGameEvent()) return;
+                if (plugin == null || interaction == null) return;
 
+                bool canSpeak = plugin.CanSpeakGameEvent();
                 string rawPrompt = plugin.Loc.TranslateGameText(interaction.Info.DialogueLine);
-                string choice = plugin.Loc.TranslateGameText(interaction.Info.MainChoice.ContentText);
-                string costs = plugin.FormatCosts(interaction.Info.MainChoice.CostEffects);
-                if (!string.IsNullOrEmpty(costs) && !string.IsNullOrEmpty(choice))
+                if (plugin.FocusManager != null)
                 {
-                    choice = $"{choice} ({costs})";
+                    plugin.FocusManager.SetupInteractionPopup(rawPrompt, announceOpen: canSpeak);
                 }
-                else if (!string.IsNullOrEmpty(costs))
+                else if (canSpeak)
                 {
-                    choice = costs;
+                    string choice = plugin.Loc.TranslateGameText(interaction.Info.MainChoice.ContentText);
+                    string costs = plugin.FormatCosts(interaction.Info.MainChoice.CostEffects);
+                    if (!string.IsNullOrEmpty(costs) && !string.IsNullOrEmpty(choice))
+                    {
+                        choice = $"{choice} ({costs})";
+                    }
+                    else if (!string.IsNullOrEmpty(costs))
+                    {
+                        choice = costs;
+                    }
+                    string prompt = (plugin.Settings.EffectiveAnnounceGameDescriptions || string.IsNullOrEmpty(choice))
+                        ? rawPrompt
+                        : string.Empty;
+                    string unavailable = !EffectsHelper.IsInteractionChoicePossible(interaction.Info.MainChoice)
+                        ? plugin.Loc.T("mod.ui.disabled")
+                        : string.Empty;
+                    string msg = plugin.Loc.JoinSentences(prompt, choice, unavailable);
+                    plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
                 }
-
-                // Always fall back to prompt if choice is empty so the popup is never silent.
-                string prompt = (plugin.Settings.EffectiveAnnounceGameDescriptions || string.IsNullOrEmpty(choice))
-                    ? rawPrompt
-                    : string.Empty;
-
-                string unavailable = !EffectsHelper.IsInteractionChoicePossible(interaction.Info.MainChoice)
-                    ? plugin.Loc.T("mod.ui.disabled")
-                    : string.Empty;
-
-                var popupLines = new List<string>(3);
-                if (!string.IsNullOrWhiteSpace(rawPrompt)) popupLines.Add(rawPrompt);
-                string choiceLine = !string.IsNullOrEmpty(unavailable)
-                    ? plugin.Loc.JoinSentences(choice, unavailable)
-                    : choice;
-                if (!string.IsNullOrWhiteSpace(choiceLine)) popupLines.Add(choiceLine);
-                string cancelText = plugin.Loc.TranslateGameText("Nevermind.");
-                if (!string.IsNullOrWhiteSpace(cancelText)) popupLines.Add(cancelText);
-                plugin.FocusManager?.SetInteractionLines(popupLines);
-
-                string msg = plugin.Loc.JoinSentences(prompt, choice, unavailable);
-                plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
             }
             catch (Exception ex)
             {
@@ -216,18 +243,25 @@ namespace MilkiDeliveryAccess.Demo.Patches
             try
             {
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || deliveryActionData == null || !plugin.CanSpeakGameEvent()) return;
+                if (plugin == null || deliveryActionData == null) return;
 
+                bool canSpeak = plugin.CanSpeakGameEvent();
                 var info = deliveryActionData.DeliveryInfo;
-                plugin.FocusManager?.SetDeliveryLines(new[]
+                var lines = new[]
                 {
                     plugin.Loc.T("mod.line.delivery_header"),
                     plugin.Loc.T("mod.line.delivery_bottles", info.MilkCount, info.PricePerBottle),
-                    plugin.Loc.T("mod.line.delivery_total", info.Money),
-                    plugin.Loc.T("mod.line.press_continue")
-                });
+                    plugin.Loc.T("mod.line.delivery_total", info.Money)
+                };
                 string msg = plugin.Loc.T("mod.ui.delivery_receipt", info.MilkCount, info.PricePerBottle, info.Money);
-                plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                if (plugin.FocusManager != null)
+                {
+                    plugin.FocusManager.SetupDeliveryReceipt(lines, msg, announceOpen: canSpeak);
+                }
+                else if (canSpeak)
+                {
+                    plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                }
                 plugin.RecordGameplayMessage(BufferCategory.Deliveries, msg);
             }
             catch (Exception ex)
@@ -241,32 +275,67 @@ namespace MilkiDeliveryAccess.Demo.Patches
             try
             {
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || !plugin.CanSpeakGameEvent()) return;
+                if (plugin == null) return;
 
+                bool canSpeak = plugin.CanSpeakGameEvent();
                 string dist = plugin.Loc.T("pattern.meters", PlayerData.DailyDistance);
-                var nightLines = new List<string>(7);
+                var nightLines = new List<string>(8);
                 if (isPassedOut)
                 {
                     nightLines.Add(plugin.Loc.T("mod.night.passed_out"));
                 }
                 nightLines.Add(plugin.Loc.T("pattern.day", PlayerData.Day));
                 nightLines.Add(plugin.Loc.T("mod.line.night_milk", PlayerData.DailyMilk));
+                string priceLine = string.Empty;
+                if (PlayerData.DailyMilk > 0)
+                {
+                    int avgPrice = PlayerData.DailyMoney / PlayerData.DailyMilk;
+                    priceLine = plugin.Loc.T("mod.line.night_price", avgPrice);
+                    nightLines.Add(priceLine);
+                }
                 nightLines.Add(plugin.Loc.T("mod.line.night_earned", PlayerData.DailyMoney));
                 nightLines.Add(plugin.Loc.T("mod.line.night_total", PlayerData.Money));
                 nightLines.Add(plugin.Loc.T("mod.line.night_distance", dist));
-                nightLines.Add(plugin.Loc.T("mod.line.press_sleep"));
-                plugin.FocusManager?.SetNightSummaryLines(nightLines);
+
+                string cowLine = BuildNightCowHappinessLine(plugin);
+                if (!string.IsNullOrEmpty(cowLine))
+                {
+                    nightLines.Add(cowLine);
+                }
 
                 string summary = plugin.Loc.T("mod.ui.night_summary", PlayerData.Day, PlayerData.DailyMilk, PlayerData.DailyMoney, PlayerData.Money, dist);
                 string msg = isPassedOut
-                    ? plugin.Loc.JoinSentences(plugin.Loc.T("mod.night.passed_out"), summary)
-                    : summary;
-                plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                    ? plugin.Loc.JoinSentences(plugin.Loc.T("mod.night.passed_out"), summary, priceLine, cowLine)
+                    : plugin.Loc.JoinSentences(summary, priceLine, cowLine);
+                if (plugin.FocusManager != null)
+                {
+                    plugin.FocusManager.SetupNightSummary(nightLines, msg, announceOpen: canSpeak, isPassedOut: isPassedOut);
+                }
+                else if (canSpeak)
+                {
+                    plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                }
                 plugin.RecordGameplayMessage(BufferCategory.TimeAndStatus, msg);
             }
             catch (Exception ex)
             {
                 ResilientPatcher.LogPatchError("NightPanel.Setup", ex);
+            }
+        }
+
+        internal static string BuildNightCowHappinessLine(MilkiDeliveryAccessPlugin plugin)
+        {
+            try
+            {
+                var levels = CowParams.AscendingHappinessLevels;
+                if (levels == null || levels.Length == 0) return string.Empty;
+                int clampedLvl = Mathf.Clamp(PlayerData.CowHappinessLevel, 0, levels.Length - 1);
+                int req = levels[clampedLvl].HappinessToNextLevel;
+                return plugin.Loc.T("mod.ui.cow_happiness", PlayerData.CowHappinessLevel + 1, PlayerData.CowHappinessValue, req);
+            }
+            catch
+            {
+                return string.Empty;
             }
         }
 
@@ -277,8 +346,9 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 ScreenDetector.IsFarmResultsOpen = true;
                 ScreenDetector.IsFarmResultsClosing = false;
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || !plugin.CanSpeakGameEvent()) return;
+                if (plugin == null) return;
 
+                bool canSpeak = plugin.CanSpeakGameEvent();
                 var results = FarmCowManager.ComputedResults;
                 var parts = new List<string>(results.Count);
                 var resultLines = new List<string>(results.Count + 2)
@@ -299,12 +369,10 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 {
                     resultLines.Add("0");
                 }
-                resultLines.Add(plugin.Loc.T("mod.line.press_continue"));
-                plugin.SetFarmResultsLines(resultLines);
 
                 string summary = parts.Count > 0 ? string.Join(", ", parts) : "0";
                 string msg = plugin.Loc.T("mod.ui.cow_milk_results", summary);
-                plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                plugin.SetupFarmResults(resultLines, msg, announceOpen: canSpeak);
                 plugin.RecordGameplayMessage(BufferCategory.Deliveries, msg);
             }
             catch (Exception ex)
@@ -319,6 +387,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
             {
                 ScreenDetector.IsFarmResultsOpen = false;
                 ScreenDetector.IsFarmResultsClosing = false;
+                MilkiDeliveryAccessPlugin.Instance?.ClearFarmResultsState();
             }
             catch (Exception ex)
             {
@@ -342,18 +411,34 @@ namespace MilkiDeliveryAccess.Demo.Patches
             }
         }
 
-        private static void FarmCowHappinessBar_LevelUp_Postfix()
+        private static void FarmCowHappinessBar_LevelUp_Postfix(FarmCowHappinessBar __instance)
         {
             try
             {
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || !plugin.CanSpeakGameEvent()) return;
+                if (plugin == null) return;
 
-                int lvl = FarmCowManager.HappinessLevelResult + 1;
-                int nextReq = FarmCowManager.HappinessLevelInfo.HappinessToNextLevel;
-                string msg = plugin.Loc.T("mod.ui.cow_happiness", lvl, FarmCowManager.HappinessValueResult, nextReq);
-                plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                int animLevel = GameReflection.GetInt(
+                    GameReflection.FarmHappinessBar_CurrentAnimationLevel,
+                    __instance,
+                    FarmCowManager.HappinessLevelResult);
+                var levels = CowParams.AscendingHappinessLevels;
+                int clampedLvl = levels != null && levels.Length > 0
+                    ? Mathf.Clamp(animLevel, 0, levels.Length - 1)
+                    : 0;
+                int nextReq = levels != null && levels.Length > 0
+                    ? levels[clampedLvl].HappinessToNextLevel
+                    : FarmCowManager.HappinessLevelInfo.HappinessToNextLevel;
+                int displayedVal = animLevel == FarmCowManager.HappinessLevelResult
+                    ? FarmCowManager.HappinessValueResult
+                    : 0;
+
+                string msg = plugin.Loc.T("mod.ui.cow_happiness", animLevel + 1, displayedVal, nextReq);
                 plugin.RecordGameplayMessage(BufferCategory.Deliveries, msg);
+                if (plugin.CanSpeakGameEvent())
+                {
+                    plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                }
             }
             catch (Exception ex)
             {
@@ -367,10 +452,17 @@ namespace MilkiDeliveryAccess.Demo.Patches
             {
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
                 if (plugin == null || !plugin.AutoReadTooltips || !plugin.CanSpeakGameEvent()) return;
-                if (string.IsNullOrWhiteSpace(text)) return;
+                if (string.IsNullOrWhiteSpace(text) ||
+                    string.Equals(text.Trim(), "<MISSING TEXT>", StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                string clean = TextSanitizer.Sanitize(plugin.Loc.TranslateGameText(text), collapseNewlines: true);
+                if (string.IsNullOrEmpty(clean)) return;
 
                 plugin.Speech.Enqueue(
-                    plugin.Loc.T("mod.ui.tooltip", plugin.Loc.TranslateGameText(text)),
+                    plugin.Loc.T("mod.ui.tooltip", clean),
                     SpeechPriority.Queued);
             }
             catch (Exception ex)

@@ -165,6 +165,11 @@ namespace MilkiDeliveryAccess.Demo.Patches
 
                     bool isPrefix = method.GetCustomAttribute<HarmonyPrefix>() != null;
                     bool isPostfix = method.GetCustomAttribute<HarmonyPostfix>() != null;
+                    if (!isPrefix && !isPostfix)
+                    {
+                        RecordHookFailure(report, logger, groupName, method.Name, targetDesc, "Neither [HarmonyPrefix] nor [HarmonyPostfix] found.");
+                        continue;
+                    }
                     harmony.Patch(
                         target,
                         prefix: isPrefix ? new HarmonyMethod(method) : null,

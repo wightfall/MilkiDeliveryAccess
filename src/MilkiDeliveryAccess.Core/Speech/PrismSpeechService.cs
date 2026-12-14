@@ -163,6 +163,7 @@ namespace MilkiDeliveryAccess.Core.Speech
                         }
                     }
 
+                    FreeBackendLocked();
                     bool ok = AcquireBestBackendLocked();
                     string ver = PrismNative.PtrToUtf8String(PrismNative.prism_version_string());
                     _log?.Invoke($"PrismSpeechService: Prism {ver} loaded ({loadedPath ?? "preloaded"}), backend='{_activeBackendName}', available={ok}.");
@@ -455,7 +456,8 @@ namespace MilkiDeliveryAccess.Core.Speech
             if (best != IntPtr.Zero)
             {
                 bestFeatures = (PrismBackendFeature)PrismNative.prism_backend_get_features(best);
-                if ((bestFeatures & PrismBackendFeature.IsScreenReader) != 0)
+                string bestName = PrismNative.PtrToUtf8String(PrismNative.prism_backend_name(best));
+                if ((bestFeatures & PrismBackendFeature.IsScreenReader) != 0 || IsKnownScreenReaderName(bestName))
                 {
                     SetActiveBackendLocked(best, bestFeatures);
                     return true;

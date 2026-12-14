@@ -16,7 +16,7 @@ namespace MilkiDeliveryAccess.Demo.Audio
     /// Handles Unity's <c>m_PreloadAudioData = false</c> clips via <see cref="AudioClip.LoadAudioData"/>
     /// and peak-normalizes quiet game SFX clips so every cue is crisp and audible even at low game SFX levels.
     /// </summary>
-    internal sealed class AudioBeaconSystem
+    internal sealed class AudioBeaconSystem : IDisposable
     {
         private const int SampleRate = 44100;
         private const float TargetGamePeak = 0.90f;
@@ -148,6 +148,11 @@ namespace MilkiDeliveryAccess.Demo.Audio
             float hz = NavigationMath.ComputeBeaconPitchHz(playerX, targetX);
             float interval = NavigationMath.ComputeBeaconPulseIntervalSeconds(playerX, targetX);
 
+            if (_beaconSource == null || _clipBeaconPulse == null)
+            {
+                return;
+            }
+
             _beaconSource.panStereo = pan;
             _beaconSource.pitch = Mathf.Clamp(hz / 440f, 0.5f, 2.5f);
             _beaconSource.PlayOneShot(_clipBeaconPulse, pulseVol);
@@ -187,10 +192,17 @@ namespace MilkiDeliveryAccess.Demo.Audio
                 || cue == ModAudioCue.UiClose;
 
             // Dedicated _uiSource prevents short UI cues from cutting off NotificationPing,
-            // BeaconArrival, or Shift+F1 previews; explicit previews use _previewSource so
+            // BeaconArrival, or Shift+F1 previews; BeaconArrival uses _beaconSource when live so it never
+            // mutates pan/pitch on _previewSource; explicit previews use _previewSource so
             // triggering a new preview cleanly stops the prior one (e.g. 24s EndOfDay_Jingle).
-            AudioSource targetSource = (isShortUiCue && !ignoreDisabledToggle) ? _uiSource : _previewSource;
-            if (ignoreDisabledToggle)
+            AudioSource? targetSource = ignoreDisabledToggle
+                ? _previewSource
+                : (isShortUiCue ? _uiSource : (cue == ModAudioCue.BeaconArrival ? _beaconSource : _previewSource));
+            if (targetSource == null)
+            {
+                return;
+            }
+            if (ignoreDisabledToggle && _previewSource != null)
             {
                 _previewSource.Stop();
             }
@@ -383,6 +395,11 @@ namespace MilkiDeliveryAccess.Demo.Audio
             float rawPeak = clip.loadState == AudioDataLoadState.Loaded ? GetOrComputeClipPeak(clip) : -1f;
             float normGain = ComputeNormalizedGameGain(rawPeak);
 
+            if (_previewSource == null)
+            {
+                return false;
+            }
+
             _previewSource.Stop();
             _previewSource.panStereo = 0f;
             _previewSource.pitch = 1f;
@@ -477,6 +494,29 @@ namespace MilkiDeliveryAccess.Demo.Audio
                 _previewSource.Stop();
             }
             ResetTargetTracking();
+        }
+
+        public void Dispose()
+        {
+            StopAll();
+            DestroyUnityObj(_clipBeaconPulse);
+            DestroyUnityObj(_clipBeaconArrival);
+            DestroyUnityObj(_clipUiBoundary);
+            DestroyUnityObj(_clipNotificationPing);
+            DestroyUnityObj(_clipUiWrap);
+            DestroyUnityObj(_clipUiActivate);
+            DestroyUnityObj(_clipUiClose);
+            DestroyUnityObj(_beaconSource);
+            DestroyUnityObj(_uiSource);
+            DestroyUnityObj(_previewSource);
+        }
+
+        private static void DestroyUnityObj(UnityEngine.Object? obj)
+        {
+            if (obj != null)
+            {
+                UnityEngine.Object.Destroy(obj);
+            }
         }
 
         private static AudioClip CreateBeaconPulseClip(string name, float frequencyHz, float durationSeconds, float targetPeak)

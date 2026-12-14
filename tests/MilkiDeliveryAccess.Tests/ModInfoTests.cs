@@ -13,9 +13,9 @@ namespace MilkiDeliveryAccess.Tests
             Assert.False(string.IsNullOrWhiteSpace(ModInfo.DemoPluginName));
             Assert.False(string.IsNullOrWhiteSpace(ModInfo.FullPluginGuid));
             Assert.False(string.IsNullOrWhiteSpace(ModInfo.FullPluginName));
-            Assert.Equal("1.4.0", ModInfo.Version);
+            Assert.Equal("1.4.1", ModInfo.Version);
             Assert.True(SemVer.TryParse(ModInfo.Version, out var parsedVersion));
-            Assert.Equal(SemVer.Parse("1.4.0"), parsedVersion);
+            Assert.Equal(SemVer.Parse("1.4.1"), parsedVersion);
             Assert.Equal("wightfall", ModInfo.GitHubOwner);
             Assert.Equal("MilkiDeliveryAccess", ModInfo.GitHubRepo);
             Assert.Equal("4694360", ModInfo.DemoSteamAppId);

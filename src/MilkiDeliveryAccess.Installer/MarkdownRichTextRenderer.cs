@@ -16,34 +16,49 @@ namespace MilkiDeliveryAccess.Installer
     {
         public static bool IsSafeExternalUrl(string? url)
         {
+            return TryGetSafeExternalUri(url, out _);
+        }
+
+        private static bool TryGetSafeExternalUri(string? url, out Uri? uri)
+        {
+            uri = null;
             if (string.IsNullOrWhiteSpace(url))
             {
                 return false;
             }
 
-            if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri? uri))
+            if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri? parsed))
             {
                 return false;
             }
 
-            return string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(uri.Scheme, Uri.UriSchemeMailto, StringComparison.OrdinalIgnoreCase);
+            bool safe = string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(parsed.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(parsed.Scheme, Uri.UriSchemeMailto, StringComparison.OrdinalIgnoreCase);
+            if (!safe)
+            {
+                return false;
+            }
+
+            uri = parsed;
+            return true;
         }
 
-        public static bool TryOpenSafeUrl(string? url, out string? error)
+        public static bool TryOpenSafeUrl(string? url, out string? error, string? invalidSchemeMessage = null)
         {
-            if (!IsSafeExternalUrl(url))
+            if (!TryGetSafeExternalUri(url, out Uri? uri) || uri == null)
             {
-                error = "Unsupported or invalid URL scheme.";
+                error = string.IsNullOrWhiteSpace(invalidSchemeMessage)
+                    ? "Unsupported or invalid URL scheme."
+                    : invalidSchemeMessage;
                 return false;
             }
 
             try
             {
-                Process.Start(new ProcessStartInfo
+                using var proc = Process.Start(new ProcessStartInfo
                 {
-                    FileName = url!.Trim(),
+                    FileName = uri.AbsoluteUri,
                     UseShellExecute = true
                 });
                 error = null;

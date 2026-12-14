@@ -96,15 +96,7 @@ namespace MilkiDeliveryAccess.Core.Text
         {
             _lines.Clear();
             _index = -1;
-            if (rawLines == null)
-            {
-                return;
-            }
-
-            foreach (string raw in rawLines)
-            {
-                AddNormalizedSegments(raw, langCode, splitInlineBullets);
-            }
+            ParseNormalizedLines(rawLines, _lines, langCode, splitInlineBullets, splitSingleLineSentences: false);
 
             if (_lines.Count > 0)
             {
@@ -126,33 +118,57 @@ namespace MilkiDeliveryAccess.Core.Text
                 return;
             }
 
-            AddNormalizedSegments(rawText!, langCode, splitInlineBullets: splitSingleLineSentences);
+            ParseNormalizedLines(
+                new[] { rawText! },
+                _lines,
+                langCode,
+                splitInlineBullets: splitSingleLineSentences,
+                splitSingleLineSentences: splitSingleLineSentences);
 
-            if (splitSingleLineSentences && _lines.Count == 1)
+            if (_lines.Count > 0)
             {
-                string single = _lines[0];
+                _index = 0;
+            }
+        }
+
+        internal static void ParseNormalizedLines(
+            IEnumerable<string>? rawLines,
+            List<string> destination,
+            string langCode,
+            bool splitInlineBullets,
+            bool splitSingleLineSentences)
+        {
+            destination.Clear();
+            if (rawLines == null)
+            {
+                return;
+            }
+
+            foreach (string raw in rawLines)
+            {
+                AddNormalizedSegments(raw, destination, langCode, splitInlineBullets);
+            }
+
+            if (splitSingleLineSentences && destination.Count == 1)
+            {
+                string single = destination[0];
                 string[] sentences = SentenceSplitRegex.Split(single);
                 if (sentences.Length > 1)
                 {
-                    _lines.Clear();
+                    destination.Clear();
                     for (int i = 0; i < sentences.Length; i++)
                     {
                         string cleaned = TextSanitizer.NormalizeForSpeech(sentences[i], langCode);
                         if (cleaned.Length > 0)
                         {
-                            _lines.Add(cleaned);
+                            destination.Add(cleaned);
                         }
                     }
-                    if (_lines.Count == 0 && single.Length > 0)
+                    if (destination.Count == 0 && single.Length > 0)
                     {
-                        _lines.Add(single);
+                        destination.Add(single);
                     }
                 }
-            }
-
-            if (_lines.Count > 0)
-            {
-                _index = 0;
             }
         }
 
@@ -342,7 +358,7 @@ namespace MilkiDeliveryAccess.Core.Text
                 wrapped: wrapped);
         }
 
-        private void AddNormalizedSegments(string? raw, string langCode, bool splitInlineBullets)
+        private static void AddNormalizedSegments(string? raw, List<string> destination, string langCode, bool splitInlineBullets)
         {
             if (string.IsNullOrWhiteSpace(raw))
             {
@@ -372,7 +388,7 @@ namespace MilkiDeliveryAccess.Core.Text
                         string cleanedBullet = TextSanitizer.NormalizeForSpeech(bullets[b], langCode);
                         if (cleanedBullet.Length > 0)
                         {
-                            _lines.Add(cleanedBullet);
+                            destination.Add(cleanedBullet);
                         }
                     }
                     continue;
@@ -381,7 +397,7 @@ namespace MilkiDeliveryAccess.Core.Text
                 string cleaned = TextSanitizer.NormalizeForSpeech(part, langCode);
                 if (cleaned.Length > 0)
                 {
-                    _lines.Add(cleaned);
+                    destination.Add(cleaned);
                 }
             }
         }

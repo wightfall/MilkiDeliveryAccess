@@ -13,7 +13,7 @@ namespace MilkiDeliveryAccess.Tests
 {
     public sealed class LocalizationTests
     {
-        private const int ExpectedModKeyCount = 565;
+        private const int ExpectedModKeyCount = 728;
         private const int ExpectedGameThKeyCount = 944;
 
         private static readonly Regex FormatPlaceholderRegex = new Regex(@"\{(\d+)(?:[^}]*)\}", RegexOptions.Compiled);
@@ -438,6 +438,34 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Equal(a.GetHashCode(), b.GetHashCode());
             Assert.NotEqual(a, c);
             Assert.Equal("ไทย (th)", a.ToString());
+        }
+
+        [Fact]
+        public void FormatDurationMinutes_AndNewDynamicGamePatterns_WorkInEnglishAndThai()
+        {
+            var loc = new LocalizationManager();
+            loc.LoadGameCatalog("th", new Dictionary<string, string>
+            {
+                ["Restock the vending Machines."] = "เติมของในตู้กดอัตโนมัติ"
+            });
+
+            // English durations
+            Assert.Equal("12 minutes", loc.FormatDurationMinutes(12));
+            Assert.Equal("1 hour", loc.FormatDurationMinutes(60));
+            Assert.Equal("1 hour 15 minutes", loc.FormatDurationMinutes(75));
+            Assert.Equal("2 hours", loc.FormatDurationMinutes(120));
+            Assert.Equal("2 hours 30 minutes", loc.FormatDurationMinutes(150));
+
+            // Thai durations + new dynamic game patterns
+            Assert.True(loc.SetLanguage("th"));
+            Assert.Equal("12 นาที", loc.FormatDurationMinutes(12));
+            Assert.Equal("1 ชั่วโมง", loc.FormatDurationMinutes(60));
+            Assert.Equal("1 ชั่วโมง 15 นาที", loc.FormatDurationMinutes(75));
+            Assert.Equal("2 ชั่วโมง", loc.FormatDurationMinutes(120));
+            Assert.Equal("2 ชั่วโมง 30 นาที", loc.FormatDurationMinutes(150));
+
+            Assert.Equal("ส่งนมสด 5 ขวด", loc.TranslateGameText("Deliver 5 fresh milk"));
+            Assert.Equal("เติมของในตู้กดอัตโนมัติ (1/3)", loc.TranslateGameText("Restock the vending Machines. (1/3)"));
         }
 
         private static HashSet<int> ExtractPlaceholderIndices(string template)

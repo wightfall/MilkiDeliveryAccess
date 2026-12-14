@@ -133,7 +133,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _model.AnnouncePositions = _settings.EffectiveAnnouncePositions;
             _model.AnnounceFirstLetterNoMatch = _settings.AnnounceFirstLetterNoMatch;
 
-            if (input.Cancel || input.WorldScannerF7)
+            if (input.Cancel || input.WorldScannerF7 || input.GamepadScannerToggle)
             {
                 Close(announce: true);
                 return true;
@@ -189,14 +189,17 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return true;
             }
 
-            if (input.CtrlKeyB || (!_settings.FirstLetterNavigation && input.KeyB))
+            if (input.CtrlKeyB || (!_settings.FirstLetterNavigation && input.KeyB) || input.GamepadNorth || input.GamepadBeaconToggle)
             {
                 _firstLetter.Reset();
                 var cur = _model.CurrentEntry;
-                if (cur != null)
+                if (cur == null)
                 {
-                    worldNav.SelectById(cur.Id);
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    _speech.Enqueue(_model.FormatCurrentAnnouncement(_loc), SpeechPriority.Interrupt);
+                    return true;
                 }
+                worldNav.SelectById(cur.Id);
                 worldNav.ToggleBeaconFromOutside();
                 return true;
             }
@@ -219,21 +222,25 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (_settings.FirstLetterNavigation && input.HasTypedText)
             {
+                var steps = FirstLetterHelper.CollectSearchSteps(_firstLetter, input);
                 ScannerMoveResult? lastResult = null;
                 string lastQuery = string.Empty;
-                var chars = input.TypedChars;
-                for (int i = 0; i < chars.Count; i++)
+                bool anyWrapped = false;
+                for (int i = 0; i < steps.Count; i++)
                 {
-                    if (_firstLetter.TryProcessCharacter(chars[i], out string query, out bool cycleFromNext))
-                    {
-                        lastQuery = query;
-                        lastResult = _model.FindFirstLetter(query, _loc, cycleFromNext);
-                    }
+                    lastQuery = steps[i].Query;
+                    lastResult = _model.FindFirstLetter(steps[i].Query, _loc, steps[i].CycleFromNext);
+                    if (lastResult.Value.Wrapped) anyWrapped = true;
                 }
 
                 if (lastResult.HasValue)
                 {
-                    EmitFirstLetterResult(lastResult.Value, lastQuery, worldNav);
+                    var finalRes = lastResult.Value;
+                    if (anyWrapped && !finalRes.Wrapped)
+                    {
+                        finalRes = new ScannerMoveResult(finalRes.Announcement, finalRes.Entry, finalRes.Category, finalRes.Moved, finalRes.HitBoundary, wrapped: true);
+                    }
+                    EmitFirstLetterResult(finalRes, lastQuery, worldNav);
                 }
                 return true;
             }

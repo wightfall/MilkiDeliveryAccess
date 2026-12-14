@@ -1,4 +1,5 @@
 using System;
+using MilkiDeliveryAccess.Core.Input;
 using MilkiDeliveryAccess.Core.Localization;
 using MilkiDeliveryAccess.Core.Text;
 
@@ -18,8 +19,14 @@ namespace MilkiDeliveryAccess.Core.Help
         public static string GetContextHelp(ScreenId screen, LocalizationManager loc)
         {
             if (loc == null) throw new ArgumentNullException(nameof(loc));
+            return GetContextHelp(screen, loc, loc.ActiveInputMode);
+        }
+
+        public static string GetContextHelp(ScreenId screen, LocalizationManager loc, InputMode mode)
+        {
+            if (loc == null) throw new ArgumentNullException(nameof(loc));
             string screenName = GetScreenName(screen, loc);
-            string body = TextSanitizer.NormalizeForSpeech(loc.T(GetHelpBodyKey(screen)), loc.CurrentLanguage);
+            string body = TextSanitizer.NormalizeForSpeech(loc.TForMode(mode, GetHelpBodyKey(screen)), loc.CurrentLanguage);
             return TextSanitizer.JoinSentences(loc.CurrentLanguage, screenName, body);
         }
 

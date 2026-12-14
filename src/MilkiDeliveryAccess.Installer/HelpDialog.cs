@@ -7,6 +7,7 @@ namespace MilkiDeliveryAccess.Installer
 {
     internal sealed class HelpDialog : Form
     {
+        private readonly Font _dialogFont;
         private readonly TextBox _txtHelp;
         private readonly Button _btnClose;
 
@@ -21,7 +22,24 @@ namespace MilkiDeliveryAccess.Installer
             ShowInTaskbar = false;
             ClientSize = new Size(640, 480);
             MinimumSize = new Size(480, 340);
-            Font = new Font("Segoe UI", 10F, FontStyle.Regular);
+            _dialogFont = new Font("Segoe UI", 10F, FontStyle.Regular);
+            Font = _dialogFont;
+            KeyPreview = true;
+
+            KeyDown += (_, e) =>
+            {
+                if (e.KeyCode == Keys.F2 && !e.Control && !e.Alt)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    speech.RepeatLast();
+                }
+                else if (e.KeyCode == Keys.ControlKey)
+                {
+                    speech.Stop();
+                }
+            };
+            FormClosed += (_, _) => _dialogFont.Dispose();
 
             var layout = new TableLayoutPanel
             {

@@ -37,6 +37,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private int _lastTravelMilestone = -1;
         private bool _announcedApproaching;
         private int _tripStartMeters;
+        private WorldPath? _activeTripPath;
+        private bool _pendingWorldStopArrival;
 
         public WorldNavigationController(
             PrismSpeechService speech,
@@ -52,10 +54,19 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _persistSettings = persistSettings ?? throw new ArgumentNullException(nameof(persistSettings));
         }
 
+        public void ResetLocationTracking()
+        {
+            _lastLocationId = ELocationId.None;
+            _activeTripPath = null;
+            _pendingWorldStopArrival = false;
+            _lastPassedInteractable = null;
+            _hitRoadEdgeSide = 0;
+            _isManualRiding = false;
+        }
+
         public void OnEnteredWorldStop()
         {
-            CancelManualRiding();
-            RefreshTargets();
+            _activeTripPath = null;
             _lastPassedInteractable = null;
             _hitRoadEdgeSide = 0;
             _lastTravelMilestone = -1;
@@ -63,6 +74,23 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _tripStartMeters = 0;
             _audio.ResetTargetTracking();
 
+            // TripManager enters WorldStop at XReached (10 world units before ArrivalPoint).
+            // Never interrupt ArrivalPoint's roll-in (doing so would skip SetIsVisited, energy cost, and autosave!).
+            if (GameReflection.IsBikeStickingToTarget())
+            {
+                _pendingWorldStopArrival = true;
+                RefreshTargets();
+                return;
+            }
+
+            _pendingWorldStopArrival = false;
+            CancelManualRiding();
+            FinishWorldStopEntry();
+        }
+
+        private void FinishWorldStopEntry()
+        {
+            RefreshTargets();
             ELocationId locId = TripManager.CurrentLocationId;
             if (locId != _lastLocationId && locId != ELocationId.None)
             {
@@ -74,11 +102,20 @@ namespace MilkiDeliveryAccess.Demo.Systems
         public void OnEnteredTraveling()
         {
             CancelManualRiding();
-            _lastTravelMilestone = -1;
-            _announcedApproaching = false;
-            _tripStartMeters = Mathf.Max(0, Mathf.RoundToInt(TripManager.DistanceToEndLocation * TripParams.MetersPerUnit));
+            _pendingWorldStopArrival = false;
+            _lastLocationId = ELocationId.None;
             _audio.ResetTargetTracking();
-            AnnounceTravelStatus(SpeechPriority.Queued, recordInBuffer: true);
+
+            WorldPath? currentPath = Singleton<World>.HasInstance ? World.Path : null;
+            bool isNewTrip = currentPath == null || !ReferenceEquals(currentPath, _activeTripPath);
+            if (isNewTrip)
+            {
+                _activeTripPath = currentPath;
+                _lastTravelMilestone = -1;
+                _announcedApproaching = false;
+                _tripStartMeters = ComputeMetersToStop();
+                AnnounceTravelStatus(SpeechPriority.Queued, recordInBuffer: true);
+            }
 
             // Queue any road animal that spawned during ConfirmDestination() while MapUI was closing
             // so NVDA reads BOTH traveling departure AND crossing road animal cleanly with zero cutoff!
@@ -169,6 +206,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             _isManualRiding = false;
             _hitRoadEdgeSide = 0;
+            // Never cancel a sticky ArrivalPoint / forced target roll-in
+            if (GameReflection.IsBikeStickingToTarget())
+            {
+                return;
+            }
             if (Singleton<Bike>.HasInstance && Bike.Mover != null)
             {
                 Bike.Mover.ResetTarget();
@@ -184,19 +226,40 @@ namespace MilkiDeliveryAccess.Demo.Systems
         {
             RefreshTargets();
 
-            // HUD / Location readouts
-            if (input.KeyH)
+            bool stickingToArrival = GameReflection.IsBikeStickingToTarget();
+            if (_pendingWorldStopArrival && !stickingToArrival)
+            {
+                _pendingWorldStopArrival = false;
+                FinishWorldStopEntry();
+            }
+
+            // HUD / Location readouts (Keyboard H/T or Controller Y / LT+Y)
+            if (input.KeyH || input.GamepadHudStatus)
             {
                 AnnounceHudSummary();
                 return;
             }
-            if (input.KeyT)
+            if (input.KeyT || input.GamepadLocationBrief)
             {
                 AnnounceLocationBrief(SpeechPriority.Interrupt);
                 return;
             }
 
-            // Direct HUD menu shortcuts (Quests Q, Tent N, Signpost G; I/M/Esc are handled by game too)
+            // Toggle stereo audio beacon (Keyboard B or Controller LT+X)
+            if (input.KeyB || input.GamepadBeaconToggle)
+            {
+                ToggleBeacon();
+                return;
+            }
+
+            // While Neha is finishing the automatic ArrivalPoint roll-in, do not accept movement/interact/sleep inputs
+            // that would be silently dropped by BikeMover or prematurely cancel ArrivalPoint.
+            if (stickingToArrival)
+            {
+                return;
+            }
+
+            // Direct HUD menu shortcuts (Quests Q, Tent N / RT+X, Signpost G / RT+Y; I/M/Esc are handled by game too)
             if (input.KeyQ)
             {
                 CancelManualRiding();
@@ -204,12 +267,16 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 TryOpenQuestsSafe();
                 return;
             }
-            if (input.KeyN)
+            if (input.KeyN || input.GamepadTent)
             {
                 CancelManualRiding();
                 input.DiscardTypedText(swallowNextNativeFrame: true);
                 if (PlayerData.Upgrades.HasUpgrade(EUpgradeId.QuestTent))
                 {
+                    if (Singleton<Bike>.HasInstance && Bike.Mover != null)
+                    {
+                        Bike.Mover.ResetTarget();
+                    }
                     DayNightManager.StartSleep(isTent: true);
                 }
                 else
@@ -218,18 +285,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 }
                 return;
             }
-            if (input.KeyG)
+            if (input.KeyG || input.GamepadSignpost)
             {
                 CancelManualRiding();
                 input.DiscardTypedText(swallowNextNativeFrame: true);
                 RideToSignpost();
-                return;
-            }
-
-            // Toggle stereo audio beacon
-            if (input.KeyB)
-            {
-                ToggleBeacon();
                 return;
             }
 
@@ -301,9 +361,14 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         public void UpdateTraveling(ModInput input)
         {
-            if (input.KeyH || input.KeyR)
+            if (input.KeyH || input.KeyR || input.GamepadHudStatus)
             {
                 AnnounceTravelStatus(SpeechPriority.Interrupt);
+                return;
+            }
+            if (input.KeyT || input.GamepadLocationBrief)
+            {
+                AnnounceHudSummary();
                 return;
             }
 
@@ -314,12 +379,45 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return;
             }
 
-            // Speed controls: 1 or Space (Pause/Resume toggle), 2 (Normal), 3 (Fast)
-            if (input.Key1 || input.Space)
+            // Speed controls: 1 / Space / unmodified Controller X (Pause/Resume toggle), 2 (Normal), 3 (Fast),
+            // Controller LB / RB (step speed slower / faster: Paused <-> Normal <-> Fast)
+            if (input.Key1 || input.Space || input.GamepadScannerToggle)
             {
                 var cur = TimeManager.GetCurrentTravelSpeedName();
                 var next = cur == EGameSpeedName.Paused ? EGameSpeedName.Normal : EGameSpeedName.Paused;
                 TimeManager.SetTravelTimeSpeed(next);
+                _speech.Enqueue(_loc.T("mod.speed_changed", GetLocalizedSpeedName(next)), SpeechPriority.Interrupt);
+                return;
+            }
+            if (input.GamepadLeftShoulder)
+            {
+                var cur = TimeManager.GetCurrentTravelSpeedName();
+                if (cur == EGameSpeedName.Paused)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                var next = cur == EGameSpeedName.VeryFast
+                    ? EGameSpeedName.Fast
+                    : (cur == EGameSpeedName.Fast ? EGameSpeedName.Normal : EGameSpeedName.Paused);
+                TimeManager.SetTravelTimeSpeed(next);
+                _speech.Enqueue(_loc.T("mod.speed_changed", GetLocalizedSpeedName(next)), SpeechPriority.Interrupt);
+                return;
+            }
+            if (input.GamepadRightShoulder)
+            {
+                var cur = TimeManager.GetCurrentTravelSpeedName();
+                if (cur == EGameSpeedName.Fast || cur == EGameSpeedName.VeryFast)
+                {
+                    _audio.PlayModCue(ModAudioCue.UiBoundary);
+                    return;
+                }
+                var next = cur == EGameSpeedName.Paused ? EGameSpeedName.Normal : EGameSpeedName.Fast;
+                TimeManager.SetTravelTimeSpeed(next);
+                if (next == EGameSpeedName.Fast)
+                {
+                    GlobalData.SetHasSpedUpOnce(true);
+                }
                 _speech.Enqueue(_loc.T("mod.speed_changed", GetLocalizedSpeedName(next)), SpeechPriority.Interrupt);
                 return;
             }
@@ -345,12 +443,13 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
 
             int currentMeters = Mathf.Max(0, Mathf.RoundToInt(TripManager.DistanceToEndLocation * TripParams.MetersPerUnit));
+            int metersToStop = ComputeMetersToStop();
 
-            // Approaching destination visual cue (announced once near arrival)
+            // Approaching destination visual cue (measured against WorldStop.XReached so short paths < 80m still announce cleanly)
             if (_settings.AnnounceVisualCues && !_announcedApproaching)
             {
-                int threshold = _tripStartMeters > 0 ? Mathf.Min(30, Mathf.Max(15, _tripStartMeters / 4)) : 25;
-                if (currentMeters > 2 && currentMeters <= threshold && (_tripStartMeters == 0 || _tripStartMeters > threshold))
+                int threshold = _tripStartMeters > 0 ? Mathf.Min(30, Mathf.Max(10, _tripStartMeters / 4)) : 20;
+                if (metersToStop > 1 && metersToStop <= threshold && (_tripStartMeters == 0 || _tripStartMeters > threshold))
                 {
                     _announcedApproaching = true;
                     string approachMsg = _loc.T("mod.visual.approaching_dest", GetLocationName(TripManager.EndLocationId));
@@ -368,7 +467,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 {
                     _lastTravelMilestone = bucket;
                 }
-                else if (bucket < _lastTravelMilestone && currentMeters > 10)
+                else if (bucket < _lastTravelMilestone && metersToStop > 5)
                 {
                     _lastTravelMilestone = bucket;
                     string milestoneMsg = _loc.T("pattern.meters", (bucket + 1) * step);
@@ -376,6 +475,15 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     MilkiDeliveryAccessPlugin.Instance?.RecordGameplayMessage(BufferCategory.Travel, milestoneMsg);
                 }
             }
+        }
+
+        private static int ComputeMetersToStop()
+        {
+            if (Singleton<World>.HasInstance && World.EndLocation != null && Singleton<Bike>.HasInstance)
+            {
+                return Mathf.Max(0, Mathf.RoundToInt((World.EndLocation.XReached - Bike.Position.x) * TripParams.MetersPerUnit));
+            }
+            return Mathf.Max(0, Mathf.RoundToInt(TripManager.DistanceToEndLocation * TripParams.MetersPerUnit));
         }
 
         private void RefreshTargets()
@@ -405,27 +513,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
             var sorted = NavigationMath.SortLeftToRight(valid, x => x.transform.position.x, x => x.gameObject.name);
             _allTargets.AddRange(sorted);
 
-            // Apply active World Scanner category filter when enabled
-            ScannerCategory activeCat = _settings.ScannerEnabled ? _settings.ScannerCategory : ScannerCategory.All;
-            if (activeCat == ScannerCategory.All)
-            {
-                _targets.AddRange(_allTargets);
-            }
-            else
-            {
-                for (int i = 0; i < _allTargets.Count; i++)
-                {
-                    if (ClassifyInteractable(_allTargets[i], out _, out _, out _) == activeCat)
-                    {
-                        _targets.Add(_allTargets[i]);
-                    }
-                }
-                // If filtered category has no objects in this location, keep full list accessible for direct exploration
-                if (_targets.Count == 0)
-                {
-                    _targets.AddRange(_allTargets);
-                }
-            }
+            // Direct WorldStop exploration always exposes ALL location interactables so switching categories
+            // inside the F7 World Scanner overlay never silently hides objects during regular Left/Right/Tab exploration.
+            _targets.AddRange(_allTargets);
 
             if (_targets.Count == 0)
             {
@@ -470,6 +560,14 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return;
             }
 
+            // With a single interactable (e.g. tutorial Day 1 at Farm), always re-announce it with live distance/direction.
+            if (_targets.Count == 1)
+            {
+                _selectedIndex = 0;
+                AnnounceSelectedTarget();
+                return;
+            }
+
             int next = NavigationHelper.StepIndex(_selectedIndex, delta, _targets.Count, _settings.WrapMenus, out bool hitBoundary, out bool wrapped);
             if (hitBoundary && next == _selectedIndex)
             {
@@ -486,11 +584,13 @@ namespace MilkiDeliveryAccess.Demo.Systems
             AnnounceSelectedTarget();
         }
 
-        private static void TryOpenQuestsSafe()
+        private void TryOpenQuestsSafe()
         {
             var visible = QuestsManager.GetVisibleQuests();
             if (visible == null || visible.Count == 0)
             {
+                _audio.PlayModCue(ModAudioCue.UiBoundary);
+                _speech.Enqueue(_loc.T("mod.ui.no_quests_yet"), SpeechPriority.Interrupt);
                 MilkiDeliveryAccessPlugin.Log?.LogWarning("WorldNavigationController: skipped OpenQuests (no visible quests).");
                 return;
             }
@@ -540,10 +640,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (target == null) return;
 
             string name = DescribeInteractable(target);
-            bool isRidingTo = _settings.AnnounceVisualCues
-                && Singleton<Bike>.HasInstance
-                && NavigationMath.ComputeDirection(Bike.Position.x, target.InteractionBikeX) != RelativeDirection.Here;
-            _speech.Enqueue(_loc.T(isRidingTo ? "mod.visual.riding_to" : "mod.target_interacting", name), SpeechPriority.Interrupt);
+            bool isHere = Singleton<Bike>.HasInstance
+                && NavigationMath.ComputeDirection(Bike.Position.x, target.InteractionBikeX) == RelativeDirection.Here;
+            string interactKey = isHere
+                ? "mod.target_interacting_here"
+                : (_settings.AnnounceVisualCues ? "mod.visual.riding_to" : "mod.target_interacting");
+            _speech.Enqueue(_loc.T(interactKey, name), SpeechPriority.Interrupt);
             MilkiDeliveryAccessPlugin.LogDebug($"World interact -> '{target.gameObject.name}' ({name})");
             _audio.RunWithCueFallback(() => target.OnClicked(), ModAudioCue.UiActivate);
         }
@@ -558,7 +660,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     return;
                 }
             }
-            _speech.Enqueue(_loc.T("mod.target_none"), SpeechPriority.Interrupt);
+            _audio.PlayModCue(ModAudioCue.UiBoundary);
+            _speech.Enqueue(_loc.T("mod.ui.signpost_unavailable"), SpeechPriority.Interrupt);
         }
 
         private void ToggleBeacon()
@@ -641,6 +744,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     {
                         _lastPassedInteractable = inter;
                         _selectedIndex = i;
+                        _audio.ResetTargetTracking();
                         string passMsg = _loc.T("scanner.passing_object", DescribeInteractable(inter));
                         _speech.Enqueue(passMsg, SpeechPriority.Queued);
                         MilkiDeliveryAccessPlugin.Instance?.RecordGameplayMessage(BufferCategory.Travel, passMsg);
@@ -653,6 +757,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         private void CatchActiveRoadAnimal()
         {
+            if (GameReflection.RoadAnimal_OnClicked == null)
+            {
+                return;
+            }
+
             var animals = UnityEngine.Object.FindObjectsByType<RoadAnimal>(FindObjectsSortMode.None);
             for (int i = 0; i < animals.Length; i++)
             {
@@ -661,16 +770,20 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 bool clicked = GameReflection.GetBool(GameReflection.RoadAnimal_IsClicked, animal, false);
                 if (!clicked)
                 {
+                    int moneyBefore = PlayerData.Money;
                     Patches.GameplayPatches.BeginSuppressResourceFx();
                     try
                     {
-                        _audio.RunWithCueFallback(() => GameReflection.RoadAnimal_OnClicked?.Invoke(animal, null), ModAudioCue.UiActivate);
+                        _audio.RunWithCueFallback(() => GameReflection.RoadAnimal_OnClicked.Invoke(animal, null), ModAudioCue.UiActivate);
                     }
                     finally
                     {
                         Patches.GameplayPatches.EndSuppressResourceFx();
                     }
-                    string caughtMsg = _loc.T("mod.animal_caught");
+                    int gained = Math.Max(1, PlayerData.Money - moneyBefore);
+                    string caughtMsg = gained == 1
+                        ? _loc.T("mod.animal_caught")
+                        : _loc.T("mod.animal_caught_coins", gained);
                     _speech.Enqueue(caughtMsg, SpeechPriority.Queued);
                     MilkiDeliveryAccessPlugin.Instance?.RecordGameplayMessage(BufferCategory.Travel, caughtMsg);
                     return;
@@ -722,14 +835,35 @@ namespace MilkiDeliveryAccess.Demo.Systems
             string speed = GetLocalizedSpeedName(TimeManager.GetCurrentTravelSpeedName());
             int meters = Mathf.Max(0, Mathf.RoundToInt(TripManager.DistanceToEndLocation * TripParams.MetersPerUnit));
             string distText = _loc.T("pattern.meters", meters);
+            string time = _loc.TranslateGameText($"{PlayerData.GetDisplayedTimeOfDay()} {PlayerData.GetDisplayedAmPm().ToUpperInvariant()}");
+            string dayPhase = _loc.T("mod.daystate." + DayNightManager.DayState.ToString().ToLowerInvariant());
+            int milk = PlayerData.Inventory != null ? PlayerData.Inventory.GetMilkCount() : 0;
+            string clockMilk = _loc.T("mod.travel_clock_milk", time, dayPhase, milk);
             string msg = _loc.JoinSentences(
                 _loc.T("mod.travel_summary", destName, speed, PlayerData.Energy, PlayerData.MaxEnergy, PlayerData.Money),
-                distText);
+                distText,
+                clockMilk);
             _speech.Enqueue(msg, priority);
             if (recordInBuffer)
             {
                 MilkiDeliveryAccessPlugin.Instance?.RecordGameplayMessage(BufferCategory.Travel, msg);
             }
+        }
+
+        private static bool IsVendingMachineFillable(VendingMachine vm)
+        {
+            if (vm == null || !GameReflection.HasMultiSceneSingleton<QuestsManager>())
+            {
+                return false;
+            }
+            if (QuestsManager.GetQuest(EQuestId.YoyoMachines) is QUEST_YOYO_MACHINES machinesQuest
+                && machinesQuest.Status == EQuestStatus.Ongoing
+                && machinesQuest.Step == 0)
+            {
+                ELocationId vmLoc = GameReflection.GetField<ELocationId>(GameReflection.VendingMachine_LocationId, vm);
+                return vmLoc != ELocationId.None && machinesQuest.IsMachineFillable(vmLoc);
+            }
+            return false;
         }
 
         private ScannerCategory ClassifyInteractable(Interactable inter, out string typeLabel, out bool hasQuest, out bool hasDelivery)
@@ -748,7 +882,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (inter.GetComponent<FarmMailbox>() != null)
             {
-                typeLabel = _loc.TranslateGameText("Mailbox");
+                typeLabel = _loc.T("scanner.cat.NpcAndDelivery");
                 return ScannerCategory.NpcAndDelivery;
             }
 
@@ -760,11 +894,18 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return ScannerCategory.TravelAndExits;
             }
 
+            var vm = inter.GetComponent<VendingMachine>();
+            if (vm != null)
+            {
+                hasQuest = IsVendingMachineFillable(vm);
+                typeLabel = _loc.T("scanner.cat.ShopAndStations");
+                return ScannerCategory.ShopAndStations;
+            }
+
             if (inter.GetComponent<ShopTruck>() != null ||
                 inter.GetComponent<UpgradesStation>() != null ||
                 inter.GetComponent<FarmCow>() != null ||
-                inter.GetComponent<FarmBed>() != null ||
-                inter.GetComponent<VendingMachine>() != null)
+                inter.GetComponent<FarmBed>() != null)
             {
                 typeLabel = _loc.T("scanner.cat.ShopAndStations");
                 return ScannerCategory.ShopAndStations;
@@ -864,7 +1005,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 if (DayNightManager.DayState != EDayState.Night && TripManager.CurrentBikeLocation != null && TripManager.CurrentBikeLocation.HasDeliveryAction())
                 {
                     var d = DeliveriesManager.GetDeliveryInfo(TripManager.CurrentLocationId);
-                    string delivText = _loc.TranslateGameText($"Deliver {d.MilkCount} fresh milk");
+                    string delivText = _loc.T("mod.delivery.request", d.MilkCount);
                     bool hasEnoughMilk = PlayerData.Inventory != null && PlayerData.Inventory.GetMilkCount() >= d.MilkCount;
                     tags.Add(_settings.AnnounceVisualCues && hasEnoughMilk
                         ? $"{_loc.T("mod.visual.delivery_ready")}, {delivText}"
@@ -888,7 +1029,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     }
                     return $"{milki} ({string.Join(", ", tags)})";
                 }
-                return PlayerData.CowWasFedToday ? $"{milki} ({_loc.T("mod.ui.toggle_on")})" : milki;
+                return PlayerData.CowWasFedToday ? $"{milki} ({_loc.T("mod.visual.cow_fed")})" : milki;
             }
 
             if (inter.GetComponent<Signpost>() != null)
@@ -917,12 +1058,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (inter.GetComponent<FarmBed>() != null)
             {
-                return _loc.TranslateGameText("Sleep");
+                return _loc.T("mod.obj.sleep_bed");
             }
 
             if (inter.GetComponent<FarmMailbox>() != null)
             {
-                string boxName = _loc.TranslateGameText("Mailbox");
+                string boxName = _loc.T("mod.obj.mailbox");
                 if (_settings.AnnounceVisualCues && GameReflection.HasMultiSceneSingleton<QuestsManager>())
                 {
                     var firstDeliv = QuestsManager.GetQuest(EQuestId.YoyoFirstDelivery);
@@ -938,6 +1079,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (vm != null)
             {
                 bool broken = GameReflection.GetBool(GameReflection.VendingMachine_IsBroken, vm, false);
+                bool fillable = IsVendingMachineFillable(vm);
                 string baseName = _loc.TranslateGameText("Vending Machine");
                 if (_settings.AnnounceVisualCues)
                 {
@@ -946,35 +1088,36 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     {
                         vmTags.Add(_loc.T("mod.visual.broken_machine"));
                     }
-                    if (GameReflection.HasMultiSceneSingleton<QuestsManager>()
-                        && QuestsManager.GetQuest(EQuestId.YoyoMachines) is QUEST_YOYO_MACHINES machinesQuest
-                        && machinesQuest.Status == EQuestStatus.Ongoing
-                        && machinesQuest.Step == 0)
+                    if (fillable)
                     {
-                        ELocationId vmLoc = GameReflection.GetField<ELocationId>(GameReflection.VendingMachine_LocationId, vm);
-                        if (vmLoc != ELocationId.None && machinesQuest.IsMachineFillable(vmLoc))
-                        {
-                            vmTags.Add(_loc.T("mod.visual.available"));
-                        }
+                        vmTags.Add(_loc.T("mod.visual.quest_objective"));
                     }
                     return vmTags.Count > 0 ? $"{baseName} ({string.Join(", ", vmTags)})" : baseName;
+                }
+                if (fillable)
+                {
+                    return $"{baseName} ({_loc.T("mod.visual.available")})";
                 }
                 return broken ? $"{baseName} ({_loc.T("mod.ui.disabled")})" : baseName;
             }
 
-            if (inter.GetComponent<PathRepairBox>() != null)
+            var repairBox = inter.GetComponent<PathRepairBox>();
+            if (repairBox != null)
             {
                 string repairName = inter.DataObject != null
                     ? _loc.TranslateGameText(inter.DataObject.InteractionInfo.MainChoice.ContentText)
-                    : _loc.TranslateGameText("Repair");
-                return _settings.AnnounceVisualCues
+                    : _loc.T("mod.obj.path_repair");
+                ELocationId pStart = GameReflection.GetField<ELocationId>(GameReflection.PathRepairBox_PathStart, repairBox);
+                ELocationId pEnd = GameReflection.GetField<ELocationId>(GameReflection.PathRepairBox_PathEnd, repairBox);
+                bool isStillBlocked = pStart == ELocationId.None || pEnd == ELocationId.None || ProgressData.IsPathBlocked(pStart, pEnd);
+                return _settings.AnnounceVisualCues && isStillBlocked
                     ? $"{repairName} ({_loc.T("mod.visual.broken_path")})"
                     : repairName;
             }
 
             if (inter.GetComponent<DestroyedTruck>() != null)
             {
-                return _loc.TranslateGameText("Broken Truck");
+                return _loc.T("mod.obj.broken_truck");
             }
 
             if (inter.GetComponent<LostShepherdSheep>() != null)
@@ -1019,21 +1162,48 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 if (quests != null)
                 {
                     bool hasAvailable = false;
-                    bool hasOngoing = false;
+                    bool hasReadyToTurnIn = false;
+                    bool hasIntermediateOngoing = false;
                     for (int i = 0; i < quests.Length; i++)
                     {
                         var q = quests[i];
                         if (q == null || !q.IsActive || !q.IsQuestActionOnCharacter(characterId)) continue;
-                        if (q.Status == EQuestStatus.Available) hasAvailable = true;
-                        else if (q.Status == EQuestStatus.Ongoing) hasOngoing = true;
+                        if (q.Status == EQuestStatus.Available)
+                        {
+                            hasAvailable = true;
+                        }
+                        else if (q.Status == EQuestStatus.Ongoing)
+                        {
+                            if (IsQuestLikelyAtTurnInStep(q, characterId))
+                            {
+                                hasReadyToTurnIn = true;
+                            }
+                            else
+                            {
+                                hasIntermediateOngoing = true;
+                            }
+                        }
                     }
 
-                    if (hasOngoing) return _loc.T("mod.visual.quest_complete_ready");
+                    if (hasReadyToTurnIn) return _loc.T("mod.visual.quest_complete_ready");
+                    if (hasIntermediateOngoing) return _loc.T("mod.visual.quest_objective");
                     if (hasAvailable) return _loc.T("mod.visual.quest_available");
                 }
             }
 
             return _loc.TranslateGameText("Has an ongoing quest");
+        }
+
+        internal static bool IsQuestLikelyAtTurnInStep(Quest q, ECharacterId? targetCharacter = null)
+        {
+            if (q == null || q.Status != EQuestStatus.Ongoing) return false;
+            if (targetCharacter.HasValue && q.AssociatedCharacter != ECharacterId.None && q.AssociatedCharacter != targetCharacter.Value)
+            {
+                return false;
+            }
+            var objs = q.GetQuestObjectives();
+            if (objs == null || objs.Count == 0) return true;
+            return q.Step >= objs.Count - 1;
         }
     }
 }

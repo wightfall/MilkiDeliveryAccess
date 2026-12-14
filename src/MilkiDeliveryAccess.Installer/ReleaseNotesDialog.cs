@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Globalization;
 using System.Windows.Forms;
 using MilkiDeliveryAccess.Core.Speech;
 using MilkiDeliveryAccess.Core.Updating;
@@ -33,6 +34,7 @@ namespace MilkiDeliveryAccess.Installer
         private readonly InstallerUiText _ui;
         private readonly ISpeechBackend _speech;
         private readonly string _releaseUrl;
+        private readonly Font _dialogFont;
 
         private readonly QuietRichTextBox _txtNotes;
         private readonly Label _lblLinks;
@@ -59,7 +61,23 @@ namespace MilkiDeliveryAccess.Installer
             ShowInTaskbar = false;
             ClientSize = new Size(720, 560);
             MinimumSize = new Size(520, 400);
-            Font = new Font("Segoe UI", 10F, FontStyle.Regular);
+            _dialogFont = new Font("Segoe UI", 10F, FontStyle.Regular);
+            Font = _dialogFont;
+            KeyPreview = true;
+            KeyDown += (_, e) =>
+            {
+                if (e.KeyCode == Keys.F2 && !e.Control && !e.Alt)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    _speech.RepeatLast();
+                }
+                else if (e.KeyCode == Keys.ControlKey)
+                {
+                    _speech.Stop();
+                }
+            };
+            FormClosed += (_, _) => _dialogFont.Dispose();
 
             ReleaseNotesDocument doc = MarkdownReleaseNotesParser.Parse(release.Body);
 
@@ -109,7 +127,8 @@ namespace MilkiDeliveryAccess.Installer
             for (int i = 0; i < release.Assets.Count; i++)
             {
                 var asset = release.Assets[i];
-                assetLines[i] = $"{asset.Name} ({asset.SizeBytes:N0} bytes)";
+                string formattedSize = _ui.T("installer.notes.bytes_unit", asset.SizeBytes.ToString("N0", CultureInfo.InvariantCulture));
+                assetLines[i] = $"{asset.Name} ({formattedSize})";
             }
 
             MarkdownRichTextRenderer.RenderFullReleaseNotes(
@@ -205,6 +224,7 @@ namespace MilkiDeliveryAccess.Installer
             _btnOpenUrl = new Button
             {
                 Text = _ui.BtnOpenGitHub,
+                AccessibleName = _ui.Bi("Open Release Page in Browser", "เปิดหน้า Release ในเบราว์เซอร์"),
                 AutoSize = true,
                 MinimumSize = new Size(170, 34),
                 Margin = new Padding(0, 3, 8, 3),
@@ -298,7 +318,7 @@ namespace MilkiDeliveryAccess.Installer
             }
             catch (Exception ex)
             {
-                string msg = _ui.NormalizeForSpeech(_ui.T("installer.notes.link_open_failed", ex.Message));
+                string msg = _ui.NormalizeForSpeech(_ui.T("installer.notes.link_copy_failed", ex.Message));
                 _lblLinkFeedback.Text = msg;
                 _speech.Output(msg, interrupt: false);
             }
@@ -306,9 +326,9 @@ namespace MilkiDeliveryAccess.Installer
 
         private void OpenUrlWithFeedback(string? url)
         {
-            if (!MarkdownRichTextRenderer.TryOpenSafeUrl(url, out string? error))
+            if (!MarkdownRichTextRenderer.TryOpenSafeUrl(url, out string? error, _ui.T("installer.status.invalid_url_scheme")))
             {
-                string msg = _ui.NormalizeForSpeech(_ui.T("installer.notes.link_open_failed", error ?? "Unknown error"));
+                string msg = _ui.NormalizeForSpeech(_ui.T("installer.notes.link_open_failed", error ?? _ui.T("installer.status.unknown_error")));
                 _lblLinkFeedback.Text = msg;
                 _speech.Output(msg, interrupt: false);
             }

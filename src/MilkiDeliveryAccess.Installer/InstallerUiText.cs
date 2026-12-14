@@ -45,6 +45,15 @@ namespace MilkiDeliveryAccess.Installer
             _ => T("installer.edition.unknown")
         };
 
+        public string FormatDetectedInstall(Core.Updating.DetectedGameInstall install)
+        {
+            string editionName = EditionLabel(install.Edition);
+            string modPart = string.IsNullOrEmpty(install.InstalledModVersion)
+                ? T("installer.detected.not_installed")
+                : $"v{install.InstalledModVersion}";
+            return $"{editionName} ({modPart}) \u2014 {install.GameDirectory}";
+        }
+
         public string WindowTitle => $"{T("installer.title")} v{Core.ModInfo.Version}";
         public string EditionFieldLabel => Bi("&Edition:", "เวอร์ชันเกม (&E):");
         public string DetectedFieldLabel => Bi("De&tected Installations:", "เกมที่ตรวจพบ (&T):");
@@ -104,23 +113,33 @@ namespace MilkiDeliveryAccess.Installer
             "========================================================================\r\n\r\n" +
             "Navigation:\r\n" +
             "  Tab / Shift+Tab   Move focus forward and backward through all controls.\r\n" +
-            "  Arrow Keys        Move inside dropdown lists and read the Activity Log line by line.\r\n" +
+            "  Arrow Keys        Move inside dropdown lists and read What's New or Activity Log line by line.\r\n" +
             "  Enter / Space     Activate buttons or toggle checkboxes.\r\n" +
             "  Escape            Close dialogs.\r\n\r\n" +
-            "Shortcuts:\r\n" +
-            "  F1                Open this Help dialog.\r\n" +
+            "Installer Shortcuts:\r\n" +
+            "  F1 / Alt+H        Open this Help dialog.\r\n" +
             "  F2                Repeat the last screen reader announcement.\r\n" +
             "  Control           Stop current speech immediately.\r\n" +
             "  Alt+L             Switch focus to Language selector (English / Thai).\r\n" +
             "  Alt+E             Switch focus to Game Edition selector.\r\n" +
+            "  Alt+T             Switch focus to Detected Installations list.\r\n" +
             "  Alt+D             Detect Steam installations automatically.\r\n" +
+            "  Alt+F             Switch focus to the Game Folder path box.\r\n" +
             "  Alt+B             Browse for a custom or DRM-free game folder.\r\n" +
-            "  Alt+C             Check GitHub for the latest mod release.\r\n" +
-            "  Alt+I             Download and install/update the mod from GitHub.\r\n" +
-            "  Alt+Z             Install or repair from a local release .zip file.\r\n" +
             "  Alt+V             View full formatted release notes & detected links.\r\n" +
+            "  Alt+P             Toggle Preserve user configuration files.\r\n" +
+            "  Alt+A             Toggle Also remove BepInEx loader on uninstall.\r\n" +
+            "  Alt+C             Check GitHub for the latest mod release.\r\n" +
+            "  Alt+I             Download, verify SHA-256, and install/update the mod from GitHub.\r\n" +
+            "  Alt+Z             Install or repair from a local release .zip file.\r\n" +
             "  Alt+U             Uninstall the mod safely (preserves game saves).\r\n" +
             "  Alt+G             Launch Milki Delivery.\r\n\r\n" +
+            "In-Game Quick Start (Keyboard & Controller):\r\n" +
+            "  - Help for current screen:  F1 (Keyboard) / Select or L3+R3 (Controller)\r\n" +
+            "  - Controls & Sound Cues:    Shift+F1 (Keyboard) / LT+Select (Controller)\r\n" +
+            "  - Mod Settings Menu:        F6 (Keyboard) / RT+Select (Controller)\r\n" +
+            "  - World Scanner:            F7 (Keyboard) / X in gameplay (Controller)\r\n" +
+            "  - Prompts adapt automatically between Keyboard and Controller as you play.\r\n\r\n" +
             "Startup Focus & What's New:\r\n" +
             "  - Opens directly in the Game Folder textbox so you can verify or edit your path.\r\n" +
             "  - When a newer update is detected, focus moves automatically into the What's New panel.\r\n\r\n" +
@@ -128,29 +147,40 @@ namespace MilkiDeliveryAccess.Installer
             "  - Milki Delivery Demo (Steam AppID 4694360): Supported.\r\n" +
             "  - Milki Delivery Full (Steam AppID 4259360): Ready for future release.\r\n\r\n" +
             "Locales:\r\n" +
-            "  Canonical plain-text UTF-8 locale files live in locales\\ (mod_en.txt, mod_th.txt, game_th.txt).\r\n" +
-            "  Drop custom mod_<code>.txt / game_<code>.txt files there to add community languages.\r\n",
+            "  Installed plain-text UTF-8 locale files live in BepInEx\\plugins\\MilkiDeliveryAccess\\locales\\\r\n" +
+            "  (mod_en.txt, mod_th.txt, game_th.txt). Drop custom mod_<code>.txt / game_<code>.txt files\r\n" +
+            "  there to add community languages.\r\n",
             "คู่มือการใช้งานและปุ่มลัด — ตัวติดตั้ง Milki Delivery Access\r\n" +
             "========================================================================\r\n\r\n" +
             "การเลื่อนโฟกัส:\r\n" +
             "  Tab / Shift+Tab   เลื่อนโฟกัสไปข้างหน้าและย้อนกลับครบทุกปุ่มและช่องข้อมูล\r\n" +
-            "  ปุ่มลูกศร         เลือกค่าในรายการเลื่อนลง และเลื่อนอ่านบันทึกการทำงานทีละบรรทัด\r\n" +
+            "  ปุ่มลูกศร         เลือกค่าในรายการเลื่อนลง และเลื่อนอ่านแผงมีอะไรใหม่หรือบันทึกการทำงานทีละบรรทัด\r\n" +
             "  Enter / Space     กดปุ่ม หรือสลับช่องทำเครื่องหมาย\r\n" +
             "  Escape            ปิดหน้าต่างป๊อปอัป\r\n\r\n" +
-            "ปุ่มลัด:\r\n" +
-            "  F1                เปิดหน้าต่างคู่มือนี้\r\n" +
+            "ปุ่มลัดในตัวติดตั้ง:\r\n" +
+            "  F1 / Alt+H        เปิดหน้าต่างคู่มือนี้\r\n" +
             "  F2                ฟังข้อความประกาศล่าสุดซ้ำ\r\n" +
             "  Control           หยุดเสียงอ่านทันที\r\n" +
             "  Alt+L             เลือกภาษา (ภาษาไทย / ภาษาอังกฤษ)\r\n" +
             "  Alt+E             เลือกเวอร์ชันเกม (Demo / Full)\r\n" +
+            "  Alt+T             เลื่อนโฟกัสไปรายการเกมที่ตรวจพบ\r\n" +
             "  Alt+D             ค้นหาโฟลเดอร์เกมจาก Steam อัตโนมัติ\r\n" +
+            "  Alt+F             เลื่อนโฟกัสไปช่องพาธโฟลเดอร์เกม\r\n" +
             "  Alt+B             เลือกโฟลเดอร์เกมด้วยตนเอง\r\n" +
-            "  Alt+C             ตรวจสอบอัปเดตล่าสุดจาก GitHub\r\n" +
-            "  Alt+I             ดาวน์โหลดและติดตั้งหรืออัปเดตม็อดจาก GitHub\r\n" +
-            "  Alt+Z             ติดตั้งหรือซ่อมแซมจากไฟล์ .zip ในเครื่อง\r\n" +
             "  Alt+V             อ่านรายละเอียดเวอร์ชันแบบจัดรูปแบบและลิงก์ที่ตรวจพบ\r\n" +
+            "  Alt+P             สลับตัวเลือกเก็บไฟล์การตั้งค่าของผู้ใช้ไว้\r\n" +
+            "  Alt+A             สลับตัวเลือกลบตัวโหลด BepInEx ออกด้วยเมื่อถอนการติดตั้ง\r\n" +
+            "  Alt+C             ตรวจสอบอัปเดตล่าสุดจาก GitHub\r\n" +
+            "  Alt+I             ดาวน์โหลด ตรวจสอบค่าแฮช SHA-256 และติดตั้งหรืออัปเดตม็อดจาก GitHub\r\n" +
+            "  Alt+Z             ติดตั้งหรือซ่อมแซมจากไฟล์ .zip ในเครื่อง\r\n" +
             "  Alt+U             ถอนการติดตั้งม็อดอย่างปลอดภัย (ไม่ลบไฟล์เซฟเกม)\r\n" +
             "  Alt+G             เปิดเกม Milki Delivery\r\n\r\n" +
+            "เริ่มต้นใช้งานในเกม (คีย์บอร์ดและคอนโทรลเลอร์):\r\n" +
+            "  - คู่มือหน้าจอปัจจุบัน:     F1 (คีย์บอร์ด) / Select หรือ L3+R3 (คอนโทรลเลอร์)\r\n" +
+            "  - รายการปุ่มและเสียงสัญญาณ: Shift+F1 (คีย์บอร์ด) / LT+Select (คอนโทรลเลอร์)\r\n" +
+            "  - เมนูตั้งค่าม็อด:           F6 (คีย์บอร์ด) / RT+Select (คอนโทรลเลอร์)\r\n" +
+            "  - ตัวสแกนวัตถุรอบตัว:       F7 (คีย์บอร์ด) / X ระหว่างเล่นเกม (คอนโทรลเลอร์)\r\n" +
+            "  - คำแนะนำและปุ่มลัดจะสลับระหว่างคีย์บอร์ดกับคอนโทรลเลอร์โดยอัตโนมัติขณะเล่น\r\n\r\n" +
             "โฟกัสเริ่มต้นและแผงมีอะไรใหม่:\r\n" +
             "  - เมื่อเปิดโปรแกรม โฟกัสจะอยู่ที่ช่องโฟลเดอร์เกมทันทีเพื่อตรวจสอบหรือแก้ไขได้สะดวก\r\n" +
             "  - เมื่อตรวจพบอัปเดตเวอร์ชันใหม่ โฟกัสจะเลื่อนไปยังแผงมีอะไรใหม่ให้อัตโนมัติ\r\n\r\n" +
@@ -158,14 +188,15 @@ namespace MilkiDeliveryAccess.Installer
             "  - Milki Delivery Demo (Steam AppID 4694360): รองรับแล้ว\r\n" +
             "  - Milki Delivery เวอร์ชันเต็ม (Steam AppID 4259360): เตรียมพร้อมสำหรับรุ่นถัดไป\r\n\r\n" +
             "ไฟล์ภาษา (Locales):\r\n" +
-            "  ใช้ไฟล์ข้อความธรรมดา UTF-8 ในโฟลเดอร์ locales\\ (mod_en.txt, mod_th.txt, game_th.txt)\r\n" +
-            "  สามารถเพิ่มภาษาอื่นได้โดยวางไฟล์ mod_<รหัส>.txt และ game_<รหัส>.txt ในโฟลเดอร์ดังกล่าว\r\n");
+            "  ไฟล์ภาษาข้อความธรรมดา UTF-8 ที่ติดตั้งแล้วอยู่ในโฟลเดอร์ BepInEx\\plugins\\MilkiDeliveryAccess\\locales\\\r\n" +
+            "  (mod_en.txt, mod_th.txt, game_th.txt) สามารถวางไฟล์ mod_<รหัส>.txt และ game_<รหัส>.txt\r\n" +
+            "  เพื่อเพิ่มภาษาเพิ่มเติมได้\r\n");
 
         public string WhatsNewGroupTitle => T("installer.group.whats_new");
         public string WhatsNewSummaryLabel => T("installer.label.whats_new_summary").TrimEnd(':');
         public string BtnViewFullNotes => Bi("&View Full Release Notes", "ดูรายละเอียดเวอร์ชันทั้งหมด (&V)");
         public string ReleaseNotesTitle => T("installer.notes.title");
-        public string BtnOpenGitHub => Bi("&Open Release Page in Browser", "เปิดหน้า Release ในเบราว์เซอร์ (&O)");
+        public string BtnOpenGitHub => Bi("Open &Release Page in Browser", "เปิดหน้า Release ในเบราว์เซอร์ (&R)");
         public string BtnOpenSelectedLink => Bi("Open Selected &Link", "เปิดลิงก์ที่เลือก (&L)");
         public string BtnCopySelectedLink => Bi("&Copy Selected Link", "คัดลอกลิงก์ที่เลือก (&C)");
     }

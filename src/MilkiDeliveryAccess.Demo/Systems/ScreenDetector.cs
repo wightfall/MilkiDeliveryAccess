@@ -41,15 +41,15 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return ScreenId.DemoLetters;
             }
 
+            if (IsSaveResetOpen)
+            {
+                return ScreenId.SaveResetModal;
+            }
+
             string scene = SceneTransitionManager.CurrentScene;
 
             if (scene == SceneTransitionManager.SCENE_MENU_MAIN)
             {
-                if (IsSaveResetOpen)
-                {
-                    return ScreenId.SaveResetModal;
-                }
-
                 var mainMenu = GameReflection.GetSingleton<MainMenuManager>();
                 if (mainMenu != null)
                 {
