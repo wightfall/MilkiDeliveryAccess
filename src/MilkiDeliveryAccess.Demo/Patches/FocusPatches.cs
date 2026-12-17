@@ -3,6 +3,7 @@ using BepInEx.Logging;
 using HarmonyLib;
 using MilkiDeliveryAccess.Core.Diagnostics;
 using MilkiDeliveryAccess.Core.Speech;
+using MilkiDeliveryAccess.Demo.Input;
 using MilkiDeliveryAccess.Demo.Reflection;
 using MilkiDeliveryAccess.Demo.Systems;
 using UnityEngine;
@@ -107,15 +108,12 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 if (SceneTransitionManager.IsLoading) return false;
                 if (Singleton<TEMP_LettersManager>.HasInstance && TEMP_LettersManager.IsActive) return false;
 
-                // Ignore Alt+Enter (fullscreen toggle) so it never accidentally advances dialogue.
-                var kb = Keyboard.current;
-                bool altHeld = kb != null
-                    ? (kb.leftAltKey.isPressed || kb.rightAltKey.isPressed)
-                    : (UnityEngine.Input.GetKey(KeyCode.LeftAlt) || UnityEngine.Input.GetKey(KeyCode.RightAlt));
-                if (altHeld) return false;
+                // Ignore Alt+Enter (fullscreen toggle) so it never accidentally advances dialogue,
+                // verifying physical Alt state so a stuck Alt key across Alt-Tab/Steam Overlay never blocks Enter.
+                if (ModInput.IsAltHeldSafe()) return false;
 
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin != null && plugin.IsAnyModOverlayOpen)
+                if (plugin != null && (plugin.IsAnyModOverlayOpen || plugin.IsSteamOverlayOpen))
                 {
                     return false;
                 }
@@ -134,7 +132,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
             {
                 if (!Application.isFocused) return false;
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin != null && plugin.IsAnyModOverlayOpen)
+                if (plugin != null && (plugin.IsAnyModOverlayOpen || plugin.IsSteamOverlayOpen))
                 {
                     return false;
                 }
@@ -171,6 +169,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 if (!Application.isFocused) return false;
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
                 if (plugin == null) return true;
+                if (plugin.IsSteamOverlayOpen || plugin.ShouldSuppressSteamCancel) return false;
 
                 return !ShouldBlockGameCancel(plugin);
             }
@@ -395,6 +394,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
             if (plugin == null) return false;
 
             if (plugin.IsAnyModOverlayOpen
+                || plugin.IsSteamOverlayOpen
                 || ScreenDetector.IsSaveResetOpen
                 || ScreenDetector.IsFarmResultsOpen
                 || plugin.IsSelectingCowFood

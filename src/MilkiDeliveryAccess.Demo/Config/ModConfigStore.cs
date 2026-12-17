@@ -67,15 +67,16 @@ namespace MilkiDeliveryAccess.Demo.Config
     }
 
     /// <summary>
-    /// Binds all 45 <see cref="ModSettingsData"/> properties to BepInEx <see cref="ConfigFile"/>
+    /// Binds all 46 <see cref="ModSettingsData"/> properties to BepInEx <see cref="ConfigFile"/>
     /// with single-write dirty-checked persistence and automatic legacy key migration.
     /// </summary>
     internal sealed class ModConfigStore
     {
         private readonly ConfigFile _config;
 
-        // Group 1 — General & Speech (20 entries)
+        // Group 1 — General & Speech (21 entries)
         private readonly ConfigEntry<string> _language;
+        private readonly ConfigEntry<bool> _showStartupDemoNotice;
         private readonly ConfigEntry<bool> _interruptOnNavigation;
         private readonly ConfigEntry<bool> _announceSoundCuePreview;
         private readonly ConfigEntry<bool> _autoReadTooltips;
@@ -140,8 +141,9 @@ namespace MilkiDeliveryAccess.Demo.Config
             config.SaveOnConfigSet = false;
             try
             {
-                // Group 1 — General & Speech (20 entries)
+                // Group 1 — General & Speech (21 entries)
                 _language = config.Bind("General", "Language", defaults.Language, "Mod and screen reader language code (en, th, or external locale code).");
+                _showStartupDemoNotice = config.Bind("General", "ShowStartupDemoNotice", defaults.ShowStartupDemoNotice, "Show the Demo welcome notice dialog each time the game starts. Turn off to go straight to the Main Menu on launch.");
                 _interruptOnNavigation = config.Bind("Speech", "InterruptOnNavigation", defaults.InterruptOnNavigation, "Interrupt previous speech immediately when navigating menus or targets.");
                 _announceSoundCuePreview = config.Bind("Speech", "AnnounceSoundCuePreview", defaults.AnnounceSoundCuePreview, "Announce 'Playing sound cue' when previewing cues in Shift+F1 (turn off to hear only the sound).");
                 _autoReadTooltips = config.Bind("Speech", "AutoReadTooltips", defaults.AutoReadTooltips, "Automatically speak hover tooltips when activated.");
@@ -216,6 +218,7 @@ namespace MilkiDeliveryAccess.Demo.Config
         {
             var data = ModSettingsData.CreateDefaults();
             data.Language = _language.Value;
+            data.ShowStartupDemoNotice = _showStartupDemoNotice.Value;
             data.InterruptOnNavigation = _interruptOnNavigation.Value;
             data.AnnounceSoundCuePreview = _announceSoundCuePreview.Value;
             data.AutoReadTooltips = _autoReadTooltips.Value;
@@ -285,6 +288,7 @@ namespace MilkiDeliveryAccess.Demo.Config
             try
             {
                 SetStringIfChanged(_language, data.Language, ref dirty);
+                SetIfChanged(_showStartupDemoNotice, data.ShowStartupDemoNotice, ref dirty);
                 SetIfChanged(_interruptOnNavigation, data.InterruptOnNavigation, ref dirty);
                 SetIfChanged(_announceSoundCuePreview, data.AnnounceSoundCuePreview, ref dirty);
                 SetIfChanged(_autoReadTooltips, data.AutoReadTooltips, ref dirty);

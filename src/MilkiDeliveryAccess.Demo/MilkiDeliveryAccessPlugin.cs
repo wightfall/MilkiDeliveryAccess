@@ -57,6 +57,7 @@ namespace MilkiDeliveryAccess.Demo
         private Harmony? _harmony;
         private ModConfigStore _configStore = null!;
         private ModInput _input = null!;
+        private SteamOverlayMonitor _steamOverlay = null!;
         private ScreenDetector _screenDetector = null!;
         private HelpBrowserController _helpBrowser = null!;
         private ModSettingsController _modSettings = null!;
@@ -72,10 +73,20 @@ namespace MilkiDeliveryAccess.Demo
         private bool _announcedWelcome;
         private bool _appliedAutoClickPref;
         private float _lastUpdateErrorLogTime = -10f;
+        private bool _preOverlayHoldActive;
+        private float _preOverlayHoldExpiresAt;
+        private bool _speechHoldForAutoDismiss;
+        private float _speechHoldExpiresAt;
+
+        private const float PreOverlaySpeechHoldSeconds = 0.038f;
+        private const float AutoDismissSpeechHoldHardCapSeconds = 0.45f;
+        private const long RecentUtteranceReplayWindowMs = 500;
 
         internal bool IsHelpBrowserOpen => _helpBrowser != null && _helpBrowser.IsOpen;
         internal bool IsModSettingsOpen => _modSettings != null && _modSettings.IsOpen;
         internal bool IsWorldScannerOpen => _worldScanner != null && _worldScanner.IsOpen;
+        internal bool IsSteamOverlayOpen => _steamOverlay != null && _steamOverlay.IsOverlayOpen;
+        internal bool ShouldSuppressSteamCancel => _steamOverlay != null && _steamOverlay.ShouldSuppressCancel;
         internal bool IsAnyModOverlayOpen => IsHelpBrowserOpen || IsModSettingsOpen || IsWorldScannerOpen;
         internal bool IsSelectingCowFood => _fsi != null && _fsi.IsSelectingCowFood;
         internal bool AutoReadTooltips => Settings != null && Settings.AutoReadTooltips;
@@ -91,7 +102,7 @@ namespace MilkiDeliveryAccess.Demo
 
         internal bool CanSpeakGameEvent()
         {
-            return Application.isFocused && !IsAnyModOverlayOpen;
+            return Application.isFocused && !IsAnyModOverlayOpen && !IsSteamOverlayOpen;
         }
 
         private void Awake()
@@ -99,7 +110,7 @@ namespace MilkiDeliveryAccess.Demo
             Instance = this;
             Log = Logger;
 
-            // 1. Bind & load all 45 ModSettingsData entries from BepInEx config
+            // 1. Bind & load all 46 ModSettingsData entries from BepInEx config
             _configStore = new ModConfigStore(Config);
             Settings = _configStore.Load();
 
@@ -129,6 +140,7 @@ namespace MilkiDeliveryAccess.Demo
             InputModeTracker = new InputModeTracker();
             InputModeTracker.ModeChanged += OnInputModeChanged;
             _input = new ModInput(InputModeTracker);
+            _steamOverlay = new SteamOverlayMonitor(msg => Logger.LogInfo(msg), LogDebug);
             Loc.ActiveInputMode = InputModeTracker.ActiveMode;
             _screenDetector = new ScreenDetector();
             FocusManager = new FocusManager(Speech, Loc, Audio, Settings);
@@ -212,7 +224,7 @@ namespace MilkiDeliveryAccess.Demo
                 $"=== {ModInfo.DemoPluginName} v{ModInfo.Version} Startup Summary === " +
                 $"Prism={prismVersion} (Backend='{Speech.ActiveBackendName}', ScreenReader={Speech.IsScreenReaderBackend}, Available={Speech.IsAvailable}) | " +
                 $"Language='{Loc.CurrentLanguage}' (ExternalFiles={loadedLocales}, ThaiGameStrings={thaiStrings}) | " +
-                $"WrapMenus={Settings.WrapMenus}, FirstLetterNav={Settings.FirstLetterNavigation}, ShiftTab={Settings.EnableShiftTabNavigation}, DebugLogging={Settings.DebugLogging} | " +
+                $"WrapMenus={Settings.WrapMenus}, FirstLetterNav={Settings.FirstLetterNavigation}, ShiftTab={Settings.EnableShiftTabNavigation}, StartupDemoNotice={Settings.ShowStartupDemoNotice}, SteamOverlayLoaded={_steamOverlay.IsSteamOverlayLoaded}, DebugLogging={Settings.DebugLogging} | " +
                 $"HarmonyPatchesApplied={patchCount} (Healthy={PatchHealth.SucceededCount}/{PatchHealth.TotalCount}, Failed={PatchHealth.FailedCount})");
         }
 
@@ -344,6 +356,29 @@ namespace MilkiDeliveryAccess.Demo
             StartCoroutine(RefreshAfterSceneLoad());
         }
 
+        internal void EnsureWelcomeAnnounced()
+        {
+            if (_announcedWelcome || Speech == null || Loc == null)
+            {
+                return;
+            }
+
+            _announcedWelcome = true;
+            // Upgrade fallback engine before queuing welcome so NVDA/Narrator speaks mod.loaded FIRST,
+            // ahead of either the Demo welcome notice (when enabled) or Main Menu (when Demo notice is disabled).
+            Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
+            Speech.Enqueue(Loc.T("mod.loaded"), SpeechPriority.Queued);
+
+            if (PatchHealth != null && !PatchHealth.IsFullyHealthy)
+            {
+                string warn = PatchHealth.FormatWarningAnnouncement(Loc);
+                if (!string.IsNullOrEmpty(warn))
+                {
+                    Speech.Enqueue(warn, SpeechPriority.Queued);
+                }
+            }
+        }
+
         private IEnumerator RefreshAfterSceneLoad()
         {
             // Wait two frames so the Unity window & scene managers are live (enables Windows Narrator UIA)
@@ -354,21 +389,8 @@ namespace MilkiDeliveryAccess.Demo
             // Only probe if backend is unavailable or on a fallback engine (OneCore/SAPI).
             Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
 
-            if (!_announcedWelcome)
-            {
-                _announcedWelcome = true;
-                // Queue so startup mod.loaded NEVER interrupts or cuts off the Demo welcome popup!
-                Speech.Enqueue(Loc.T("mod.loaded"), SpeechPriority.Queued);
-
-                if (PatchHealth != null && !PatchHealth.IsFullyHealthy)
-                {
-                    string warn = PatchHealth.FormatWarningAnnouncement(Loc);
-                    if (!string.IsNullOrEmpty(warn))
-                    {
-                        Speech.Enqueue(warn, SpeechPriority.Queued);
-                    }
-                }
-            }
+            // Fallback in case the initial scene had no early letter/screen transition announcement yet
+            EnsureWelcomeAnnounced();
 
             try
             {
@@ -394,6 +416,7 @@ namespace MilkiDeliveryAccess.Demo
 
             if (!hasFocus)
             {
+                ReleaseShiftTabSpeechHold(notifyNoOverlayIfPreHold: false);
                 RunSubsystem("AudioBeaconSystem", () => Audio?.StopAll());
                 RunSubsystem("WorldNavigationController", () => _worldNav?.CancelManualRiding());
                 LogDebug("Application lost focus (Alt-Tab / Steam Overlay) — paused mod input and beacon.");
@@ -402,7 +425,7 @@ namespace MilkiDeliveryAccess.Demo
             {
                 // Upgrade fallback speech engine to UIA/NVDA as soon as Unity's HWND gains focus
                 // so the very first spoken popup never starts on OneCore and gets cut off later.
-                Speech?.RefreshBackend(onlyIfUnavailableOrFallback: true);
+                Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
                 if (EventSystem.current != null)
                 {
                     EventSystem.current.sendNavigationEvents = false;
@@ -432,10 +455,69 @@ namespace MilkiDeliveryAccess.Demo
             }
         }
 
+        private void ReleaseShiftTabSpeechHold(bool notifyNoOverlayIfPreHold)
+        {
+            bool wasPreHoldOnly = _preOverlayHoldActive && !_speechHoldForAutoDismiss;
+            _preOverlayHoldActive = false;
+            _preOverlayHoldExpiresAt = 0f;
+            _speechHoldForAutoDismiss = false;
+            _speechHoldExpiresAt = 0f;
+
+            if (wasPreHoldOnly && notifyNoOverlayIfPreHold)
+            {
+                _steamOverlay?.NotifyShiftTabNoOverlayObserved();
+            }
+
+            if (Speech != null && Speech.IsEmissionHeld)
+            {
+                Speech.EndEmissionHold(Loc?.CurrentLanguage);
+            }
+        }
+
+        private void UpdateShiftTabSpeechHold()
+        {
+            if (Speech == null)
+            {
+                return;
+            }
+
+            if (!Speech.IsEmissionHeld)
+            {
+                _preOverlayHoldActive = false;
+                _speechHoldForAutoDismiss = false;
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            if (_speechHoldForAutoDismiss)
+            {
+                if (_steamOverlay != null && _steamOverlay.ShouldHoldSpeechAfterAutoDismiss && now < _speechHoldExpiresAt)
+                {
+                    return;
+                }
+                ReleaseShiftTabSpeechHold(notifyNoOverlayIfPreHold: false);
+                return;
+            }
+
+            if (_preOverlayHoldActive)
+            {
+                if (now < _preOverlayHoldExpiresAt)
+                {
+                    return;
+                }
+                ReleaseShiftTabSpeechHold(notifyNoOverlayIfPreHold: true);
+                return;
+            }
+
+            Speech.EndEmissionHold(Loc?.CurrentLanguage);
+        }
+
         private void LateUpdate()
         {
             try
             {
+                UpdateShiftTabSpeechHold();
+
                 // If queued speech is about to flush on a fallback engine (e.g. OneCore at startup),
                 // upgrade to UIA/screen reader BEFORE flushing so the utterance is never cut off mid-speech.
                 if (Speech != null && Speech.PendingQueueCount > 0 && !Speech.IsScreenReaderBackend)
@@ -458,6 +540,113 @@ namespace MilkiDeliveryAccess.Demo
 
         private void UpdateCore()
         {
+            // Monitor Steam Overlay state and low-level Shift+Tab / F8 hook before focus gate
+            // because Steam Overlay keeps Application.isFocused == true while stealing Unity keyboard input.
+            _steamOverlay.Update(
+                Settings.EnableShiftTabNavigation,
+                out bool steamOverlayOpened,
+                out bool steamOverlayClosed,
+                out bool steamOverlaySilentRecovered,
+                out bool steamOverlayAutoDismissStarted,
+                out bool steamOverlayCloseRequested,
+                out bool lowLevelShiftTab,
+                out bool lowLevelForwardTab);
+
+            if (steamOverlayAutoDismissStarted)
+            {
+                // Hold speech emission across synthetic VK_ESCAPE auto-dismiss + post-key-up settle so NVDA
+                // never silences the Shift+Tab navigation announcement mid-utterance (cutting off "X of 5").
+                _preOverlayHoldActive = false;
+                _speechHoldForAutoDismiss = true;
+                _speechHoldExpiresAt = Time.unscaledTime + AutoDismissSpeechHoldHardCapSeconds;
+                bool alreadyHeld = Speech.IsEmissionHeld;
+                if (!alreadyHeld)
+                {
+                    Speech.BeginEmissionHold();
+                }
+                if (!Speech.HasHeldUtterance)
+                {
+                    string? recent = Speech.GetRecentDispatchedText(RecentUtteranceReplayWindowMs);
+                    if (!string.IsNullOrEmpty(recent))
+                    {
+                        Speech.StageReplayDuringHold(recent, Loc.CurrentLanguage);
+                    }
+                }
+            }
+
+            if (steamOverlayOpened)
+            {
+                ReleaseShiftTabSpeechHold(notifyNoOverlayIfPreHold: false);
+                RunSubsystem("AudioBeaconSystem", () => Audio?.StopAll());
+                RunSubsystem("WorldNavigationController", () => _worldNav?.CancelManualRiding());
+                _input.Clear();
+                _input.DiscardPendingDeviceNotices();
+                Logger.LogInfo("Steam Overlay opened — paused mod input and beacon.");
+                Speech.Enqueue(Loc.T("mod.steam_overlay.opened"), SpeechPriority.High);
+            }
+            else if (steamOverlayClosed)
+            {
+                ReleaseShiftTabSpeechHold(notifyNoOverlayIfPreHold: false);
+                _input.OnFocusChanged(true);
+                Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
+                if (EventSystem.current != null)
+                {
+                    EventSystem.current.sendNavigationEvents = false;
+                }
+                ScreenId resumedScreen = RunSubsystem(
+                    "ScreenDetector",
+                    () => _screenDetector.Detect(IsHelpBrowserOpen, IsModSettingsOpen, IsWorldScannerOpen),
+                    ScreenId.Unknown);
+                string resumedName = HelpRegistry.GetScreenName(resumedScreen, Loc);
+                Logger.LogInfo($"Steam Overlay closed — returned to {resumedScreen}.");
+                Speech.Enqueue(Loc.T("mod.steam_overlay.closed", resumedName), SpeechPriority.High);
+                if (!IsAnyModOverlayOpen)
+                {
+                    HandleOverlayClosedFocus(null, announce: true);
+                }
+            }
+            else if (steamOverlaySilentRecovered)
+            {
+                _input.OnSilentOverlayDismissed();
+                if (EventSystem.current != null)
+                {
+                    EventSystem.current.sendNavigationEvents = false;
+                }
+                if (!IsAnyModOverlayOpen)
+                {
+                    ScreenId cur = RunSubsystem(
+                        "ScreenDetector",
+                        () => _screenDetector.Detect(false, false, false),
+                        ScreenId.Unknown);
+                    RunSubsystem("FocusManager", () => FocusManager?.HealCurrentScreenFocus(cur));
+                }
+            }
+
+            if (steamOverlayCloseRequested)
+            {
+                ReleaseShiftTabSpeechHold(notifyNoOverlayIfPreHold: false);
+                Logger.LogInfo("Closing Steam Overlay via F8 shortcut.");
+                Speech.Enqueue(Loc.T("mod.steam_overlay.closing"), SpeechPriority.High);
+                _steamOverlay.TriggerCloseOverlayAsync();
+            }
+
+            UpdateShiftTabSpeechHold();
+
+            if (_steamOverlay.IsOverlayOpen)
+            {
+                _input.Clear();
+                _input.DiscardPendingDeviceNotices();
+                if (Settings.EnableDebugCommands && _debugRunner != null)
+                {
+                    ScreenId ovScreen = RunSubsystem(
+                        "ScreenDetector",
+                        () => _screenDetector.Detect(IsHelpBrowserOpen, IsModSettingsOpen, IsWorldScannerOpen),
+                        ScreenId.Unknown);
+                    RunSubsystem("DebugCommandRunner", () => _debugRunner.Update(ovScreen));
+                }
+                return;
+            }
+
             // Steam Overlay / Alt-Tab safety: never poll keys or pulse audio beacon while unfocused
             if (!Application.isFocused)
             {
@@ -489,7 +678,35 @@ namespace MilkiDeliveryAccess.Demo
                 // Ignore if PlayerPrefsController layout changes in a future build
             }
 
-            _input.Poll(Settings.EnableShiftTabNavigation);
+            _input.Poll(
+                Settings.EnableShiftTabNavigation,
+                lowLevelShiftTab,
+                _steamOverlay.ShouldSuppressCancel,
+                _steamOverlay.IsShiftPhysicallyHeld,
+                lowLevelForwardTab);
+
+            if (_input.CloseOverlayF8)
+            {
+                _steamOverlay.NotifyUnityObservedF8();
+            }
+            _steamOverlay.NotifyUnityShiftState(_input.ShiftHeld);
+            if (_input.ShiftTab && !lowLevelShiftTab)
+            {
+                _steamOverlay.NotifyUnityShiftTab();
+                if (_steamOverlay.ShouldPreHoldShiftTabSpeech)
+                {
+                    _preOverlayHoldActive = true;
+                    _preOverlayHoldExpiresAt = Time.unscaledTime + PreOverlaySpeechHoldSeconds;
+                    if (!Speech.IsEmissionHeld)
+                    {
+                        Speech.BeginEmissionHold();
+                    }
+                }
+            }
+            else if (_preOverlayHoldActive && !_speechHoldForAutoDismiss && _input.HasNonShiftTabInputThisFrame)
+            {
+                ReleaseShiftTabSpeechHold(notifyNoOverlayIfPreHold: false);
+            }
 
             // Announce controller plug/unplug events (InputSystem.onDeviceChange) cleanly on the Unity main thread
             while (_input.TryDequeueDeviceNotice(out var deviceNotice))
@@ -521,6 +738,23 @@ namespace MilkiDeliveryAccess.Demo
                     RunSubsystem("WorldScanner", () => _worldScanner.Close(announce: false));
                 }), false))
             {
+                return;
+            }
+
+            // 1b. F8 when Steam Overlay is NOT open: reset any stuck keys, heal game focus, and confirm current screen
+            if (_input.CloseOverlayF8)
+            {
+                ModInput.ResetInputDevicesSafe();
+                if (EventSystem.current != null)
+                {
+                    EventSystem.current.sendNavigationEvents = false;
+                }
+                string screenName = HelpRegistry.GetScreenName(currentScreen, Loc);
+                Speech.Enqueue(Loc.T("mod.steam_overlay.not_open", screenName), SpeechPriority.High);
+                if (!IsAnyModOverlayOpen)
+                {
+                    HandleOverlayClosedFocus(null, announce: true);
+                }
                 return;
             }
 
@@ -689,6 +923,13 @@ namespace MilkiDeliveryAccess.Demo
                 return;
             }
 
+            // Ensure "Milki Delivery Access loaded..." is ALWAYS spoken first before the initial
+            // Main Menu or Demo welcome notice announcement on game startup.
+            if (!_announcedWelcome)
+            {
+                EnsureWelcomeAnnounced();
+            }
+
             // Announce screen name for screens that don't speak a richer entry banner via patch/controller
             bool skipGenericHeader = current == ScreenId.Dialogue
                 || current == ScreenId.InteractionPopup
@@ -708,9 +949,18 @@ namespace MilkiDeliveryAccess.Demo
                 || current == ScreenId.Credits
                 || current == ScreenId.IntroCutscene;
 
+            bool interruptDismissedDemo = previous == ScreenId.DemoLetters && current == ScreenId.MainMenu;
+            if (interruptDismissedDemo)
+            {
+                // Stop any ongoing long Demo notice utterance immediately so Main Menu speaks right away
+                Speech.Stop();
+            }
+
             if (!skipGenericHeader && Settings.AutoReadScreenTransitions)
             {
-                Speech.Enqueue(HelpRegistry.GetScreenName(current, Loc), SpeechPriority.Queued);
+                Speech.Enqueue(
+                    HelpRegistry.GetScreenName(current, Loc),
+                    interruptDismissedDemo ? SpeechPriority.Interrupt : SpeechPriority.Queued);
             }
 
             if (current == ScreenId.GameplayStopped)
@@ -816,6 +1066,18 @@ namespace MilkiDeliveryAccess.Demo
         internal void SimulateFocusForDebug(bool hasFocus)
         {
             OnApplicationFocus(hasFocus);
+        }
+
+        internal bool SimulateSteamOverlayForDebug(bool open)
+        {
+            return _steamOverlay != null && _steamOverlay.SimulateOverlayStateForDebug(open);
+        }
+
+        internal string GetSteamOverlayStatusForDebug()
+        {
+            return _steamOverlay != null
+                ? $"steamOverlayLoaded={_steamOverlay.IsSteamOverlayLoaded}, overlayOpen={_steamOverlay.IsOverlayOpen}, hookInstalled={_steamOverlay.IsLowLevelHookInstalled}, matchedPid={_steamOverlay.MatchedCurrentPid}"
+                : "steamOverlay=null";
         }
 
         internal void CloseAllModOverlaysForDebug()
@@ -963,6 +1225,7 @@ namespace MilkiDeliveryAccess.Demo
             _helpBrowser?.ForceCloseOnTeardown();
             _modSettings?.ForceCloseOnTeardown();
             _worldScanner?.ForceCloseOnTeardown();
+            _steamOverlay?.Dispose();
             _input?.Dispose();
             Audio?.Dispose();
             RestoreGameInputSystemOnTeardown();

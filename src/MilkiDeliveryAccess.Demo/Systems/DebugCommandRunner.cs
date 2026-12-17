@@ -234,7 +234,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                                "open_menu <main|settings|credits|inventory|map|map_signpost|quests|pause|pause_settings|upgrades|shop|farmcow|delivery|night|interaction|dialogue|dialogue_multi>, " +
                                "close_menus, spawn_road_animal, spawn_road_event, spawn_road_dog, trigger_daystate <morning|day|sunset|night>, " +
                                "give_resources <money> <milk> <energy> [hay], teleport <ELocationId>, travel <ELocationId>, " +
-                               "set_setting <id> <value>, ride <left|right|stop> [frames], queue_key <key>, queue_key_text <key> <text>, queue_pad <action>, queue_text <text>, simulate_focus <false|true>, simulate_device <connect|disconnect> [id] [name], input_mode [keyboard|controller], wait <ms>";
+                               "set_setting <id> <value>, ride <left|right|stop> [frames], queue_key <key>, queue_key_text <key> <text>, queue_pad <action>, queue_text <text>, simulate_focus <false|true>, simulate_overlay <open|close>, simulate_device <connect|disconnect> [id] [name], input_mode [keyboard|controller], wait <ms>";
 
                     case "dump_map":
                         return _plugin.DumpMapPointsForDebug();
@@ -377,6 +377,22 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         _plugin.SimulateFocusForDebug(focused);
                         return $"ok: simulated OnApplicationFocus({focused})";
 
+                    case "simulate_overlay":
+                    {
+                        if (parts.Length < 2)
+                        {
+                            return "error: usage simulate_overlay <open|close>";
+                        }
+                        string mode = parts[1].ToLowerInvariant();
+                        bool openState;
+                        if (mode == "open" || mode == "true" || mode == "on") openState = true;
+                        else if (mode == "close" || mode == "false" || mode == "off") openState = false;
+                        else return "error: usage simulate_overlay <open|close>";
+                        yieldFrame = true;
+                        bool changed = _plugin.SimulateSteamOverlayForDebug(openState);
+                        return $"ok: simulated Steam Overlay {(openState ? "open" : "close")} (changed={changed})";
+                    }
+
                     case "simulate_device":
                         yieldFrame = true;
                         return ExecuteSimulateDevice(line, parts);
@@ -420,7 +436,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             return $"scene='{scene}', screen={currentScreen}, selected='{selected}', sendNav={sendNav}, focused={Application.isFocused}, " +
                    $"timeScale={Time.timeScale:0.##}, lang={_plugin.Loc.CurrentLanguage}, inputMode={_plugin.InputModeTracker.ActiveMode}, controllers={_plugin.InputModeTracker.ConnectedControllerCount}, " +
                    $"backend='{_plugin.Speech.ActiveBackendName}', " +
-                   $"wrap={_plugin.Settings.WrapMenus}, shiftTab={_plugin.Settings.EnableShiftTabNavigation}, bufferAll={bufAll}, " +
+                   $"wrap={_plugin.Settings.WrapMenus}, shiftTab={_plugin.Settings.EnableShiftTabNavigation}, {_plugin.GetSteamOverlayStatusForDebug()}, bufferAll={bufAll}, " +
                    $"gameSounds={Patches.GameplayPatches.GameSoundPlayCount}, {locInfo}";
         }
 
@@ -473,7 +489,15 @@ namespace MilkiDeliveryAccess.Demo.Systems
             switch (kind.ToLowerInvariant())
             {
                 case "first":
-                    TEMP_LettersManager.OpenFirstTimeMenu();
+                    Patches.DialogueAndPopupPatches.AllowOpenFirstTimeForDebug = true;
+                    try
+                    {
+                        TEMP_LettersManager.OpenFirstTimeMenu();
+                    }
+                    finally
+                    {
+                        Patches.DialogueAndPopupPatches.AllowOpenFirstTimeForDebug = false;
+                    }
                     return "ok: opened first-time letter";
                 case "back":
                     TEMP_LettersManager.OpenBackToMenu();
@@ -933,6 +957,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     _plugin.Loc.SetLanguage(rawVal);
                     s.Language = _plugin.Loc.CurrentLanguage;
                     break;
+                case "show_startup_demo_notice": ok = TryBool(out bool b34); if (ok) s.ShowStartupDemoNotice = b34; break;
                 case "interrupt_on_navigation": ok = TryBool(out bool b1); if (ok) s.InterruptOnNavigation = b1; break;
                 case "announce_sound_cue_preview": ok = TryBool(out bool b2); if (ok) s.AnnounceSoundCuePreview = b2; break;
                 case "auto_read_tooltips": ok = TryBool(out bool b3); if (ok) s.AutoReadTooltips = b3; break;

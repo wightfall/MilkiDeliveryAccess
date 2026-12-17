@@ -13,7 +13,7 @@ namespace MilkiDeliveryAccess.Tests
 {
     public sealed class LocalizationTests
     {
-        private const int ExpectedModKeyCount = 728;
+        private const int ExpectedModKeyCount = 737;
         private const int ExpectedGameThKeyCount = 944;
 
         private static readonly Regex FormatPlaceholderRegex = new Regex(@"\{(\d+)(?:[^}]*)\}", RegexOptions.Compiled);

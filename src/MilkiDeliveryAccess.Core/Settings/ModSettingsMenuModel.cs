@@ -975,6 +975,7 @@ namespace MilkiDeliveryAccess.Core.Settings
 
         private bool GetBoolValue(string id) => id switch
         {
+            "show_startup_demo_notice" => Settings.ShowStartupDemoNotice,
             "interrupt_on_navigation" => Settings.InterruptOnNavigation,
             "announce_sound_cue_preview" => Settings.AnnounceSoundCuePreview,
             "auto_read_tooltips" => Settings.AutoReadTooltips,
@@ -1015,6 +1016,7 @@ namespace MilkiDeliveryAccess.Core.Settings
         {
             switch (id)
             {
+                case "show_startup_demo_notice": Settings.ShowStartupDemoNotice = value; break;
                 case "interrupt_on_navigation": Settings.InterruptOnNavigation = value; break;
                 case "announce_sound_cue_preview": Settings.AnnounceSoundCuePreview = value; break;
                 case "auto_read_tooltips": Settings.AutoReadTooltips = value; break;
@@ -1092,6 +1094,7 @@ namespace MilkiDeliveryAccess.Core.Settings
                     new[]
                     {
                         new SettingsMenuItem("language", "settings.item.language.label", "settings.item.language.desc", SettingsItemKind.Choice),
+                        new SettingsMenuItem("show_startup_demo_notice", "settings.item.show_startup_demo_notice.label", "settings.item.show_startup_demo_notice.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("interrupt_on_navigation", "settings.item.interrupt_on_navigation.label", "settings.item.interrupt_on_navigation.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("announce_sound_cue_preview", "settings.item.announce_sound_cue_preview.label", "settings.item.announce_sound_cue_preview.desc", SettingsItemKind.Toggle),
                         new SettingsMenuItem("auto_read_tooltips", "settings.item.auto_read_tooltips.label", "settings.item.auto_read_tooltips.desc", SettingsItemKind.Toggle),

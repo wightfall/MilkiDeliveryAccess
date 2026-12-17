@@ -415,6 +415,97 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
+        public void EmissionHold_DefersInterruptAndQueuedAndKeepsNewestUtteranceUntilReleased()
+        {
+            var emitted = new List<(string Text, bool Interrupt)>();
+            long clockMs = 1000;
+
+            var queue = new SpeechQueue(
+                emit: (text, interrupt) => { emitted.Add((text, interrupt)); return true; },
+                clockMsProvider: () => clockMs,
+                duplicateSuppressionMs: 250);
+
+            queue.BeginEmissionHold();
+            Assert.True(queue.IsEmissionHeld);
+            Assert.False(queue.HasHeldUtterance);
+
+            // While held, Interrupt replaces older held utterance and does NOT emit natively yet
+            Assert.True(queue.Enqueue("Wishlist, button, 5 of 5", SpeechPriority.Interrupt));
+            Assert.True(queue.HasHeldUtterance);
+            Assert.Empty(emitted);
+
+            Assert.True(queue.Enqueue("Quit, button, 4 of 5", SpeechPriority.Interrupt));
+            Assert.Empty(emitted);
+
+            // Queued items also wait across FlushPending while held
+            Assert.True(queue.Enqueue("Tooltip details", SpeechPriority.Queued));
+            Assert.False(queue.FlushPending());
+            Assert.Empty(emitted);
+
+            // Releasing emits newest Interrupt followed by any Queued items cleanly
+            Assert.True(queue.EndEmissionHold());
+            Assert.False(queue.IsEmissionHeld);
+            Assert.False(queue.HasHeldUtterance);
+            Assert.Equal(2, emitted.Count);
+            Assert.Equal(("Quit, button, 4 of 5", true), emitted[0]);
+            Assert.Equal(("Tooltip details", false), emitted[1]);
+        }
+
+        [Fact]
+        public void StageReplayDuringHold_ReplaysRecentInterruptedUtteranceUnlessSupersededOrStopped()
+        {
+            var emitted = new List<(string Text, bool Interrupt)>();
+            int stopCalls = 0;
+            long clockMs = 2000;
+
+            var queue = new SpeechQueue(
+                emit: (text, interrupt) => { emitted.Add((text, interrupt)); return true; },
+                stop: () => { stopCalls++; return true; },
+                clockMsProvider: () => clockMs,
+                duplicateSuppressionMs: 250);
+
+            Assert.True(queue.Enqueue("Credits, button, 3 of 5", SpeechPriority.Interrupt));
+            Assert.Single(emitted);
+
+            clockMs += 35;
+            string? recent = queue.GetRecentDispatchedText(maxAgeMs: 500);
+            Assert.Equal("Credits, button, 3 of 5", recent);
+
+            // Replay staged during hold emits cleanly after hold ends (even inside duplicateSuppressionMs!)
+            queue.BeginEmissionHold();
+            Assert.True(queue.StageReplayDuringHold(recent));
+            Assert.Single(emitted);
+
+            clockMs += 60;
+            Assert.True(queue.EndEmissionHold());
+            Assert.Equal(2, emitted.Count);
+            Assert.Equal(("Credits, button, 3 of 5", true), emitted[1]);
+
+            // Staged replay does NOT overwrite a newer utterance already waiting in the hold
+            queue.BeginEmissionHold();
+            Assert.True(queue.Enqueue("Settings, button, 2 of 5", SpeechPriority.Interrupt));
+            Assert.False(queue.StageReplayDuringHold("Credits, button, 3 of 5"));
+            Assert.True(queue.EndEmissionHold());
+            Assert.Equal(3, emitted.Count);
+            Assert.Equal(("Settings, button, 2 of 5", true), emitted[2]);
+
+            // Stop immediately clears an active hold and discards held speech
+            queue.BeginEmissionHold();
+            Assert.True(queue.Enqueue("Play, button, 1 of 5", SpeechPriority.Interrupt));
+            Assert.True(queue.Stop());
+            Assert.Equal(1, stopCalls);
+            Assert.False(queue.IsEmissionHeld);
+            Assert.False(queue.HasHeldUtterance);
+            Assert.False(queue.EndEmissionHold());
+            Assert.Equal(3, emitted.Count);
+
+            // Expired recent text returns null
+            Assert.True(queue.Enqueue("Old text", SpeechPriority.Interrupt));
+            clockMs += 600;
+            Assert.Null(queue.GetRecentDispatchedText(maxAgeMs: 500));
+        }
+
+        [Fact]
         public async Task MultiThreadedConcurrencyStress_NeverThrowsOrCorruptsState()
         {
             int emitCount = 0;

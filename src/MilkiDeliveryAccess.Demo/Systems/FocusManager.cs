@@ -321,7 +321,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             // Track EventSystem selection changes on standard EventSystem-driven screens
             if (IsEventSystemDrivenScreen(screen))
             {
-                PollEventSystemFocus();
+                PollEventSystemFocus(screen);
             }
         }
 
@@ -566,7 +566,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             return valid[0].gameObject;
         }
 
-        private void PollEventSystemFocus()
+        private void PollEventSystemFocus(ScreenId screen)
         {
             if (EventSystem.current == null) return;
             var current = EventSystem.current.currentSelectedGameObject;
@@ -602,7 +602,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (current != null && current.activeInHierarchy)
             {
-                AnnounceGameObject(current);
+                var valid = GetValidSelectablesForScreen(screen);
+                int idx = valid.FindIndex(s => s != null && s.gameObject == current);
+                AnnounceGameObject(current, idx, valid.Count);
             }
         }
 
@@ -1660,6 +1662,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (input.Cancel)
             {
                 _firstLetter.Reset();
+                _speech.Stop();
                 _audio.RunWithCueFallback(() => DismissActiveLetter(mgr), ModAudioCue.UiClose);
                 return;
             }
@@ -1685,6 +1688,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 {
                     if (btn == null)
                     {
+                        _speech.Stop();
                         _audio.RunWithCueFallback(() => DismissActiveLetter(mgr), ModAudioCue.UiClose);
                         return;
                     }
@@ -1695,6 +1699,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                                      btn.gameObject.name.IndexOf("Discord", StringComparison.OrdinalIgnoreCase) >= 0;
                     if (!isDiscord)
                     {
+                        _speech.Stop();
                         ClearDemoLetterState();
                     }
                     _audio.RunWithCueFallback(
@@ -2520,7 +2525,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 {
                     MilkiDeliveryAccessPlugin.LogDebug($"Toggle control -> '{cur.name}'");
                     _audio.RunWithCueFallback(() => tgl.isOn = !tgl.isOn, ModAudioCue.UiActivate);
-                    AnnounceGameObject(cur, priorityOverride: SpeechPriority.Interrupt);
+                    int curIdx = selectables.FindIndex(s => s != null && s.gameObject == cur);
+                    AnnounceGameObject(cur, curIdx, selectables.Count, SpeechPriority.Interrupt);
                 }
                 return;
             }

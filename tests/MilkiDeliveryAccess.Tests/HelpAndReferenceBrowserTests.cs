@@ -346,8 +346,9 @@ namespace MilkiDeliveryAccess.Tests
             Assert.True(loc.SetLanguage(lang));
 
             var model = new ReferenceBrowserModel();
-            Assert.Equal(8, model.Groups[0].Entries.Count); // F3 removed
+            Assert.Equal(9, model.Groups[0].Entries.Count); // F3 removed, F8 added
             Assert.DoesNotContain(model.Groups[0].Entries, e => e.Id == "key.f3");
+            Assert.Contains(model.Groups[0].Entries, e => e.Id == "key.f8");
             Assert.Contains(model.Groups[1].Entries, e => e.Id == "key.buffer_messages");
             Assert.Contains(model.Groups[1].Entries, e => e.Id == "key.buffer_categories");
             Assert.Contains(model.Groups[1].Entries, e => e.Id == "key.buffer_first_last");

@@ -19,6 +19,8 @@ namespace MilkiDeliveryAccess.Demo.Patches
     internal static class DialogueAndPopupPatches
     {
         private const string Group = "DialogueAndPopupPatches";
+        internal static bool AllowOpenFirstTimeForDebug { get; set; }
+
         private static string _lastSpeaker = string.Empty;
         private static bool _isFirstDialogueLineInOpen = true;
 
@@ -47,7 +49,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "TooltipManager_ActivateTooltip", "TooltipManager", "ActivateTooltip", self, postfixMethodName: nameof(TooltipManager_ActivateTooltip_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Letters_OpenLetter", "TEMP_LettersManager", "OpenLetter", self, postfixMethodName: nameof(Letters_OpenLetter_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Letters_OpenEnding", "TEMP_LettersManager", "OpenEnding", self, postfixMethodName: nameof(Letters_OpenEnding_Postfix));
-            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Letters_OpenFirstTimeMenu", "TEMP_LettersManager", "OpenFirstTimeMenu", self, postfixMethodName: nameof(Letters_OpenFirstTime_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Letters_OpenFirstTimeMenu", "TEMP_LettersManager", "OpenFirstTimeMenu", self, prefixMethodName: nameof(Letters_OpenFirstTime_Prefix), postfixMethodName: nameof(Letters_OpenFirstTime_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Letters_OpenBackToMenu", "TEMP_LettersManager", "OpenBackToMenu", self, postfixMethodName: nameof(Letters_OpenBackToMenu_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Letters_OnButtonClicked", "TEMP_LettersManager", "OnButtonClicked", self, postfixMethodName: nameof(Letters_Dismissed_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Letters_OnButtonMenuClicked", "TEMP_LettersManager", "OnButtonMenuClicked", self, postfixMethodName: nameof(Letters_Dismissed_Postfix));
@@ -497,10 +499,34 @@ namespace MilkiDeliveryAccess.Demo.Patches
             }
         }
 
+        private static bool Letters_OpenFirstTime_Prefix()
+        {
+            try
+            {
+                var inst = MilkiDeliveryAccessPlugin.Instance;
+                if (!AllowOpenFirstTimeForDebug && inst != null && inst.Settings != null && !inst.Settings.ShowStartupDemoNotice)
+                {
+                    MilkiDeliveryAccessPlugin.Log?.LogInfo("Skipped startup Demo welcome notice (ShowStartupDemoNotice=Off).");
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("TEMP_LettersManager.OpenFirstTimeMenu.Prefix", ex);
+            }
+            return true;
+        }
+
         private static void Letters_OpenFirstTime_Postfix()
         {
             try
             {
+                if (!TEMP_LettersManager.IsActive)
+                {
+                    return;
+                }
+                // Speak "Milki Delivery Access loaded..." first before queuing the Demo welcome notice.
+                MilkiDeliveryAccessPlugin.Instance?.EnsureWelcomeAnnounced();
                 MilkiDeliveryAccessPlugin.Instance?.FocusManager?.AnnounceAndFocusDemoLetter(useQueuedPriority: true);
             }
             catch (Exception ex)

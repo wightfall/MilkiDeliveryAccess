@@ -46,12 +46,14 @@ key.f6.label = F6
 key.f6.desc = Open or close the Mod Settings menu (speech, wrapping, scanner, cue volumes, reset).
 key.f7.label = F7
 key.f7.desc = Open or announce the World Scanner summary for nearby objects.
+key.f8.label = F8
+key.f8.desc = Close Steam Overlay if open, or reset stuck keys and re-announce the current screen.
 key.ctrl.label = Control
 key.ctrl.desc = Stop current speech immediately and clear queued announcements.
 
 # World Exploration, Scanner, Message Buffer & Audio Beacon
 key.world_cycle.label = Left / Right Arrows, Tab, or Home / End
-key.world_cycle.desc = Cycle nearby world interactables from left to right, or press Home and End for the leftmost or rightmost target (Shift+Tab is off by default to avoid Steam Overlay; optional in Mod Settings).
+key.world_cycle.desc = Cycle nearby world interactables from left to right, or press Home and End for the leftmost or rightmost target (Shift+Tab is off by default for Steam Overlay; enable in F6 Mod Settings or press F8 to close Steam Overlay).
 key.world_interact.label = Enter, Space, or E
 key.world_interact.desc = Ride to and interact with the currently selected world object.
 key.scanner_category.label = Page Up / Page Down or [ / ] (in Scanner)
@@ -95,7 +97,7 @@ key.travel_status.desc = Announce destination, travel speed, time of day, energy
 
 # Menus, Tabs & Popups
 key.menu_nav.label = Arrow Keys, Tab, or Home / End
-key.menu_nav.desc = Move focus between buttons, toggles, items, quests, or map points, or press Home and End to jump to the first or last item (Shift+Tab is off by default to avoid Steam Overlay; optional in Mod Settings).
+key.menu_nav.desc = Move focus between buttons, toggles, items, quests, or map points, or press Home and End to jump to the first or last item (Shift+Tab is off by default for Steam Overlay; enable in F6 Mod Settings or press F8 to close Steam Overlay).
 key.first_letter.label = Letters or Digits (A-Z, 0-9, Thai)
 key.first_letter.desc = Type a letter to cycle matching items in menus, lists, Help Browser, Mod Settings, and World Scanner, or type multiple characters quickly to jump by prefix.
 key.menu_activate.label = Enter or Space
@@ -183,7 +185,7 @@ cue.ModUiClose.desc = Gentle descending tone played when closing a menu, popup, 
 
 # Screens & F1 Context Help
 screen.Unknown.name = Game Screen
-screen.Unknown.help = Press Shift+F1 for keys and sound cues, F6 for Mod Settings, F7 for World Scanner, F2 to repeat last speech, or F4 to switch language.
+screen.Unknown.help = Press Shift+F1 for keys and sound cues, F6 for Mod Settings, F7 for World Scanner, F8 to close Steam Overlay or recover focus, F2 to repeat last speech, or F4 to switch language.
 screen.SceneTransition.name = Loading
 screen.SceneTransition.help = Loading the next scene. Please wait.
 screen.MenuTransition.name = Menu Transition
@@ -197,7 +199,7 @@ screen.SaveResetModal.help = Use Left and Right, Tab, or Home and End to select 
 screen.Credits.name = Credits
 screen.Credits.help = Use Up and Down arrows to read credits and visit developer links, Home and End to jump to the start or end, or type letters to jump to an entry. Press Enter on a button or Escape to return to the Main Menu.
 screen.DemoLetters.name = Demo Notice
-screen.DemoLetters.help = Use Up and Down arrows (or Home and End) to read the message lines and move onto buttons such as OK, Nice!, Got it!, Discord, or Bye bye. Press Tab or Left and Right arrows to jump straight between buttons, Enter on a button to activate it or on a text line to re-read that line, and Escape to close.
+screen.DemoLetters.help = Use Up and Down arrows (or Home and End) to read the message lines and move onto buttons such as OK, Nice!, Got it!, Discord, or Bye bye. Press Tab or Left and Right arrows to jump straight between buttons, Enter on a button to activate it or on a text line to re-read that line, and Escape to close. You can turn off the startup Demo Notice in F6 Mod Settings.
 screen.IntroCutscene.name = Opening Story
 screen.IntroCutscene.help = Press Space or Enter to advance dialogue lines until gameplay begins.
 screen.GameplayStopped.name = Countryside Location
@@ -263,6 +265,8 @@ settings.group.reset = Reset
 
 settings.item.language.label = Language
 settings.item.language.desc = Switch mod interface and speech language.
+settings.item.show_startup_demo_notice.label = Show Startup Demo Notice
+settings.item.show_startup_demo_notice.desc = Show the Demo welcome notice dialog each time the game starts. Turn off to skip it and go straight to the Main Menu on launch.
 settings.item.interrupt_on_navigation.label = Interrupt Speech on Navigation
 settings.item.interrupt_on_navigation.desc = Immediately interrupt previous speech when moving focus between items.
 settings.item.announce_sound_cue_preview.label = Announce Sound Cue Preview
@@ -296,7 +300,7 @@ settings.item.auto_click_animals.desc = Automatically enable the game's built-in
 settings.item.concise_speech.label = Concise Speech
 settings.item.concise_speech.desc = Quick shorthand mode that omits extra descriptions, usage hints, roles, and position readouts.
 settings.item.enable_shift_tab_navigation.label = Enable Shift+Tab Navigation
-settings.item.enable_shift_tab_navigation.desc = Allow Shift+Tab for backward focus cycling. Off by default to avoid conflicting with Steam Overlay.
+settings.item.enable_shift_tab_navigation.desc = Allow Shift+Tab for backward focus cycling. When On, the mod intercepts Shift+Tab and auto-dismisses Steam Overlay if Windows Raw Input triggers it (for completely instant zero-flash Shift+Tab, disable or rebind Steam Overlay in Steam Settings). When Off, Steam Overlay opens with spoken announcements and F8 closes it.
 settings.item.debug_logging.label = Debug Logging
 settings.item.debug_logging.desc = Write detailed runtime tracing into BepInEx LogOutput log for troubleshooting.
 settings.item.enable_debug_commands.label = Enable Debug Test Commands
@@ -649,12 +653,12 @@ settings.item.scanner_enabled.desc.gamepad = Enable the World Scanner overlay (X
 settings.item.game_cue_preview_volume.desc.gamepad = Volume level when previewing game sound cues in LT+Select.
 settings.item.arrow_key_line_reading.desc.gamepad = Use D-Pad or Left Stick up and down to read dialogue line by line and walk across text lines and real buttons in letters, receipts, summaries, milk results, and interaction popups. Turn off to navigate only buttons.
 
-screen.Unknown.help.gamepad = Press LT+Select for controls and sound cues, RT+Select for Mod Settings, R3 to repeat last speech, or L3 to stop speech.
+screen.Unknown.help.gamepad = Press LT+Select for controls and sound cues, RT+Select for Mod Settings, R3 to repeat last speech, L3 to stop speech, or F8 on keyboard to close Steam Overlay.
 screen.MainMenu.help.gamepad = Use D-Pad or Left Stick up and down to choose Play, Settings, Credits, Wishlist, or Quit. Press A to activate. Press RT+Select for Mod Settings, or LT+Select for all controls and sound cues.
 screen.Settings.help.gamepad = Use D-Pad or Left Stick up and down to navigate resolution, fullscreen, music volume, sound effects volume, auto-click animals, big cursor, reset save (in main menu), and Back. Use left and right or A to adjust controls, B to go back.
 screen.SaveResetModal.help.gamepad = Use D-Pad or Left Stick left and right to select Yes or No, A to confirm, or B to cancel. Resetting requires confirming twice and closes the game.
 screen.Credits.help.gamepad = Use D-Pad or Left Stick up and down to read credits and visit developer links. Press A on a button or B to return to the Main Menu.
-screen.DemoLetters.help.gamepad = Use D-Pad or Left Stick up and down to read the message lines and move onto buttons such as OK, Nice!, Got it!, Discord, or Bye bye. Press left and right to jump straight between buttons, A on a button to activate it or on a text line to re-read that line, and B to close.
+screen.DemoLetters.help.gamepad = Use D-Pad or Left Stick up and down to read the message lines and move onto buttons such as OK, Nice!, Got it!, Discord, or Bye bye. Press left and right to jump straight between buttons, A on a button to activate it or on a text line to re-read that line, and B to close. You can turn off the startup Demo Notice in Mod Settings (RT+Select).
 screen.IntroCutscene.help.gamepad = Press A to advance dialogue lines until gameplay begins.
 screen.GameplayStopped.help.gamepad = Use D-Pad left and right or LB and RB to cycle nearby objects, push Left Stick left or right to ride manually along the road, A to interact, X for World Scanner, LT+X for audio beacon, Y for status, LT+Y for location, RT+Y for signpost map, RT+X for tent, Right Stick to browse the Gameplay Message Buffer (hold LT for first or last), RT+Select for Mod Settings, and Start or B for Pause and menu tabs.
 screen.GameplayTraveling.help.gamepad = Press X to pause or resume, LB and RB to slow down or speed up, A to catch passing road animals, Y for travel status and time, LT+Y for full day and resource summary, Right Stick to browse the Gameplay Message Buffer (hold LT for first or last), RT+Select for Mod Settings, or Start or B to open Pause and menu tabs.
@@ -680,6 +684,7 @@ key.f4.label.gamepad = RT + Select (Language) or F4 (Keyboard)
 key.f5.label.gamepad = F5 (Keyboard)
 key.f6.label.gamepad = RT + Select
 key.f7.label.gamepad = X (in Gameplay)
+key.f8.label.gamepad = F8 (Keyboard)
 key.ctrl.label.gamepad = L3
 
 key.world_cycle.label.gamepad = D-Pad Left / Right or LB / RB
@@ -790,3 +795,9 @@ installer.status.rate_limited = GitHub API rate limit reached. Please try again 
 installer.dialog.zip_filter = Zip Archives (*.zip)|*.zip|All Files (*.*)|*.*
 installer.notes.bytes_unit = {0} bytes
 installer.detected.not_installed = Not installed
+
+# Steam Overlay detection, announcements, and F8 close shortcut
+mod.steam_overlay.opened = Steam Overlay opened. Press F8 or Shift+Tab to close it and return to the game.
+mod.steam_overlay.closing = Closing Steam Overlay...
+mod.steam_overlay.closed = Steam Overlay closed. Returned to {0}.
+mod.steam_overlay.not_open = Steam Overlay is not open. {0}.

@@ -595,6 +595,7 @@ namespace MilkiDeliveryAccess.Core.Help
                         new ReferenceEntry("key.f5", "key.f5.label", "key.f5.desc"),
                         new ReferenceEntry("key.f6", "key.f6.label", "key.f6.desc"),
                         new ReferenceEntry("key.f7", "key.f7.label", "key.f7.desc"),
+                        new ReferenceEntry("key.f8", "key.f8.label", "key.f8.desc"),
                         new ReferenceEntry("key.ctrl", "key.ctrl.label", "key.ctrl.desc")
                     }),
                 new ReferenceGroup(

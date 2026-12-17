@@ -53,6 +53,8 @@ namespace MilkiDeliveryAccess.Core.Speech
         private int _duplicateSuppressionMs;
         private string? _lastDispatchedText;
         private long _lastDispatchedTimestampMs = long.MinValue;
+        private bool _holdEmission;
+        private string? _heldInterruptText;
 
         public SpeechQueue(
             Func<string, bool, bool> emit,
@@ -88,6 +90,28 @@ namespace MilkiDeliveryAccess.Core.Speech
                 lock (_lock)
                 {
                     return _lastDispatchedText;
+                }
+            }
+        }
+
+        public bool IsEmissionHeld
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _holdEmission;
+                }
+            }
+        }
+
+        public bool HasHeldUtterance
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return !string.IsNullOrEmpty(_heldInterruptText) || _pending.Count > 0;
                 }
             }
         }
@@ -161,7 +185,7 @@ namespace MilkiDeliveryAccess.Core.Speech
                             return false;
                         }
 
-                        if (_pending.Count == 0 && IsRapidDuplicateLocked(cleaned, nowMs))
+                        if (_pending.Count == 0 && string.IsNullOrEmpty(_heldInterruptText) && IsRapidDuplicateLocked(cleaned, nowMs))
                         {
                             return false;
                         }
@@ -179,11 +203,25 @@ namespace MilkiDeliveryAccess.Core.Speech
                 // Interrupt or High: clear any pending queued items so stale speech never plays after.
                 _pending.Clear();
 
-                if (priority == SpeechPriority.Interrupt && !allowDuplicate && IsRapidDuplicateLocked(cleaned, nowMs))
+                if (priority == SpeechPriority.Interrupt && !allowDuplicate)
                 {
-                    return false;
+                    if (_holdEmission && string.Equals(_heldInterruptText, cleaned, StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+                    if (!_holdEmission && IsRapidDuplicateLocked(cleaned, nowMs))
+                    {
+                        return false;
+                    }
                 }
 
+                if (_holdEmission)
+                {
+                    _heldInterruptText = cleaned;
+                    return true;
+                }
+
+                _heldInterruptText = null;
                 return EmitLocked(cleaned, interrupt: true, nowMs);
             }
         }
@@ -212,6 +250,21 @@ namespace MilkiDeliveryAccess.Core.Speech
             {
                 long nowMs = _clockMsProvider();
 
+                if (_holdEmission)
+                {
+                    if (!allowDuplicate && _pending.Count > 0 &&
+                        string.Equals(_pending[_pending.Count - 1], cleaned, StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+                    if (_pending.Count >= _maxPendingItems)
+                    {
+                        _pending.RemoveAt(0);
+                    }
+                    _pending.Add(cleaned);
+                    return true;
+                }
+
                 if (_pending.Count > 0)
                 {
                     if (allowDuplicate || !string.Equals(_pending[_pending.Count - 1], cleaned, StringComparison.Ordinal))
@@ -236,6 +289,105 @@ namespace MilkiDeliveryAccess.Core.Speech
         }
 
         /// <summary>
+        /// Temporarily holds native speech emission (for example, across a brief synthetic Escape
+        /// auto-dismiss of Steam Overlay) so screen readers do not cancel in-flight navigation speech.
+        /// While held, Interrupt/High calls keep only the newest utterance and Queued items wait until
+        /// <see cref="EndEmissionHold"/> releases them cleanly.
+        /// </summary>
+        public void BeginEmissionHold()
+        {
+            lock (_lock)
+            {
+                _holdEmission = true;
+            }
+        }
+
+        /// <summary>
+        /// Releases an active emission hold and dispatches any held Interrupt/High and/or Queued
+        /// utterances cleanly.
+        /// </summary>
+        public bool EndEmissionHold(string? langCode = null)
+        {
+            string lang = ResolveLanguageCode(langCode);
+            lock (_lock)
+            {
+                _holdEmission = false;
+                long nowMs = _clockMsProvider();
+                bool emitted = false;
+
+                if (!string.IsNullOrEmpty(_heldInterruptText))
+                {
+                    string held = _heldInterruptText!;
+                    _heldInterruptText = null;
+                    emitted = EmitLocked(held, interrupt: true, nowMs);
+                }
+
+                if (_pending.Count > 0)
+                {
+                    if (FlushPendingLocked(lang, nowMs))
+                    {
+                        emitted = true;
+                    }
+                }
+
+                return emitted;
+            }
+        }
+
+        /// <summary>
+        /// Returns the most recently dispatched utterance if it was emitted within
+        /// <paramref name="maxAgeMs"/> milliseconds; otherwise returns null.
+        /// </summary>
+        public string? GetRecentDispatchedText(long maxAgeMs)
+        {
+            if (maxAgeMs < 0)
+            {
+                return null;
+            }
+
+            lock (_lock)
+            {
+                if (string.IsNullOrEmpty(_lastDispatchedText) || _lastDispatchedTimestampMs == long.MinValue)
+                {
+                    return null;
+                }
+
+                long elapsed = _clockMsProvider() - _lastDispatchedTimestampMs;
+                if (elapsed >= 0 && elapsed <= maxAgeMs)
+                {
+                    return _lastDispatchedText;
+                }
+
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Stages an interrupted utterance for replay when <see cref="EndEmissionHold"/> completes,
+        /// only if emission is currently held and no newer utterance is already waiting.
+        /// </summary>
+        public bool StageReplayDuringHold(string? text, string? langCode = null)
+        {
+            string lang = ResolveLanguageCode(langCode);
+            string cleaned = TextSanitizer.NormalizeForSpeech(text, lang);
+            if (cleaned.Length == 0)
+            {
+                return false;
+            }
+
+            lock (_lock)
+            {
+                if (!_holdEmission || !string.IsNullOrEmpty(_heldInterruptText) || _pending.Count > 0)
+                {
+                    return false;
+                }
+
+                _heldInterruptText = cleaned;
+                return true;
+            }
+        }
+
+        /// <summary>
         /// Combines all pending <see cref="SpeechPriority.Queued"/> items using language-aware sentence joining
         /// and emits them as a single non-interrupting utterance.
         /// </summary>
@@ -244,7 +396,7 @@ namespace MilkiDeliveryAccess.Core.Speech
             string lang = ResolveLanguageCode(langCode);
             lock (_lock)
             {
-                if (_pending.Count == 0)
+                if (_holdEmission || _pending.Count == 0)
                 {
                     return false;
                 }
@@ -262,6 +414,7 @@ namespace MilkiDeliveryAccess.Core.Speech
             lock (_lock)
             {
                 _pending.Clear();
+                _heldInterruptText = null;
             }
         }
 
@@ -274,6 +427,8 @@ namespace MilkiDeliveryAccess.Core.Speech
             lock (_lock)
             {
                 _pending.Clear();
+                _heldInterruptText = null;
+                _holdEmission = false;
                 _lastDispatchedText = null;
                 _lastDispatchedTimestampMs = long.MinValue;
                 return _stop != null && _stop();

@@ -6,7 +6,7 @@ namespace MilkiDeliveryAccess.Core
         public const string DemoPluginName = "Milki Delivery Access (Demo)";
         public const string FullPluginGuid = "com.milkideliveryaccess.full";
         public const string FullPluginName = "Milki Delivery Access";
-        public const string Version = "1.4.1";
+        public const string Version = "1.4.2";
         public const string GitHubOwner = "wightfall";
         public const string GitHubRepo = "MilkiDeliveryAccess";
         public const string DemoSteamAppId = "4694360";

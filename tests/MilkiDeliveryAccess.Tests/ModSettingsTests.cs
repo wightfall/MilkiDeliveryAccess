@@ -21,8 +21,9 @@ namespace MilkiDeliveryAccess.Tests
         {
             var d = ModSettingsData.CreateDefaults();
 
-            // Group 1 — General & Speech (20 stored properties)
+            // Group 1 — General & Speech (21 stored properties)
             Assert.Equal("en", d.Language);
+            Assert.True(d.ShowStartupDemoNotice);
             Assert.True(d.InterruptOnNavigation);
             Assert.True(d.AnnounceSoundCuePreview);
             Assert.True(d.AutoReadTooltips);
@@ -273,15 +274,17 @@ namespace MilkiDeliveryAccess.Tests
 
             Assert.Equal(4, model.Groups.Count);
             Assert.Equal(new[] { "general", "navigation", "audio", "reset" }, model.Groups.Select(g => g.Id).ToArray());
-            Assert.Equal(20, model.Groups[0].Items.Count);
+            Assert.Equal(21, model.Groups[0].Items.Count);
             Assert.Equal(8, model.Groups[1].Items.Count);
             Assert.Equal(17, model.Groups[2].Items.Count);
             Assert.Single(model.Groups[3].Items);
-            Assert.Equal(46, model.Groups.Sum(g => g.Items.Count));
+            Assert.Equal(47, model.Groups.Sum(g => g.Items.Count));
 
             // Unique item IDs
             var allIds = model.Groups.SelectMany(g => g.Items).Select(i => i.Id).ToList();
-            Assert.Equal(46, allIds.Distinct(StringComparer.Ordinal).Count());
+            Assert.Equal(47, allIds.Distinct(StringComparer.Ordinal).Count());
+            Assert.Contains("show_startup_demo_notice", allIds);
+            Assert.True(model.Settings.ShowStartupDemoNotice);
             Assert.Contains("announce_first_letter_no_match", allIds);
             Assert.Contains("arrow_key_line_reading", allIds);
             Assert.False(model.Settings.AnnounceFirstLetterNoMatch);
@@ -312,7 +315,7 @@ namespace MilkiDeliveryAccess.Tests
                 AssertCleanSpeech(openMsg, lang, "Open");
 
                 int totalNodes = model.Groups.Count + model.Groups.Sum(g => g.Items.Count);
-                Assert.Equal(50, totalNodes);
+                Assert.Equal(51, totalNodes);
 
                 for (int step = 0; step < totalNodes; step++)
                 {
@@ -361,7 +364,7 @@ namespace MilkiDeliveryAccess.Tests
             Assert.True(model.IsOnGroupHeading);
             Assert.Null(model.CurrentItem);
             Assert.False(model.LastHitBoundary);
-            Assert.Contains("20", opened, StringComparison.Ordinal);
+            Assert.Contains("21", opened, StringComparison.Ordinal);
 
             // Down enters first setting (0)
             var r1 = model.MoveNext(loc);
@@ -923,6 +926,7 @@ namespace MilkiDeliveryAccess.Tests
             return new ModSettingsData
             {
                 Language = "th",
+                ShowStartupDemoNotice = false,
                 InterruptOnNavigation = false,
                 AnnounceSoundCuePreview = false,
                 AutoReadTooltips = false,
@@ -971,6 +975,7 @@ namespace MilkiDeliveryAccess.Tests
         private static void AssertSettingsEqual(ModSettingsData expected, ModSettingsData actual)
         {
             Assert.Equal(expected.Language, actual.Language);
+            Assert.Equal(expected.ShowStartupDemoNotice, actual.ShowStartupDemoNotice);
             Assert.Equal(expected.InterruptOnNavigation, actual.InterruptOnNavigation);
             Assert.Equal(expected.AnnounceSoundCuePreview, actual.AnnounceSoundCuePreview);
             Assert.Equal(expected.AutoReadTooltips, actual.AutoReadTooltips);
@@ -1071,6 +1076,33 @@ namespace MilkiDeliveryAccess.Tests
             Assert.False(wrappedRes.HitBoundary);
             Assert.True(model.LastWrapped);
             Assert.Equal(25, settings.TravelMilestoneMeters);
+        }
+
+        [Theory]
+        [InlineData("en")]
+        [InlineData("th")]
+        public void ShowStartupDemoNotice_DefaultOn_ToggleAndResetWorkCleanly(string lang)
+        {
+            var loc = new LocalizationManager();
+            Assert.True(loc.SetLanguage(lang));
+            var model = new ModSettingsMenuModel();
+            model.Open(loc);
+
+            MoveToItem(model, loc, "show_startup_demo_notice");
+            Assert.True(model.Settings.ShowStartupDemoNotice);
+            string initialAnn = model.FormatCurrentAnnouncement(loc);
+            AssertCleanSpeech(initialAnn, lang, "show_startup_demo_notice initial");
+
+            var offRes = model.Activate(loc);
+            Assert.True(offRes.Changed);
+            Assert.False(model.Settings.ShowStartupDemoNotice);
+            Assert.Equal("show_startup_demo_notice", offRes.ChangedSettingId);
+            AssertCleanSpeech(offRes.Announcement, lang, "show_startup_demo_notice off");
+
+            var onRes = model.AdjustRight(loc);
+            Assert.True(onRes.Changed);
+            Assert.True(model.Settings.ShowStartupDemoNotice);
+            AssertCleanSpeech(onRes.Announcement, lang, "show_startup_demo_notice on");
         }
     }
 }

@@ -5,7 +5,7 @@ using MilkiDeliveryAccess.Core.Navigation;
 namespace MilkiDeliveryAccess.Core.Settings
 {
     /// <summary>
-    /// Complete engine-agnostic Mod Settings data contract for MilkiDeliveryAccess v1.4+ (45 stored settings).
+    /// Complete engine-agnostic Mod Settings data contract for MilkiDeliveryAccess v1.4+ (46 stored settings).
     /// Synced with BepInEx config in the Unity mod and edited via the accessible F6 <see cref="ModSettingsMenuModel"/>.
     /// </summary>
     public sealed class ModSettingsData
@@ -15,8 +15,9 @@ namespace MilkiDeliveryAccess.Core.Settings
         public const float VolumeStep = 0.05f;
         public const int VolumeStepPercent = 5;
 
-        // Group 1 — General & Speech (20 stored settings)
+        // Group 1 — General & Speech (21 stored settings)
         public string Language { get; set; } = "en";
+        public bool ShowStartupDemoNotice { get; set; } = true;
         public bool InterruptOnNavigation { get; set; } = true;
         public bool AnnounceSoundCuePreview { get; set; } = true;
         public bool AutoReadTooltips { get; set; } = true;
@@ -95,6 +96,7 @@ namespace MilkiDeliveryAccess.Core.Settings
             return new ModSettingsData
             {
                 Language = Language,
+                ShowStartupDemoNotice = ShowStartupDemoNotice,
                 InterruptOnNavigation = InterruptOnNavigation,
                 AnnounceSoundCuePreview = AnnounceSoundCuePreview,
                 AutoReadTooltips = AutoReadTooltips,
@@ -145,6 +147,7 @@ namespace MilkiDeliveryAccess.Core.Settings
         public void ResetToDefaults()
         {
             Language = "en";
+            ShowStartupDemoNotice = true;
             InterruptOnNavigation = true;
             AnnounceSoundCuePreview = true;
             AutoReadTooltips = true;

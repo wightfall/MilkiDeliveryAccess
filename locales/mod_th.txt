@@ -46,12 +46,14 @@ key.f6.label = F6
 key.f6.desc = เปิดหรือปิดเมนูตั้งค่าม็อด (เสียงอ่าน การวนรายการ เครื่องสแกน ระดับเสียงสัญญาณ และรีเซ็ต)
 key.f7.label = F7
 key.f7.desc = เปิดหรืออ่านสรุปเครื่องสแกนวัตถุรอบตัวในพื้นที่ปัจจุบัน
+key.f8.label = F8
+key.f8.desc = ปิด Steam Overlay หากเปิดอยู่ หรือรีเซ็ตปุ่มที่ค้างและอ่านหน้าจอปัจจุบันใหม่
 key.ctrl.label = Control
 key.ctrl.desc = หยุดเสียงอ่านทันทีและล้างคิวข้อความที่รออ่าน
 
 # World Exploration, Scanner, Message Buffer & Audio Beacon
 key.world_cycle.label = ลูกศรซ้าย / ขวา Tab หรือ Home / End
-key.world_cycle.desc = เลื่อนเลือกวัตถุหรือผู้คนในฉากจากซ้ายไปขวา หรือกด Home และ End เพื่อข้ามไปเป้าหมายซ้ายสุดหรือขวาสุด (ปิด Shift+Tab เป็นค่าเริ่มต้นเพื่อไม่ชนกับ Steam Overlay สามารถเปิดเพิ่มได้ในตั้งค่าม็อด)
+key.world_cycle.desc = เลื่อนเลือกวัตถุหรือผู้คนในฉากจากซ้ายไปขวา หรือกด Home และ End เพื่อข้ามไปเป้าหมายซ้ายสุดหรือขวาสุด (ปิด Shift+Tab เป็นค่าเริ่มต้นสำหรับ Steam Overlay สามารถเปิดในตั้งค่าม็อด F6 หรือกด F8 เพื่อปิด Steam Overlay ได้)
 key.world_interact.label = Enter, Space หรือ E
 key.world_interact.desc = ปั่นจักรยานไปโต้ตอบกับเป้าหมายที่เลือกไว้
 key.scanner_category.label = Page Up / Page Down หรือ [ / ] (ในเครื่องสแกน)
@@ -95,7 +97,7 @@ key.travel_status.desc = อ่านจุดหมายปลายทาง 
 
 # Menus, Tabs & Popups
 key.menu_nav.label = ปุ่มลูกศร Tab หรือ Home / End
-key.menu_nav.desc = เลื่อนโฟกัสระหว่างปุ่ม สวิตช์ ไอเท็ม เควสต์ หรือจุดบนแผนที่ หรือกด Home และ End เพื่อข้ามไปรายการแรกหรือสุดท้าย (ปิด Shift+Tab เป็นค่าเริ่มต้นเพื่อไม่ชนกับ Steam Overlay สามารถเปิดได้ในตั้งค่าม็อด)
+key.menu_nav.desc = เลื่อนโฟกัสระหว่างปุ่ม สวิตช์ ไอเท็ม เควสต์ หรือจุดบนแผนที่ หรือกด Home และ End เพื่อข้ามไปรายการแรกหรือสุดท้าย (ปิด Shift+Tab เป็นค่าเริ่มต้นสำหรับ Steam Overlay สามารถเปิดในตั้งค่าม็อด F6 หรือกด F8 เพื่อปิด Steam Overlay ได้)
 key.first_letter.label = ตัวอักษรหรือตัวเลข (A-Z, 0-9, ภาษาไทย)
 key.first_letter.desc = พิมพ์ตัวอักษรเพื่อเลื่อนวนไปยังรายการที่ขึ้นต้นตรงกันในเมนู รายการ คู่มือ ตั้งค่าม็อด และเครื่องสแกน หรือพิมพ์หลายตัวติดกันอย่างรวดเร็วเพื่อค้นหาคำขึ้นต้น
 key.menu_activate.label = Enter หรือ Space
@@ -183,7 +185,7 @@ cue.ModUiClose.desc = เสียงโทนลงนุ่มๆ เมื่
 
 # Screens & F1 Context Help
 screen.Unknown.name = หน้าจอเกม
-screen.Unknown.help = กด Shift+F1 เพื่อเปิดคู่มือปุ่มกดและเสียงสัญญาณ กด F6 เปิดตั้งค่าม็อด กด F7 ใช้เครื่องสแกน กด F2 ฟังซ้ำ หรือ F4 สลับภาษา
+screen.Unknown.help = กด Shift+F1 เพื่อเปิดคู่มือปุ่มกดและเสียงสัญญาณ กด F6 เปิดตั้งค่าม็อด กด F7 ใช้เครื่องสแกน กด F8 ปิด Steam Overlay หรือกู้คืนโฟกัส กด F2 ฟังซ้ำ หรือ F4 สลับภาษา
 screen.SceneTransition.name = กำลังโหลด
 screen.SceneTransition.help = กำลังโหลดฉากถัดไป กรุณารอสักครู่
 screen.MenuTransition.name = กำลังเปลี่ยนเมนู
@@ -197,7 +199,7 @@ screen.SaveResetModal.help = ใช้ลูกศรซ้ายขวา Tab �
 screen.Credits.name = เครดิตผู้พัฒนา
 screen.Credits.help = ใช้ลูกศรขึ้นและลงเพื่ออ่านรายชื่อผู้พัฒนาและลิงก์ กด Home และ End ข้ามไปต้นหรือท้ายสุด หรือพิมพ์ตัวอักษรเพื่อข้ามไปยังรายการ กด Enter เพื่อเปิดปุ่ม หรือ Escape เพื่อกลับเมนูหลัก
 screen.DemoLetters.name = จดหมายแจ้งข่าวเดโม
-screen.DemoLetters.help = ใช้ลูกศรขึ้นลง (หรือ Home และ End) เพื่ออ่านข้อความทีละบรรทัดและเลื่อนลงมายังปุ่ม เช่น โอเค เยี่ยมเลย เข้าใจแล้ว Discord หรือบ๊ายบาย กด Tab หรือลูกศรซ้ายขวาเพื่อสลับไปยังปุ่มโดยตรง กด Enter บนปุ่มเพื่อกดยืนยันหรือบนบรรทัดข้อความเพื่อฟังซ้ำ และกด Escape เพื่อปิด
+screen.DemoLetters.help = ใช้ลูกศรขึ้นลง (หรือ Home และ End) เพื่ออ่านข้อความทีละบรรทัดและเลื่อนลงมายังปุ่ม เช่น โอเค เยี่ยมเลย เข้าใจแล้ว Discord หรือบ๊ายบาย กด Tab หรือลูกศรซ้ายขวาเพื่อสลับไปยังปุ่มโดยตรง กด Enter บนปุ่มเพื่อกดยืนยันหรือบนบรรทัดข้อความเพื่อฟังซ้ำ และกด Escape เพื่อปิด สามารถปิดหน้าต่างข้อความเดโมตอนเปิดเกมได้ในตั้งค่าม็อด F6
 screen.IntroCutscene.name = เนื้อเรื่องเปิดเกม
 screen.IntroCutscene.help = กด Space หรือ Enter เพื่อเลื่อนบทสนทนาจนกว่าจะเข้าสู่การเล่นจริง
 screen.GameplayStopped.name = พื้นที่ชนบท
@@ -263,6 +265,8 @@ settings.group.reset = รีเซ็ตการตั้งค่า
 
 settings.item.language.label = ภาษา
 settings.item.language.desc = สลับภาษาของเมนูม็อดและเสียงอ่าน
+settings.item.show_startup_demo_notice.label = แสดงหน้าต่างข้อความเดโมตอนเปิดเกม
+settings.item.show_startup_demo_notice.desc = แสดงหน้าต่างข้อความต้อนรับเวอร์ชันเดโมทุกครั้งเมื่อเปิดเกม ปิดเพื่อข้ามหน้าต่างนี้และเข้าสู่เมนูหลักทันทีเมื่อเปิดเกม
 settings.item.interrupt_on_navigation.label = ตัดเสียงอ่านเมื่อเลื่อนรายการ
 settings.item.interrupt_on_navigation.desc = หยุดเสียงอ่านก่อนหน้าทันทีเมื่อย้ายโฟกัสไปยังรายการใหม่
 settings.item.announce_sound_cue_preview.label = อ่านชื่อเมื่อทดลองฟังเสียงสัญญาณ
@@ -296,7 +300,7 @@ settings.item.auto_click_animals.desc = เปิดตัวเลือกช�
 settings.item.concise_speech.label = โหมดเสียงอ่านกระชับ
 settings.item.concise_speech.desc = โหมดย่อเสียงอ่านแบบรวดเร็ว โดยตัดคำอธิบายเสริม คำแนะนำปุ่ม ประเภทตัวควบคุม และลำดับรายการออกทั้งหมด
 settings.item.enable_shift_tab_navigation.label = เปิดใช้ Shift+Tab เลื่อนย้อนกลับ
-settings.item.enable_shift_tab_navigation.desc = อนุญาตให้ใช้ Shift+Tab ย้ายโฟกัสย้อนกลับ ปิดไว้เป็นค่าเริ่มต้นเพื่อไม่ชนกับ Steam Overlay
+settings.item.enable_shift_tab_navigation.desc = อนุญาตให้ใช้ Shift+Tab ย้ายโฟกัสย้อนกลับ เมื่อเปิดใช้งาน ม็อดจะดักจับปุ่ม Shift+Tab และสั่งปิด Steam Overlay อัตโนมัติหาก Windows Raw Input เปิดขึ้นมา (หากต้องการให้กด Shift+Tab ลื่นไหลทันทีโดยไม่กะพริบ ให้ปิดหรือเปลี่ยนปุ่มลัด Steam Overlay ในการตั้งค่า Steam) เมื่อปิดไว้ Steam Overlay จะเปิดพร้อมเสียงประกาศและกด F8 เพื่อปิดได้
 settings.item.debug_logging.label = บันทึกล็อกดีบัก
 settings.item.debug_logging.desc = บันทึกรายละเอียดการทำงานเพิ่มเติมลงในไฟล์ล็อก BepInEx สำหรับตรวจสอบปัญหา
 settings.item.enable_debug_commands.label = เปิดใช้คำสั่งทดสอบดีบัก
@@ -649,12 +653,12 @@ settings.item.scanner_enabled.desc.gamepad = เปิดใช้งานห�
 settings.item.game_cue_preview_volume.desc.gamepad = ปรับความดังเมื่อกดทดลองฟังเสียงสัญญาณของเกมใน LT+Select
 settings.item.arrow_key_line_reading.desc.gamepad = ใช้ D-Pad หรือแกนซ้ายขึ้นลงเพื่ออ่านบทสนทนาทีละบรรทัด และเลื่อนอ่านทั้งบรรทัดข้อความกับปุ่มจริงในจดหมาย ใบเสร็จ สรุปจบวัน ผลลัพธ์นม และหน้าต่างโต้ตอบ ปิดเพื่อเลื่อนเฉพาะปุ่ม
 
-screen.Unknown.help.gamepad = กด LT+Select เพื่อเปิดคู่มือปุ่มจอยและเสียงสัญญาณ กด RT+Select เปิดตั้งค่าม็อด กด R3 ฟังซ้ำ หรือกด L3 หยุดเสียงอ่าน
+screen.Unknown.help.gamepad = กด LT+Select เพื่อเปิดคู่มือปุ่มจอยและเสียงสัญญาณ กด RT+Select เปิดตั้งค่าม็อด กด R3 ฟังซ้ำ กด L3 หยุดเสียงอ่าน หรือกด F8 บนคีย์บอร์ดเพื่อปิด Steam Overlay
 screen.MainMenu.help.gamepad = ใช้ D-Pad หรือแกนซ้ายขึ้นลงเพื่อเลือก เล่นเกม ตั้งค่า เครดิต รายการโปรด หรือออกเกม กด A เพื่อเลือก กด RT+Select เปิดตั้งค่าม็อด หรือ LT+Select ดูปุ่มควบคุมและเสียงทั้งหมด
 screen.Settings.help.gamepad = ใช้ D-Pad หรือแกนซ้ายขึ้นลงเพื่อเลือกความละเอียด เต็มจอ ระดับเสียงเพลง เสียงเอฟเฟกต์ คลิกสัตว์อัตโนมัติ เคอร์เซอร์ใหญ่ ล้างเซฟ (ในเมนูหลัก) และย้อนกลับ ใช้ซ้ายขวาหรือ A เพื่อปรับค่า กด B เพื่อย้อนกลับ
 screen.SaveResetModal.help.gamepad = ใช้ D-Pad หรือแกนซ้ายไปทางซ้ายหรือขวาเพื่อเลือกใช่หรือไม่ กด A เพื่อยืนยัน หรือ B เพื่อยกเลิก การล้างเซฟต้องยืนยันสองครั้งแล้วเกมจะปิดลง
 screen.Credits.help.gamepad = ใช้ D-Pad หรือแกนซ้ายขึ้นลงเพื่ออ่านรายชื่อผู้พัฒนาและลิงก์ กด A เพื่อเปิดปุ่ม หรือ B เพื่อกลับเมนูหลัก
-screen.DemoLetters.help.gamepad = ใช้ D-Pad หรือแกนซ้ายขึ้นลงเพื่ออ่านข้อความทีละบรรทัดและเลื่อนลงมายังปุ่ม เช่น โอเค เยี่ยมเลย เข้าใจแล้ว Discord หรือบ๊ายบาย กดซ้ายขวาเพื่อสลับไปยังปุ่มโดยตรง กด A บนปุ่มเพื่อกดยืนยันหรือบนบรรทัดข้อความเพื่อฟังซ้ำ และกด B เพื่อปิด
+screen.DemoLetters.help.gamepad = ใช้ D-Pad หรือแกนซ้ายขึ้นลงเพื่ออ่านข้อความทีละบรรทัดและเลื่อนลงมายังปุ่ม เช่น โอเค เยี่ยมเลย เข้าใจแล้ว Discord หรือบ๊ายบาย กดซ้ายขวาเพื่อสลับไปยังปุ่มโดยตรง กด A บนปุ่มเพื่อกดยืนยันหรือบนบรรทัดข้อความเพื่อฟังซ้ำ และกด B เพื่อปิด สามารถปิดหน้าต่างข้อความเดโมตอนเปิดเกมได้ในตั้งค่าม็อด (RT+Select)
 screen.IntroCutscene.help.gamepad = กด A เพื่อเลื่อนบทสนทนาจนกว่าจะเข้าสู่การเล่นจริง
 screen.GameplayStopped.help.gamepad = ใช้ D-Pad ซ้ายขวาหรือ LB และ RB เพื่อเลือกจุดโต้ตอบรอบตัว ดันแกนซ้ายไปซ้ายหรือขวาเพื่อปั่นจักรยานตามถนนด้วยตนเอง กด A เพื่อโต้ตอบ กด X เปิดเครื่องสแกนวัตถุ กด LT+X เปิดปิดเสียงนำทาง กด Y ฟังสถานะ กด LT+Y ฟังสถานที่ กด RT+Y ไปป้ายแผนที่ กด RT+X กางเต็นท์ ใช้แกนขวาเพื่ออ่านบันทึกข้อความการเล่น (กด LT ค้างเพื่อไปแรกหรือสุดท้าย) กด RT+Select ตั้งค่าม็อด และกด Start หรือ B เพื่อพักเกมและสลับแท็บเมนู
 screen.GameplayTraveling.help.gamepad = กด X เพื่อหยุดชั่วคราวหรือปั่นต่อ กด LB และ RB เพื่อลดหรือเพิ่มความเร็ว กด A จับสัตว์ข้างทาง กด Y ฟังสถานะการเดินทางและเวลา กด LT+Y ฟังสรุปวันและทรัพยากรทั้งหมด ใช้แกนขวาเพื่อเลื่อนอ่านบันทึกข้อความการเล่น (กด LT ค้างเพื่อไปแรกหรือสุดท้าย) กด RT+Select ตั้งค่าม็อด หรือกด Start หรือ B เพื่อเปิดเมนูพักเกมและสลับแท็บ
@@ -680,6 +684,7 @@ key.f4.label.gamepad = RT + Select (ภาษา) หรือ F4 (คีย์�
 key.f5.label.gamepad = F5 (คีย์บอร์ด)
 key.f6.label.gamepad = RT + Select
 key.f7.label.gamepad = X (ระหว่างเล่น)
+key.f8.label.gamepad = F8 (คีย์บอร์ด)
 key.ctrl.label.gamepad = L3
 
 key.world_cycle.label.gamepad = D-Pad ซ้าย / ขวา หรือ LB / RB
@@ -790,3 +795,9 @@ installer.status.rate_limited = ถึงขีดจำกัดคำขอข
 installer.dialog.zip_filter = ไฟล์บีบอัด Zip (*.zip)|*.zip|ไฟล์ทั้งหมด (*.*)|*.*
 installer.notes.bytes_unit = {0} ไบต์
 installer.detected.not_installed = ยังไม่ได้ติดตั้ง
+
+# Steam Overlay detection, announcements, and F8 close shortcut
+mod.steam_overlay.opened = เปิด Steam Overlay แล้ว กด F8 หรือ Shift+Tab เพื่อปิดและกลับเข้าเกม
+mod.steam_overlay.closing = กำลังปิด Steam Overlay...
+mod.steam_overlay.closed = ปิด Steam Overlay แล้ว กลับสู่หน้าจอ{0}
+mod.steam_overlay.not_open = Steam Overlay ไม่ได้เปิดอยู่ หน้าจอปัจจุบันคือ{0}

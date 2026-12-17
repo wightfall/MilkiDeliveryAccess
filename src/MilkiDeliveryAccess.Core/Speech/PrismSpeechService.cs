@@ -133,6 +133,8 @@ namespace MilkiDeliveryAccess.Core.Speech
         }
 
         public int PendingQueueCount => _queue.PendingCount;
+        public bool IsEmissionHeld => _queue.IsEmissionHeld;
+        public bool HasHeldUtterance => _queue.HasHeldUtterance;
 
         public bool Initialize(string? dllSearchDir = null)
         {
@@ -235,6 +237,26 @@ namespace MilkiDeliveryAccess.Core.Speech
         public bool Enqueue(string text, SpeechPriority priority, string? langCode, bool allowDuplicate)
         {
             return _queue.Enqueue(text, priority, langCode, allowDuplicate);
+        }
+
+        public void BeginEmissionHold()
+        {
+            _queue.BeginEmissionHold();
+        }
+
+        public bool EndEmissionHold(string? langCode = null)
+        {
+            return _queue.EndEmissionHold(langCode);
+        }
+
+        public string? GetRecentDispatchedText(long maxAgeMs)
+        {
+            return _queue.GetRecentDispatchedText(maxAgeMs);
+        }
+
+        public bool StageReplayDuringHold(string? text, string? langCode = null)
+        {
+            return _queue.StageReplayDuringHold(text, langCode);
         }
 
         public bool FlushPending(string? langCode = null)
