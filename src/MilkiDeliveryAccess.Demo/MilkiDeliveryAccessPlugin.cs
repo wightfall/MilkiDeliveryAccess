@@ -683,7 +683,8 @@ namespace MilkiDeliveryAccess.Demo
                 lowLevelShiftTab,
                 _steamOverlay.ShouldSuppressCancel,
                 _steamOverlay.IsShiftPhysicallyHeld,
-                lowLevelForwardTab);
+                lowLevelForwardTab,
+                Settings.FirstLetterNavigation);
 
             if (_input.CloseOverlayF8)
             {

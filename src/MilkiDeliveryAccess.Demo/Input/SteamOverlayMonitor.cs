@@ -511,10 +511,11 @@ namespace MilkiDeliveryAccess.Demo.Input
             // to receive F8 normally. If Unity never receives F8, Steam Overlay is swallowing input!
             if (Interlocked.Exchange(ref _hookObservedF8UnconsumedFlag, 0) != 0)
             {
+                // Start counting on the next frame, so that one long frame cannot use up the whole window
+                // before Unity's own key poll has run.
                 _awaitingUnityF8Timer = SwallowedF8DetectSeconds;
             }
-
-            if (_awaitingUnityF8Timer > 0f)
+            else if (_awaitingUnityF8Timer > 0f)
             {
                 if (!Application.isFocused || _isOverlayOpen)
                 {
@@ -1007,6 +1008,7 @@ namespace MilkiDeliveryAccess.Demo.Input
                 SteamOverlayTracker.ShouldConsumeShiftTab(false, false, false, false, false, false, false, false, false, false);
                 SteamOverlayTracker.ShouldConsumeForwardTabDuringAutoDismiss(false, false, false, false, false, false, false, false, false, false);
                 SteamOverlayTracker.ShouldConsumeCloseOverlayHotkey(false, false, false, false, false, false, false);
+                SteamOverlayTracker.ShouldWatchForSwallowedCloseHotkey(false, false, false, false, false);
                 EnqueueLowLevelTab(false);
                 ClearLowLevelTabs();
                 UpdateTrackedKeyState(0, false);
@@ -1074,6 +1076,7 @@ namespace MilkiDeliveryAccess.Demo.Input
 
                         // Track physical modifier state globally across all real key events so Shift/Ctrl/Alt
                         // held before focus or across overlay transitions are always accurate without GetAsyncKeyState.
+                        bool f8WasDown = _f8PhysicalDown;
                         if (!isSynthetic)
                         {
                             UpdateTrackedKeyState(vk, isKeyDown);
@@ -1214,7 +1217,7 @@ namespace MilkiDeliveryAccess.Demo.Input
                                 }
 
                                 // Fallback marker when overlay wasn't yet reported open by gameoverlay_ui.txt
-                                if (!shiftHeld && !ctrlHeld && !altHeld && !winHeld)
+                                if (SteamOverlayTracker.ShouldWatchForSwallowedCloseHotkey(f8WasDown, shiftHeld, ctrlHeld, altHeld, winHeld))
                                 {
                                     Interlocked.Exchange(ref _hookObservedF8UnconsumedFlag, 1);
                                 }

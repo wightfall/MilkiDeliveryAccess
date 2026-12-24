@@ -230,6 +230,27 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Theory]
+        [InlineData(false, false, false, false, false, true)]
+        // Key repeat of a held F8: Unity reports only the first press, so a repeat proves nothing
+        [InlineData(true, false, false, false, false, false)]
+        [InlineData(false, true, false, false, false, false)]
+        [InlineData(false, false, true, false, false, false)]
+        [InlineData(false, false, false, true, false, false)]
+        [InlineData(false, false, false, false, true, false)]
+        public void ShouldWatchForSwallowedCloseHotkey_Matrix(
+            bool wasAlreadyDown,
+            bool shiftHeld,
+            bool ctrlHeld,
+            bool altHeld,
+            bool winHeld,
+            bool expected)
+        {
+            Assert.Equal(
+                expected,
+                SteamOverlayTracker.ShouldWatchForSwallowedCloseHotkey(wasAlreadyDown, shiftHeld, ctrlHeld, altHeld, winHeld));
+        }
+
+        [Theory]
         [InlineData(true, 0.0, 1.0, true)]
         [InlineData(true, 0.05, 1.0, true)]
         [InlineData(true, 1.0, 1.0, true)]

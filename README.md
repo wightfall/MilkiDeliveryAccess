@@ -131,7 +131,7 @@ Powered by **[PRISM v0.18.4](https://github.com/ethindp/prism)** (`prism.dll` x6
 | **Letters / Digits** *(A–Z, 0–9, Thai, Unicode)* | First-letter cycling & 550 ms multi-character prefix type-ahead across menus, lists, `Shift+F1`, `F6`, and `F7` *(when `FirstLetterNavigation` is On; use `Escape` to close menus instead of `I`/`M`/`Q`)* |
 | **`Enter` / `Space`** / Gamepad South (**`A`**) | Activate focused control, buy item/upgrade, travel on map, confirm choice, toggle setting, or advance dialogue |
 | **`Left` / `Right`** *(or D-Pad / Left Stick Left / Right, in Mod Settings)* | Adjust volume sliders in **5%** steps (with instant live cue preview), flip toggles, or cycle choices |
-| **`[` / `]`** or **`Ctrl+Tab`** / Gamepad **`LB` / `RB`** | Switch Wood Panel tabs (Inventory, Map, Quests, Settings) or Upgrade categories (Bike / Farm) |
+| **`[` / `]`** or **`Ctrl+Tab`** / Gamepad **`LB` / `RB`** | Switch Wood Panel tabs (Inventory, Map, Quests, Settings) or Upgrade categories (Bike / Farm). On keyboard layouts where `[` and `]` type letters, such as Thai, use **`Ctrl+[`** / **`Ctrl+]`** |
 | **`Page Up` / `Page Down`** *(or Gamepad `LB` / `RB`)* | Turn pages in Inventory or Quests, or jump directly to **Group Headings** in `Shift+F1` (`LT+Select`) and `F6` (`RT+Select`) Mod Settings |
 | **`Home` / `End`** | Jump directly to the first or last item/control/heading across **all** menus, modals, lists, overlays, and stopped world targets |
 | **`Ctrl+P`** *(or `P` when not matching a row)* / Gamepad **`Y`** *(in Cow Nook)* | Pet Milki to boost happiness |

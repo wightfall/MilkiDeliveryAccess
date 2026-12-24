@@ -216,6 +216,21 @@ namespace MilkiDeliveryAccess.Core.Input
         }
 
         /// <summary>
+        /// Returns true when an <c>F8</c> key-down that was passed on to the game should start the check for an
+        /// overlay that swallows keys. Unity reports only the first key-down of a held key, so Windows key repeats
+        /// (<paramref name="wasAlreadyDown"/>) must not start it.
+        /// </summary>
+        public static bool ShouldWatchForSwallowedCloseHotkey(
+            bool wasAlreadyDown,
+            bool shiftHeld,
+            bool ctrlHeld,
+            bool altHeld,
+            bool winHeld)
+        {
+            return !wasAlreadyDown && !shiftHeld && !ctrlHeld && !altHeld && !winHeld;
+        }
+
+        /// <summary>
         /// Returns true when Steam Overlay opened immediately after the mod intercepted <c>Shift+Tab</c>
         /// (because Windows Raw Input <c>WM_INPUT</c> bypasses <c>WH_KEYBOARD_LL</c> for
         /// <c>GameOverlayRenderer64.dll</c>), indicating the mod should auto-dismiss Steam Overlay cleanly.

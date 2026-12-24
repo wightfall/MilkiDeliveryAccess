@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using MilkiDeliveryAccess.Core.Edition;
 using MilkiDeliveryAccess.Core.Localization;
 
@@ -97,12 +99,48 @@ namespace MilkiDeliveryAccess.Installer
             editionName);
 
         public string ConfirmUninstallTitle => Bi("Confirm Uninstall", "ยืนยันการถอนการติดตั้ง");
-        public string ConfirmUninstallMessage(string gameDir, bool removeBepInEx, bool keepConfig) => Bi(
+        public string ConfirmUninstallMessage(string gameDir, bool removeBepInEx, bool keepConfig, IReadOnlyList<string> otherMods) => Bi(
             "Uninstall Milki Delivery Access from:\n{0}\n\nYour game saves will NOT be touched.\nPreserve user config: {1}\nRemove BepInEx loader: {2}",
             "ต้องการถอนการติดตั้ง Milki Delivery Access จาก:\n{0}\n\nไฟล์เซฟเกมของคุณจะไม่ถูกลบ\nเก็บไฟล์การตั้งค่าไว้: {1}\nลบตัวโหลด BepInEx ด้วย: {2}",
             gameDir,
             keepConfig ? Bi("Yes", "ใช่") : Bi("No", "ไม่"),
-            removeBepInEx ? Bi("Yes", "ใช่") : Bi("No", "ไม่"));
+            !removeBepInEx ? Bi("No", "ไม่")
+                : otherMods.Count == 0 ? Bi("Yes", "ใช่")
+                : Bi("No, because other mods need it: {0}", "ไม่ เพราะม็อดอื่นยังต้องใช้: {0}", ShortList(otherMods)));
+
+        public string LoaderKeptForMods(IReadOnlyList<string> otherMods) => Bi(
+            "BepInEx was kept because other mods need it: {0}.",
+            "เก็บ BepInEx ไว้เพราะม็อดอื่นยังต้องใช้: {0}",
+            ShortList(otherMods));
+
+        private string ShortList(IReadOnlyList<string> names)
+        {
+            const int max = 5;
+            string shown = string.Join(", ", names.Take(max));
+            return names.Count <= max ? shown : Bi("{0} and {1} more", "{0} และอีก {1} รายการ", shown, names.Count - max);
+        }
+
+        public string EditionCheckTitle => Bi("Check the Game Edition", "ตรวจสอบเวอร์ชันเกม");
+        public string ConfirmUnclearEdition => Bi(
+            "The installer cannot tell whether this folder holds the Demo or the full game. The mod works only with the Demo.\n\nInstall it here anyway?",
+            "ตัวติดตั้งแยกไม่ออกว่าโฟลเดอร์นี้เป็นเกม Demo หรือเวอร์ชันเต็ม ม็อดนี้ใช้ได้กับ Demo เท่านั้น\n\nต้องการติดตั้งในโฟลเดอร์นี้หรือไม่");
+        public string ConfirmFullEdition => Bi(
+            "This folder looks like the full game. The mod is made for the Demo and may not work here.\n\nInstall it here anyway?",
+            "โฟลเดอร์นี้น่าจะเป็นเกมเวอร์ชันเต็ม ม็อดนี้ทำมาสำหรับ Demo และอาจใช้ที่นี่ไม่ได้\n\nต้องการติดตั้งในโฟลเดอร์นี้หรือไม่");
+
+        public string UnverifiedDownloadTitle => Bi("Download Not Verified", "ยังไม่ได้ตรวจสอบไฟล์ที่ดาวน์โหลด");
+        public string ConfirmUnverifiedDownload(string assetName) => Bi(
+            "{0} could not be verified, because this release has no SHA-256 checksum for it.\n\nInstall it anyway?",
+            "ตรวจสอบ {0} ไม่ได้ เพราะรุ่นนี้ไม่มีค่า SHA-256 ของไฟล์นี้\n\nต้องการติดตั้งต่อหรือไม่",
+            assetName);
+
+        public string InstallCanceled => Bi("Installation canceled. Nothing was changed.", "ยกเลิกการติดตั้งแล้ว ไม่มีการเปลี่ยนแปลงใดๆ");
+        public string DownloadStalled => Bi(
+            "The download stopped responding. Check your internet connection and try again.",
+            "การดาวน์โหลดหยุดตอบสนอง กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง");
+        public string ConfirmCancelDownload => Bi(
+            "A download is in progress. Cancel it and close the installer?",
+            "กำลังดาวน์โหลดอยู่ ต้องการยกเลิกแล้วปิดตัวติดตั้งหรือไม่");
 
         public string LaunchFailed(string reason) => Bi("Could not launch MilkiDelivery.exe: {0}", "ไม่สามารถเปิด MilkiDelivery.exe ได้: {0}", reason);
         public string LaunchingGame => Bi("Launching Milki Delivery...", "กำลังเปิดเกม Milki Delivery...");
