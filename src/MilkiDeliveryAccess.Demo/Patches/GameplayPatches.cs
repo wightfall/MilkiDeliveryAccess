@@ -316,7 +316,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 if (plugin == null || !plugin.CanSpeakGameEvent()) return;
 
                 plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing, pan: 0.6f);
-                string cueMsg = plugin.Loc.T("key.catch_animal.desc");
+                string cueMsg = plugin.Loc.T(SettingsData.IsAutoClickAnimals ? "mod.animal_passing_auto" : "mod.animal_passing");
                 plugin.RecordGameplayMessage(BufferCategory.Travel, cueMsg);
                 if (!SettingsData.IsAutoClickAnimals && plugin.Settings.AutoAnnouncePassingObjects)
                 {

@@ -852,6 +852,11 @@ namespace MilkiDeliveryAccess.Demo
                     });
                     return;
                 }
+                if (!IsAnyModOverlayOpen)
+                {
+                    Speech.Enqueue(Loc.T("scanner.only_stopped"), SpeechPriority.Interrupt);
+                    return;
+                }
             }
 
             // 3a. Controller Start opens Pause Menu during gameplay (and resumes from Pause Menu via FocusManager)

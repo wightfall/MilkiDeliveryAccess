@@ -155,7 +155,7 @@ if (-not $SkipDemoMod) {
     Copy-Item -LiteralPath $PrismDll -Destination (Join-Path $PluginStage "prism.dll") -Force
     Copy-Locales -DestLocalesDir (Join-Path $PluginStage "locales")
 
-    foreach ($doc in @("README.md", "THIRD-PARTY-NOTICES.md", "LICENSE")) {
+    foreach ($doc in @("README.md", "README.th.md", "THIRD-PARTY-NOTICES.md", "LICENSE")) {
         $srcDoc = Join-Path $RepoRoot $doc
         if (Test-Path -LiteralPath $srcDoc) {
             Copy-Item -LiteralPath $srcDoc -Destination (Join-Path $PluginStage $doc) -Force

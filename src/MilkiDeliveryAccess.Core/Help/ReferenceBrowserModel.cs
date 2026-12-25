@@ -604,6 +604,7 @@ namespace MilkiDeliveryAccess.Core.Help
                     new[]
                     {
                         new ReferenceEntry("key.world_cycle", "key.world_cycle.label", "key.world_cycle.desc"),
+                        new ReferenceEntry("key.ride", "key.ride.label", "key.ride.desc"),
                         new ReferenceEntry("key.world_interact", "key.world_interact.label", "key.world_interact.desc"),
                         new ReferenceEntry("key.scanner_category", "key.scanner_category.label", "key.scanner_category.desc"),
                         new ReferenceEntry("key.scanner_cycle", "key.scanner_cycle.label", "key.scanner_cycle.desc"),
@@ -628,7 +629,8 @@ namespace MilkiDeliveryAccess.Core.Help
                         new ReferenceEntry("key.speed_normal", "key.speed_normal.label", "key.speed_normal.desc"),
                         new ReferenceEntry("key.speed_fast", "key.speed_fast.label", "key.speed_fast.desc"),
                         new ReferenceEntry("key.catch_animal", "key.catch_animal.label", "key.catch_animal.desc"),
-                        new ReferenceEntry("key.travel_status", "key.travel_status.label", "key.travel_status.desc")
+                        new ReferenceEntry("key.travel_status", "key.travel_status.label", "key.travel_status.desc"),
+                        new ReferenceEntry("key.travel_summary", "key.travel_summary.label", "key.travel_summary.desc")
                     }),
                 new ReferenceGroup(
                     "menus",

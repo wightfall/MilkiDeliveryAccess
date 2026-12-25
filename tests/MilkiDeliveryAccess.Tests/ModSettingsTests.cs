@@ -17,7 +17,7 @@ namespace MilkiDeliveryAccess.Tests
         private static readonly Regex StrayThaiPeriodRegex = new Regex(@"(?<!\.)(?<!\sน)(?<!^น)\.(?=\s|$)", RegexOptions.Compiled);
 
         [Fact]
-        public void ModSettingsData_Defaults_MatchV130Specification()
+        public void ModSettingsData_Defaults_MatchSpecification()
         {
             var d = ModSettingsData.CreateDefaults();
 
@@ -83,7 +83,7 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
-        public void ModSettingsData_CloneAndResetToDefaults_HandleAll43Properties()
+        public void ModSettingsData_CloneAndResetToDefaults_HandleAllProperties()
         {
             var mutated = CreateFullyMutatedSettings();
             var clone = mutated.Clone();
@@ -267,7 +267,7 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
-        public void ModSettingsMenuModel_Has4GroupsAnd44Items_AllLocalizedCleanlyInEnAndTh()
+        public void ModSettingsMenuModel_HasGroupsAndItems_AllLocalizedCleanlyInEnAndTh()
         {
             var loc = new LocalizationManager();
             var model = new ModSettingsMenuModel();

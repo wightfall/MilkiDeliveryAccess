@@ -76,9 +76,19 @@ namespace MilkiDeliveryAccess.Demo.Systems
         /// </summary>
         public bool HandleInput(ModInput input, ScreenId currentScreen)
         {
-            if (!_settings.BufferEnabled || !IsGameplayScreen(currentScreen))
+            if (!IsGameplayScreen(currentScreen))
             {
                 return false;
+            }
+            if (!_settings.BufferEnabled)
+            {
+                if (!input.BufferPrevMsg && !input.BufferNextMsg && !input.BufferFirstMsg && !input.BufferLastMsg
+                    && !input.BufferPrevCat && !input.BufferNextCat && !input.BufferFirstCat && !input.BufferLastCat)
+                {
+                    return false;
+                }
+                _speech.Enqueue(_loc.T("buffer.disabled"), SpeechPriority.Interrupt);
+                return true;
             }
 
             SyncSettings();

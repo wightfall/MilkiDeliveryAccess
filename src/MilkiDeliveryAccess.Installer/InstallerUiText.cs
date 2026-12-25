@@ -135,6 +135,9 @@ namespace MilkiDeliveryAccess.Installer
             assetName);
 
         public string InstallCanceled => Bi("Installation canceled. Nothing was changed.", "ยกเลิกการติดตั้งแล้ว ไม่มีการเปลี่ยนแปลงใดๆ");
+        public string GitHubHttpError(string code) =>
+            Bi("GitHub answered with error {0}. Please try again later.", "GitHub ตอบกลับด้วยข้อผิดพลาด {0} กรุณาลองใหม่ภายหลัง", code);
+
         public string NotAModPackage => Bi(
             "This zip is not a Milki Delivery Access package, so nothing was changed. Choose the file whose name starts with MilkiDeliveryAccess-Demo.",
             "ไฟล์ซิปนี้ไม่ใช่ชุดติดตั้ง Milki Delivery Access จึงไม่มีการเปลี่ยนแปลงใดๆ กรุณาเลือกไฟล์ที่ชื่อขึ้นต้นด้วย MilkiDeliveryAccess-Demo");
@@ -174,12 +177,18 @@ namespace MilkiDeliveryAccess.Installer
             "  Alt+I             Download, verify SHA-256, and install/update the mod from GitHub.\r\n" +
             "  Alt+Z             Install or repair from a local release .zip file.\r\n" +
             "  Alt+U             Uninstall the mod safely (preserves game saves).\r\n" +
-            "  Alt+G             Launch Milki Delivery.\r\n\r\n" +
+            "  Alt+G             Launch Milki Delivery.\r\n" +
+            "  Alt+O             Close this help or the release notes window.\r\n" +
+            "  In the release notes window: Alt+R opens the release page, Alt+L opens the selected link, Alt+C copies it.\r\n\r\n" +
+            "Good to know:\r\n" +
+            "  - A .zip file that is not this mod is refused, and nothing is changed.\r\n" +
+            "  - BepInEx stays when other mods still need it. The installer names them.\r\n" +
+            "  - Language files you added stay when you keep your settings.\r\n\r\n" +
             "In-Game Quick Start (Keyboard & Controller):\r\n" +
             "  - Help for current screen:  F1 (Keyboard) / Select or L3+R3 (Controller)\r\n" +
             "  - Controls & Sound Cues:    Shift+F1 (Keyboard) / LT+Select (Controller)\r\n" +
             "  - Mod Settings Menu:        F6 (Keyboard) / RT+Select (Controller)\r\n" +
-            "  - World Scanner:            F7 (Keyboard) / X in gameplay (Controller)\r\n" +
+            "  - World Scanner:            F7 (Keyboard) / X while stopped at a location (Controller)\r\n" +
             "  - Prompts adapt automatically between Keyboard and Controller as you play.\r\n\r\n" +
             "Startup Focus & What's New:\r\n" +
             "  - Opens directly in the Game Folder textbox so you can verify or edit your path.\r\n" +
@@ -215,12 +224,18 @@ namespace MilkiDeliveryAccess.Installer
             "  Alt+I             ดาวน์โหลด ตรวจสอบค่าแฮช SHA-256 และติดตั้งหรืออัปเดตม็อดจาก GitHub\r\n" +
             "  Alt+Z             ติดตั้งหรือซ่อมแซมจากไฟล์ .zip ในเครื่อง\r\n" +
             "  Alt+U             ถอนการติดตั้งม็อดอย่างปลอดภัย (ไม่ลบไฟล์เซฟเกม)\r\n" +
-            "  Alt+G             เปิดเกม Milki Delivery\r\n\r\n" +
+            "  Alt+G             เปิดเกม Milki Delivery\r\n" +
+            "  Alt+O             ปิดหน้าต่างคู่มือหรือหน้าต่างรายละเอียดเวอร์ชัน\r\n" +
+            "  ในหน้าต่างรายละเอียดเวอร์ชัน: Alt+R เปิดหน้า Release, Alt+L เปิดลิงก์ที่เลือก, Alt+C คัดลอกลิงก์\r\n\r\n" +
+            "ข้อควรรู้:\r\n" +
+            "  - ไฟล์ .zip ที่ไม่ใช่ม็อดนี้จะถูกปฏิเสธ และไม่มีการเปลี่ยนแปลงใดๆ\r\n" +
+            "  - BepInEx จะยังอยู่หากม็อดอื่นต้องใช้ โดยตัวติดตั้งจะบอกชื่อม็อดเหล่านั้น\r\n" +
+            "  - ไฟล์ภาษาที่คุณเพิ่มเองจะยังอยู่เมื่อเลือกเก็บการตั้งค่า\r\n\r\n" +
             "เริ่มต้นใช้งานในเกม (คีย์บอร์ดและคอนโทรลเลอร์):\r\n" +
             "  - คู่มือหน้าจอปัจจุบัน:     F1 (คีย์บอร์ด) / Select หรือ L3+R3 (คอนโทรลเลอร์)\r\n" +
             "  - รายการปุ่มและเสียงสัญญาณ: Shift+F1 (คีย์บอร์ด) / LT+Select (คอนโทรลเลอร์)\r\n" +
             "  - เมนูตั้งค่าม็อด:           F6 (คีย์บอร์ด) / RT+Select (คอนโทรลเลอร์)\r\n" +
-            "  - ตัวสแกนวัตถุรอบตัว:       F7 (คีย์บอร์ด) / X ระหว่างเล่นเกม (คอนโทรลเลอร์)\r\n" +
+            "  - ตัวสแกนวัตถุรอบตัว:       F7 (คีย์บอร์ด) / X ขณะจอดอยู่ที่สถานที่ (คอนโทรลเลอร์)\r\n" +
             "  - คำแนะนำและปุ่มลัดจะสลับระหว่างคีย์บอร์ดกับคอนโทรลเลอร์โดยอัตโนมัติขณะเล่น\r\n\r\n" +
             "โฟกัสเริ่มต้นและแผงมีอะไรใหม่:\r\n" +
             "  - เมื่อเปิดโปรแกรม โฟกัสจะอยู่ที่ช่องโฟลเดอร์เกมทันทีเพื่อตรวจสอบหรือแก้ไขได้สะดวก\r\n" +

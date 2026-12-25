@@ -256,6 +256,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
             // that would be silently dropped by BikeMover or prematurely cancel ArrivalPoint.
             if (stickingToArrival)
             {
+                if (input.Confirm || input.KeyE || input.KeyQ || input.KeyN || input.KeyG || input.GamepadTent || input.GamepadSignpost
+                    || input.WorldTargetPrev || input.WorldTargetNext || input.Home || input.End)
+                {
+                    _speech.Enqueue(_loc.T("mod.target_still_arriving"), SpeechPriority.Interrupt);
+                }
                 return;
             }
 

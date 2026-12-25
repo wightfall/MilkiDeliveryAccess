@@ -1188,7 +1188,8 @@ namespace MilkiDeliveryAccess.Installer
             {
                 return _ui.T("installer.status.rate_limited");
             }
-            return rawError;
+            var http = System.Text.RegularExpressions.Regex.Match(rawError, @"^GitHub API returned HTTP (\d+)\.$");
+            return http.Success ? _ui.GitHubHttpError(http.Groups[1].Value) : rawError;
         }
 
         private async Task CheckForUpdatesAsync(bool announceWhenUpToDate)

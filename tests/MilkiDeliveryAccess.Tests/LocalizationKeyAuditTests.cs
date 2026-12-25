@@ -12,7 +12,7 @@ namespace MilkiDeliveryAccess.Tests
 {
     public sealed class LocalizationKeyAuditTests
     {
-        private const int ExpectedModKeyCount = 750;
+        private const int ExpectedModKeyCount = 760;
         private const int ExpectedGameThKeyCount = 944;
 
         // Matches static string literals passed as the complete first argument to .T("..."), T("..."), .L("..."), or L("...").
@@ -49,6 +49,22 @@ namespace MilkiDeliveryAccess.Tests
 
             const string explicitRoot = @"c:\Users\User\MDAccess-work\MilkiDeliveryAccess";
             return Directory.Exists(Path.Combine(explicitRoot, "src")) ? explicitRoot : null;
+        }
+
+        [Theory]
+        [InlineData("README.md")]
+        [InlineData("README.th.md")]
+        public void Readme_StatesTheCurrentCounts(string file)
+        {
+            string text = File.ReadAllText(Path.Combine(FindRepoRoot()!, file));
+            Assert.Contains($"**{ExpectedModKeyCount}**", text);
+
+            // The Shift+F1 list gives the number of shortcuts in each of the four key groups, as "1. ... *(9 ".
+            var groups = new MilkiDeliveryAccess.Core.Help.ReferenceBrowserModel().Groups;
+            for (int i = 0; i < 4; i++)
+            {
+                Assert.Matches($@"(?m)^{i + 1}\. .*\*\({groups[i].Entries.Count} ", text);
+            }
         }
 
         [Fact]

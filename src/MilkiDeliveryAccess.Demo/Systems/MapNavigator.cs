@@ -354,7 +354,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
             else
             {
                 parts.Add(locName);
-                parts.Add(DescribeRoute(curLoc, locationId) ?? _loc.T("mod.ui.map_not_connected"));
+                // On the road there is no current place to be connected to.
+                if (curLoc != ELocationId.None)
+                {
+                    parts.Add(DescribeRoute(curLoc, locationId) ?? _loc.T("mod.ui.map_not_connected"));
+                }
             }
 
             // The map shows where each place lies. This also tells several "Undiscovered" places apart.
