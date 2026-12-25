@@ -73,6 +73,10 @@ namespace MilkiDeliveryAccess.Demo.Config
     internal sealed class ModConfigStore
     {
         private readonly ConfigFile _config;
+        private bool _writePending;
+
+        /// <summary>Raised when changed settings could not be written, so they are lost when the game closes.</summary>
+        public event Action? WriteFailed;
 
         // Group 1 — General & Speech (21 entries)
         private readonly ConfigEntry<string> _language;
@@ -206,7 +210,7 @@ namespace MilkiDeliveryAccess.Demo.Config
                     }
                 }
 
-                config.Save();
+                TryWriteFile();
             }
             finally
             {
@@ -275,7 +279,8 @@ namespace MilkiDeliveryAccess.Demo.Config
 
         /// <summary>
         /// Persists changed settings in a single disk write by temporarily disabling BepInEx's per-entry SaveOnConfigSet.
-        /// Returns true if at least one entry changed and <see cref="ConfigFile.Save"/> ran.
+        /// Returns true if the settings file was written. A file that cannot be written is logged and tried again on
+        /// the next save; until then the settings apply to this session only.
         /// </summary>
         public bool Save(ModSettingsData data)
         {
@@ -336,9 +341,9 @@ namespace MilkiDeliveryAccess.Demo.Config
                 SetFloatIfChanged(_notificationPingVolume, data.NotificationPingVolume, ref dirty);
                 SetFloatIfChanged(_gameCuePreviewVolume, data.GameCuePreviewVolume, ref dirty);
 
-                if (dirty)
+                if (dirty || _writePending)
                 {
-                    _config.Save();
+                    dirty = TryWriteFile();
                 }
             }
             finally
@@ -347,6 +352,27 @@ namespace MilkiDeliveryAccess.Demo.Config
             }
 
             return dirty;
+        }
+
+        /// <summary>
+        /// Writes the settings file. A read-only or locked file must never stop the mod from starting or speaking.
+        /// </summary>
+        private bool TryWriteFile()
+        {
+            try
+            {
+                _config.Save();
+                _writePending = false;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _writePending = true;
+                MilkiDeliveryAccessPlugin.Log?.LogWarning(
+                    $"Could not write the settings file '{_config.ConfigFilePath}': {ex.Message} Settings apply to this session only.");
+                WriteFailed?.Invoke();
+                return false;
+            }
         }
 
         private static void SetIfChanged<T>(ConfigEntry<T> entry, T value, ref bool dirty)

@@ -13,6 +13,8 @@ namespace MilkiDeliveryAccess.Core.Input
     ///   back to <c>1</c> while the player is still holding the same physical <c>Shift+Tab</c> press.
     /// - Never double-fires when <c>GetAsyncKeyState(VK_TAB)</c> observes a normal keypress one frame
     ///   before Unity's <c>InputSystem</c> dispatches <c>Keyboard.tabKey.wasPressedThisFrame</c>.
+    /// - Never double-fires when Unity's keyboard was reset while <c>Tab</c> is still held, so that the next Windows
+    ///   key repeat reaches Unity as a new press.
     /// - Immediately honors every genuine Unity <c>Tab</c> press (even during the post-overlay settle window)
     ///   and recovers via OS edge if Unity's <c>tabKey</c> is stuck held or drops a press for 2+ frames.
     /// - Accurately distinguishes rapid tap-and-release <c>Shift+Tab</c> chords (without holding Shift)
@@ -23,12 +25,19 @@ namespace MilkiDeliveryAccess.Core.Input
         public const float DefaultPostOverlayOsSettleSeconds = 0.085f;
         public const int DefaultOsConfirmFrames = 2;
 
+        // A new press reaches Unity within a frame or two of the OS key state. A key repeat comes at least 250 ms after
+        // the press, so the OS state has then been "down" for longer than both of these.
+        private const int RepeatMinDownFrames = 3;
+        private const float RepeatMinDownSeconds = 0.06f;
+
         private readonly int _osConfirmFrames;
         private bool _osTabPrevDown;
         private bool _tabFiredForCurrentPhysicalHold;
         private bool _firedViaOsEdgeForCurrentHold;
         private int _osTabConsecutiveDownFrames;
         private float _postOverlayOsSettleRemaining;
+        private int _osDownFrames;
+        private float _osDownSeconds;
 
         public TabKeyRecoveryTracker(int osConfirmFrames = DefaultOsConfirmFrames)
         {
@@ -46,6 +55,8 @@ namespace MilkiDeliveryAccess.Core.Input
             _firedViaOsEdgeForCurrentHold = false;
             _osTabConsecutiveDownFrames = 0;
             _postOverlayOsSettleRemaining = 0f;
+            _osDownFrames = 0;
+            _osDownSeconds = 0f;
         }
 
         /// <summary>
@@ -119,6 +130,19 @@ namespace MilkiDeliveryAccess.Core.Input
             if (!osTabStateKnown)
             {
                 return unityTabPressed;
+            }
+
+            bool isKeyRepeat = _tabFiredForCurrentPhysicalHold
+                && osTabDown
+                && _osDownFrames >= RepeatMinDownFrames
+                && _osDownSeconds >= RepeatMinDownSeconds;
+            _osDownFrames = osTabDown ? _osDownFrames + 1 : 0;
+            _osDownSeconds = osTabDown ? _osDownSeconds + Math.Max(0f, dtSeconds) : 0f;
+
+            if (unityTabPressed && isKeyRepeat)
+            {
+                _osTabPrevDown = true;
+                return false;
             }
 
             if (unityTabPressed)

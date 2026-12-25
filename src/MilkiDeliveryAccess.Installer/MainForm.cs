@@ -18,6 +18,8 @@ namespace MilkiDeliveryAccess.Installer
 {
     public sealed class MainForm : Form
     {
+        private static readonly TimeSpan DownloadIdleLimit = TimeSpan.FromSeconds(30);
+
         private readonly InstallerUiText _ui;
         private readonly ISpeechBackend _speech;
         private readonly GitHubUpdateChecker _updateChecker;
@@ -34,6 +36,9 @@ namespace MilkiDeliveryAccess.Installer
         private string? _lastUpdateError;
         private bool _noPublishedRelease;
         private bool _isBusy;
+        private CancellationTokenSource? _downloadCts;
+        private bool _closeAfterDownloadCancel;
+        private TaskCompletionSource<bool>? _cancelDownloadQuestion;
         private bool _suppressSelectionEvents;
         private bool _userHasInteracted;
         private int _lastSpokenMilestone = -1;
@@ -501,6 +506,10 @@ namespace MilkiDeliveryAccess.Installer
             _initialStatusSummary = _detectedInstalls.Count > 0
                 ? _ui.JoinSentences(_ui.T("installer.status.found_games", _detectedInstalls.Count), _lblInstalledVersion.Text)
                 : _ui.T("installer.status.no_games_found");
+            if (_detectedInstalls.Count > 0 && SelectedEdition == GameEdition.Full)
+            {
+                _initialStatusSummary = _ui.JoinSentences(_initialStatusSummary, _ui.FullEditionNotYetSupported);
+            }
             SetStatus(_initialStatusSummary, speak: false);
 
             _txtGamePath.SelectionStart = 0;
@@ -674,6 +683,47 @@ namespace MilkiDeliveryAccess.Installer
                 return;
             }
 
+            CancellationTokenSource? download = _downloadCts;
+            if (download != null && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                if (_cancelDownloadQuestion != null) return;
+
+                // The download goes on behind the question, but the install waits for the answer.
+                var question = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _cancelDownloadQuestion = question;
+                try
+                {
+                    DialogResult answer = MessageBox.Show(
+                        this,
+                        _ui.ConfirmCancelDownload,
+                        _ui.WindowTitle,
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question,
+                        MessageBoxDefaultButton.Button2);
+
+                    if (answer == DialogResult.Yes)
+                    {
+                        if (ReferenceEquals(download, _downloadCts))
+                        {
+                            _closeAfterDownloadCancel = true;
+                            download.Cancel();
+                        }
+                        else
+                        {
+                            // The download failed while the question was open, so the window can close right away.
+                            e.Cancel = _isBusy;
+                        }
+                    }
+                }
+                finally
+                {
+                    _cancelDownloadQuestion = null;
+                    question.SetResult(true);
+                }
+                return;
+            }
+
             e.Cancel = true;
             string warning = _ui.T("installer.status.busy_close_confirm");
             SetStatus(warning, speak: true, interrupt: false);
@@ -819,6 +869,10 @@ namespace MilkiDeliveryAccess.Installer
                 }
                 RefreshStatusLabelsAndButtons();
                 RenderWhatsNewPanel();
+                if (SelectedEdition == GameEdition.Full)
+                {
+                    SetStatus(_ui.FullEditionNotYetSupported, speak: true, interrupt: false);
+                }
             }
         }
 
@@ -826,10 +880,34 @@ namespace MilkiDeliveryAccess.Installer
         {
             if (_suppressSelectionEvents) return;
             _userHasInteracted = true;
+            SyncEditionToFolder(_txtGamePath.Text.Trim());
             RefreshStatusLabelsAndButtons();
             if (_latestRelease != null)
             {
                 RenderWhatsNewPanel();
+            }
+        }
+
+        /// <summary>
+        /// Selects the edition that <paramref name="gameDir"/> holds. An unclear folder counts as the Demo here,
+        /// because installing there asks first.
+        /// </summary>
+        private void SyncEditionToFolder(string gameDir)
+        {
+            if (!SteamGameLocator.IsValidGameDirectory(gameDir)) return;
+
+            int index = SteamGameLocator.DetectEdition(gameDir) == GameEdition.Full ? 1 : 0;
+            if (index == _cmbEdition.SelectedIndex) return;
+
+            bool previous = _suppressSelectionEvents;
+            _suppressSelectionEvents = true;
+            try
+            {
+                _cmbEdition.SelectedIndex = index;
+            }
+            finally
+            {
+                _suppressSelectionEvents = previous;
             }
         }
 
@@ -872,9 +950,12 @@ namespace MilkiDeliveryAccess.Installer
                 for (int i = 0; i < _detectedInstalls.Count; i++)
                 {
                     var inst = _detectedInstalls[i];
-                    var manifest = ModInstallerEngine.ReadInstallManifest(inst.GameDirectory);
                     bool hasBep = File.Exists(Path.Combine(inst.GameDirectory, "BepInEx", "core", "BepInEx.dll"));
-                    var refreshed = new DetectedGameInstall(inst.GameDirectory, inst.Edition, hasBep, manifest?.Version);
+                    var refreshed = new DetectedGameInstall(
+                        inst.GameDirectory,
+                        inst.Edition,
+                        hasBep,
+                        ModInstallerEngine.ReadInstalledVersion(inst.GameDirectory));
                     _detectedInstalls[i] = refreshed;
                     _cmbDetected.Items.Add(_ui.FormatDetectedInstall(refreshed));
 
@@ -932,6 +1013,10 @@ namespace MilkiDeliveryAccess.Installer
                 string msg = _detectedInstalls.Count > 0
                     ? _ui.T("installer.status.found_games", _detectedInstalls.Count)
                     : _ui.T("installer.status.no_games_found");
+                if (_detectedInstalls.Count > 0 && SelectedEdition == GameEdition.Full)
+                {
+                    msg = _ui.JoinSentences(msg, _ui.FullEditionNotYetSupported);
+                }
                 SetStatus(msg, speak: announce, interrupt: false);
             }
         }
@@ -957,11 +1042,7 @@ namespace MilkiDeliveryAccess.Installer
                 try
                 {
                     _txtGamePath.Text = dialog.SelectedPath;
-                    var detectedEdition = SteamGameLocator.DetectEdition(dialog.SelectedPath);
-                    if (detectedEdition == GameEdition.Demo || detectedEdition == GameEdition.Full)
-                    {
-                        _cmbEdition.SelectedIndex = detectedEdition == GameEdition.Full ? 1 : 0;
-                    }
+                    SyncEditionToFolder(dialog.SelectedPath);
 
                     string norm = dialog.SelectedPath.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                     int matchedIdx = -1;
@@ -986,7 +1067,12 @@ namespace MilkiDeliveryAccess.Installer
 
                 if (SteamGameLocator.IsValidGameDirectory(dialog.SelectedPath))
                 {
-                    SetStatus(_ui.NormalizeForSpeech($"{_ui.EditionLabel(SelectedEdition)}: {_lblInstalledVersion.Text}"), speak: true, interrupt: false);
+                    string found = $"{_ui.EditionLabel(SteamGameLocator.DetectEdition(dialog.SelectedPath))}: {_lblInstalledVersion.Text}";
+                    if (SelectedEdition == GameEdition.Full)
+                    {
+                        found = _ui.JoinSentences(found, _ui.FullEditionNotYetSupported);
+                    }
+                    SetStatus(found, speak: true, interrupt: false);
                 }
                 else
                 {
@@ -1000,7 +1086,7 @@ namespace MilkiDeliveryAccess.Installer
             string gameDir = _txtGamePath.Text.Trim();
             bool validDir = SteamGameLocator.IsValidGameDirectory(gameDir);
             bool hasBepInEx = validDir && File.Exists(Path.Combine(gameDir, "BepInEx", "core", "BepInEx.dll"));
-            InstallManifest? manifest = validDir ? ModInstallerEngine.ReadInstallManifest(gameDir) : null;
+            string? installedVersion = validDir ? ModInstallerEngine.ReadInstalledVersion(gameDir) : null;
 
             if (!validDir)
             {
@@ -1009,8 +1095,8 @@ namespace MilkiDeliveryAccess.Installer
             }
             else
             {
-                _lblInstalledVersion.Text = manifest != null && !string.IsNullOrWhiteSpace(manifest.Version)
-                    ? _ui.T("installer.status.installed_version", manifest.Version)
+                _lblInstalledVersion.Text = installedVersion != null
+                    ? _ui.T("installer.status.installed_version", installedVersion)
                     : _ui.T("installer.status.not_installed");
                 _lblBepInExStatus.Text = _ui.BepInExStatus(hasBepInEx);
             }
@@ -1030,11 +1116,11 @@ namespace MilkiDeliveryAccess.Installer
 
             if (!_isBusy)
             {
-                bool editionSupported = SelectedEdition == GameEdition.Demo;
-                _btnInstall.Enabled = validDir && editionSupported;
+                // Stays on for the full game too, so that pressing it says why nothing can be installed there.
+                _btnInstall.Enabled = validDir;
                 _btnInstallZip.Enabled = validDir;
                 _btnViewFullNotes.Enabled = _latestRelease != null;
-                _btnUninstall.Enabled = validDir && (manifest != null || hasBepInEx ||
+                _btnUninstall.Enabled = validDir && (installedVersion != null || hasBepInEx ||
                     Directory.Exists(Path.Combine(gameDir, ModInstallerEngine.PluginRelativeFolder)));
                 _btnLaunch.Enabled = validDir;
             }
@@ -1211,10 +1297,17 @@ namespace MilkiDeliveryAccess.Installer
                 return;
             }
 
+            if (!ConfirmFolderHoldsDemo(gameDir, _btnInstall))
+            {
+                SetStatus(_ui.InstallCanceled, speak: true, interrupt: false);
+                return;
+            }
+
             BeginBusy(_ui.T("installer.status.checking_updates"));
             string? tempZip = null;
             string? finalStatus = null;
             bool installSucceeded = false;
+            CancellationTokenSource? downloadCts = null;
 
             try
             {
@@ -1262,7 +1355,9 @@ namespace MilkiDeliveryAccess.Installer
                 SetStatus(_ui.DownloadingRelease(safeAssetName), speak: true, interrupt: false);
                 _lastSpokenMilestone = 0;
 
-                await DownloadFileWithProgressAsync(downloadUri.AbsoluteUri, tempZip, asset.SizeBytes, _lifetimeCts.Token);
+                downloadCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+                _downloadCts = downloadCts;
+                await DownloadFileWithProgressAsync(downloadUri.AbsoluteUri, tempZip, asset.SizeBytes, downloadCts.Token);
                 if (IsDisposed) return;
 
                 if (asset.SizeBytes > 0)
@@ -1275,13 +1370,14 @@ namespace MilkiDeliveryAccess.Installer
                     }
                 }
 
+                bool verified = false;
                 var checksumAsset = _latestRelease.FindChecksumsAsset();
                 if (checksumAsset != null &&
                     Uri.TryCreate(checksumAsset.DownloadUrl, UriKind.Absolute, out Uri? sumUri) &&
                     string.Equals(sumUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
                 {
                     SetStatus(_ui.T("installer.status.checksum_verifying"), speak: false);
-                    using var sumCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+                    using var sumCts = CancellationTokenSource.CreateLinkedTokenSource(downloadCts.Token);
                     sumCts.CancelAfter(TimeSpan.FromSeconds(20));
 
                     using HttpResponseMessage sumResponse = await _downloadClient.GetAsync(sumUri.AbsoluteUri, sumCts.Token);
@@ -1305,7 +1401,31 @@ namespace MilkiDeliveryAccess.Installer
                             finalStatus = _ui.T("installer.status.checksum_failed");
                             return;
                         }
+                        verified = true;
                     }
+                }
+
+                while (_cancelDownloadQuestion is { } openQuestion)
+                {
+                    await openQuestion.Task;
+                }
+                if (IsDisposed) return;
+
+                // From here on files are written, so closing the window must wait again.
+                downloadCts.Token.ThrowIfCancellationRequested();
+                _downloadCts = null;
+
+                if (!verified && !AskYesNo(_ui.ConfirmUnverifiedDownload(safeAssetName), _ui.UnverifiedDownloadTitle, _txtLog))
+                {
+                    finalStatus = _ui.InstallCanceled;
+                    return;
+                }
+
+                // The game may have been started during the download.
+                if (ModInstallerEngine.IsGameRunning(gameDir))
+                {
+                    finalStatus = _ui.T("installer.status.game_running");
+                    return;
                 }
 
                 bool keepConfig = _chkKeepConfig.Checked;
@@ -1325,10 +1445,14 @@ namespace MilkiDeliveryAccess.Installer
                 }
                 else
                 {
-                    finalStatus = _ui.T("installer.status.install_failed", installResult.ErrorMessage ?? _ui.T("installer.status.unknown_error"));
+                    finalStatus = _ui.T("installer.status.install_failed", InstallError(installResult));
                 }
             }
             catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (OperationCanceledException) when (_closeAfterDownloadCancel)
             {
                 return;
             }
@@ -1336,20 +1460,64 @@ namespace MilkiDeliveryAccess.Installer
             {
                 finalStatus = _ui.T("installer.status.install_failed", _ui.Bi("Request timed out.", "หมดเวลาเชื่อมต่อ"));
             }
+            catch (TimeoutException)
+            {
+                finalStatus = _ui.T("installer.status.install_failed", _ui.DownloadStalled);
+            }
             catch (Exception ex)
             {
                 finalStatus = _ui.T("installer.status.install_failed", ex.Message);
             }
             finally
             {
+                _downloadCts = null;
+                downloadCts?.Dispose();
                 TryDeleteTempFile(tempZip);
                 if (!IsDisposed)
                 {
                     RefreshDetectedComboItems();
                     RenderWhatsNewPanel();
                     EndBusy(installSucceeded ? _btnLaunch : _btnInstall, finalStatus, speakFinalStatus: finalStatus != null);
+                    if (_closeAfterDownloadCancel)
+                    {
+                        Close();
+                    }
                 }
             }
+        }
+
+        /// <summary>
+        /// The published mod is made for the Demo only. Asks before it goes into a folder that holds the full game
+        /// or that cannot be told apart.
+        /// </summary>
+        private bool ConfirmFolderHoldsDemo(string gameDir, Control returnTarget)
+        {
+            GameEdition detected = SteamGameLocator.DetectEdition(gameDir);
+            if (detected == GameEdition.Demo) return true;
+
+            return AskYesNo(
+                detected == GameEdition.Full ? _ui.ConfirmFullEdition : _ui.ConfirmUnclearEdition,
+                _ui.EditionCheckTitle,
+                returnTarget);
+        }
+
+        private string InstallError(InstallOperationResult result) =>
+            result.NotAModPackage ? _ui.NotAModPackage : result.ErrorMessage ?? _ui.T("installer.status.unknown_error");
+
+        private bool AskYesNo(string message, string title, Control returnTarget)
+        {
+            DialogResult answer = FocusGuard.RunModalWithFocusRestore(
+                this,
+                () => MessageBox.Show(
+                    this,
+                    message,
+                    title,
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2),
+                fallback: returnTarget,
+                explicitReturnTarget: returnTarget);
+            return answer == DialogResult.Yes;
         }
 
         private async Task InstallFromLocalZipAsync()
@@ -1395,6 +1563,13 @@ namespace MilkiDeliveryAccess.Installer
             }
 
             string zipPath = openDlg.FileName;
+            bool isFullEditionZip = Path.GetFileName(zipPath).StartsWith(EditionMetadata.Full.ReleaseAssetPrefix, StringComparison.OrdinalIgnoreCase);
+            if (!isFullEditionZip && !ConfirmFolderHoldsDemo(gameDir, _btnInstallZip))
+            {
+                SetStatus(_ui.InstallCanceled, speak: true, interrupt: false);
+                return;
+            }
+
             string version = InferVersionFromZipName(Path.GetFileNameWithoutExtension(zipPath));
             bool keepConfig = _chkKeepConfig.Checked;
             var edition = SelectedEdition;
@@ -1417,7 +1592,7 @@ namespace MilkiDeliveryAccess.Installer
                 }
                 else
                 {
-                    finalStatus = _ui.T("installer.status.install_failed", result.ErrorMessage ?? _ui.T("installer.status.unknown_error"));
+                    finalStatus = _ui.T("installer.status.install_failed", InstallError(result));
                 }
             }
             catch (Exception ex)
@@ -1456,11 +1631,25 @@ namespace MilkiDeliveryAccess.Installer
             bool removeBepInEx = _chkRemoveBepInEx.Checked;
             bool keepConfig = _chkKeepConfig.Checked;
 
+            IReadOnlyList<string> otherMods = Array.Empty<string>();
+            if (removeBepInEx)
+            {
+                try
+                {
+                    otherMods = ModInstallerEngine.FindOtherMods(gameDir);
+                }
+                catch (Exception ex)
+                {
+                    SetStatus(_ui.T("installer.status.uninstall_failed", ex.Message), speak: true, interrupt: false);
+                    return;
+                }
+            }
+
             DialogResult confirm = FocusGuard.RunModalWithFocusRestore(
                 this,
                 () => MessageBox.Show(
                     this,
-                    _ui.ConfirmUninstallMessage(gameDir, removeBepInEx, keepConfig),
+                    _ui.ConfirmUninstallMessage(gameDir, removeBepInEx, keepConfig, otherMods),
                     _ui.ConfirmUninstallTitle,
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Warning,
@@ -1492,6 +1681,10 @@ namespace MilkiDeliveryAccess.Installer
                 {
                     _progressBar.Value = 100;
                     finalStatus = _ui.T("installer.status.uninstall_success", result.FilesRemoved);
+                    if (result.LoaderKeptForMods.Count > 0)
+                    {
+                        finalStatus = _ui.JoinSentences(finalStatus, _ui.LoaderKeptForMods(result.LoaderKeptForMods));
+                    }
                 }
                 else
                 {
@@ -1558,7 +1751,8 @@ namespace MilkiDeliveryAccess.Installer
 
         private async Task DownloadFileWithProgressAsync(string url, string destinationPath, long expectedBytes, CancellationToken ct = default)
         {
-            using HttpResponseMessage response = await _downloadClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+            using HttpResponseMessage response = await IdleTimeout.RunAsync(
+                token => _downloadClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token), DownloadIdleLimit, ct);
             response.EnsureSuccessStatusCode();
 
             long totalBytes = response.Content.Headers.ContentLength ?? expectedBytes;
@@ -1569,7 +1763,8 @@ namespace MilkiDeliveryAccess.Installer
             long readTotal = 0;
             int lastDlPercent = -1;
             int read;
-            while ((read = await source.ReadAsync(buffer, 0, buffer.Length, ct)) > 0)
+            while ((read = await IdleTimeout.RunAsync(
+                token => source.ReadAsync(buffer, 0, buffer.Length, token), DownloadIdleLimit, ct)) > 0)
             {
                 await dest.WriteAsync(buffer, 0, read, ct);
                 readTotal += read;
@@ -1663,10 +1858,10 @@ namespace MilkiDeliveryAccess.Installer
         private bool TryGetInstalledSemVer(out SemVer version)
         {
             string gameDir = _txtGamePath.Text.Trim();
-            var manifest = SteamGameLocator.IsValidGameDirectory(gameDir)
-                ? ModInstallerEngine.ReadInstallManifest(gameDir)
+            string? installed = SteamGameLocator.IsValidGameDirectory(gameDir)
+                ? ModInstallerEngine.ReadInstalledVersion(gameDir)
                 : null;
-            if (manifest != null && SemVer.TryParse(manifest.Version, out SemVer parsed))
+            if (installed != null && SemVer.TryParse(installed, out SemVer parsed))
             {
                 version = parsed;
                 return true;

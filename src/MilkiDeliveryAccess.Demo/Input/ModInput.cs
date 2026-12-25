@@ -40,6 +40,7 @@ namespace MilkiDeliveryAccess.Demo.Input
         private const int VkControl = 0x11;
         private const int VkMenu = 0x12;
         private const int VkEscape = 0x1B;
+        private const int VkF8 = 0x77;
 
         private static readonly bool IsWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
@@ -52,6 +53,17 @@ namespace MilkiDeliveryAccess.Demo.Input
         private float _rStickNavTimerY;
         private int _lastRStickX;
         private int _lastRStickY;
+
+        private readonly HeldKeyLatch _f8Latch = new HeldKeyLatch();
+        private float _ignoreF8Seconds;
+
+        /// <summary>True when Unity saw an F8 press this frame, also one that <see cref="CloseOverlayF8"/> leaves out.</summary>
+        public bool UnityReceivedF8 { get; private set; }
+
+        /// <summary>
+        /// Call when Steam Overlay closed: if F8 closed it and is still held, its key repeats must not count as new presses.
+        /// </summary>
+        public void OnOverlayClosed() => _ignoreF8Seconds = 0.6f;
 
         private readonly Queue<Action<ModInput>> _syntheticQueue = new Queue<Action<ModInput>>();
         private readonly object _textLock = new object();
@@ -91,6 +103,20 @@ namespace MilkiDeliveryAccess.Demo.Input
 
         [DllImport("user32.dll")]
         private static extern short GetAsyncKeyState(int vKey);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetKeyboardLayout(uint idThread);
+
+        [DllImport("user32.dll", EntryPoint = "MapVirtualKeyExW")]
+        private static extern uint MapVirtualKeyEx(uint uCode, uint uMapType, IntPtr dwhkl);
+
+        // Set 1 scan codes: the place of the key on the keyboard, the same on every layout.
+        private const uint ScanMinus = 0x0C;
+        private const uint ScanEquals = 0x0D;
+        private const uint ScanLeftBracket = 0x1A;
+        private const uint ScanRightBracket = 0x1B;
+        private const uint MapVkToChar = 2;
+        private const uint MapScanToVk = 3;
 
         public bool Up { get; private set; }
         public bool Down { get; private set; }
@@ -442,6 +468,30 @@ namespace MilkiDeliveryAccess.Demo.Input
             lock (_textLock)
             {
                 _pendingTextChars.Clear();
+            }
+        }
+
+        private bool TypesLetter(uint scanCode)
+        {
+            return LetterKeyGuard.TypesLetter(ReadLayoutChar(scanCode), _typedChars);
+        }
+
+        private static uint ReadLayoutChar(uint scanCode)
+        {
+            if (!IsWindows)
+            {
+                return 0;
+            }
+
+            try
+            {
+                IntPtr layout = GetKeyboardLayout(0);
+                uint virtualKey = MapVirtualKeyEx(scanCode, MapScanToVk, layout);
+                return virtualKey == 0 ? 0 : MapVirtualKeyEx(virtualKey, MapVkToChar, layout);
+            }
+            catch
+            {
+                return 0;
             }
         }
 
@@ -829,7 +879,8 @@ namespace MilkiDeliveryAccess.Demo.Input
             bool injectLowLevelShiftTab = false,
             bool suppressEscape = false,
             bool externalShiftHeld = false,
-            bool injectLowLevelForwardTab = false)
+            bool injectLowLevelForwardTab = false,
+            bool firstLetterNavigation = false)
         {
             if (!Application.isFocused)
             {
@@ -977,7 +1028,10 @@ namespace MilkiDeliveryAccess.Demo.Input
             ReconnectF5 = !ctrl && WasPressed(kb, Key.F5, KeyCode.F5);
             ModSettingsF6 = (!ctrl && WasPressed(kb, Key.F6, KeyCode.F6)) || gpModSettings;
             WorldScannerF7 = !ctrl && WasPressed(kb, Key.F7, KeyCode.F7);
-            CloseOverlayF8 = !ctrl && !shift && WasPressed(kb, Key.F8, KeyCode.F8);
+            bool osF8Known = TryIsOsKeyDown(VkF8, out bool osF8Down);
+            UnityReceivedF8 = WasPressed(kb, Key.F8, KeyCode.F8);
+            if (_ignoreF8Seconds > 0f) _ignoreF8Seconds -= dt;
+            CloseOverlayF8 = _f8Latch.Accept(!ctrl && !shift && UnityReceivedF8, osF8Known, osF8Down, ignore: _ignoreF8Seconds > 0f);
             bool f9 = WasPressed(kb, Key.F9, KeyCode.F9);
             ShiftF9 = f9 && shift && !ctrl;
             DebugF9 = f9 && !shift && !ctrl;
@@ -1057,10 +1111,15 @@ namespace MilkiDeliveryAccess.Demo.Input
             bool rb = gp != null && gp.rightShoulder.wasPressedThisFrame;
             GamepadLeftShoulder = lb;
             GamepadRightShoulder = rb;
-            bool lBracketRaw = !ctrl && WasPressed(kb, Key.LeftBracket, KeyCode.LeftBracket);
-            bool rBracketRaw = !ctrl && WasPressed(kb, Key.RightBracket, KeyCode.RightBracket);
-            TabPrev = (lBracketRaw && !shift) || lb;
-            TabNext = (rBracketRaw && !shift) || rb || CtrlTab;
+            bool lBracketPressed = WasPressed(kb, Key.LeftBracket, KeyCode.LeftBracket);
+            bool rBracketPressed = WasPressed(kb, Key.RightBracket, KeyCode.RightBracket);
+            bool lBracketRaw = !ctrl && lBracketPressed;
+            bool rBracketRaw = !ctrl && rBracketPressed;
+            // Ctrl+[ and Ctrl+] always switch tabs, so layouts where [ and ] type letters keep both directions.
+            bool tabPrevAnyLayout = lb || (ctrl && lBracketPressed);
+            bool tabNextAnyLayout = rb || CtrlTab || (ctrl && rBracketPressed);
+            TabPrev = (lBracketRaw && !shift) || tabPrevAnyLayout;
+            TabNext = (rBracketRaw && !shift) || tabNextAnyLayout;
             // World-stop target cycling: Arrow Left/Right, D-Pad Left/Right, Tab/Shift+Tab, Gamepad LB/RB
             // (deliberately excludes Left Stick X so Gamepad Left Stick can ride the bike manually without cycling targets!)
             WorldTargetPrev = arrowLeft || dpadLeft || ShiftTab || lb;
@@ -1092,10 +1151,21 @@ namespace MilkiDeliveryAccess.Demo.Input
                 Key1 = WasPressed(kb, Key.Digit1, KeyCode.Alpha1) || WasPressed(kb, Key.Numpad1, KeyCode.Keypad1);
                 Key2 = WasPressed(kb, Key.Digit2, KeyCode.Alpha2) || WasPressed(kb, Key.Numpad2, KeyCode.Keypad2);
                 Key3 = WasPressed(kb, Key.Digit3, KeyCode.Alpha3) || WasPressed(kb, Key.Numpad3, KeyCode.Keypad3);
-                KeyPlus = WasPressed(kb, Key.Equals, KeyCode.Equals) || WasPressed(kb, Key.NumpadPlus, KeyCode.KeypadPlus);
-                KeyMinus = WasPressed(kb, Key.Minus, KeyCode.Minus) || WasPressed(kb, Key.NumpadMinus, KeyCode.KeypadMinus);
+                bool numpadPlus = WasPressed(kb, Key.NumpadPlus, KeyCode.KeypadPlus);
+                bool numpadMinus = WasPressed(kb, Key.NumpadMinus, KeyCode.KeypadMinus);
+                KeyPlus = WasPressed(kb, Key.Equals, KeyCode.Equals) || numpadPlus;
+                KeyMinus = WasPressed(kb, Key.Minus, KeyCode.Minus) || numpadMinus;
                 CtrlKeyB = CtrlKeyC = CtrlKeyH = CtrlKeyP = CtrlKeyX = false;
                 DrainPendingTextIntoTypedChars();
+
+                // Where these keys type a letter (Thai: [ ] - = are บ ล ข ช), the letter belongs to first-letter search.
+                if (firstLetterNavigation)
+                {
+                    if (lBracketRaw && TypesLetter(ScanLeftBracket)) TabPrev = tabPrevAnyLayout;
+                    if (rBracketRaw && TypesLetter(ScanRightBracket)) TabNext = tabNextAnyLayout;
+                    if (KeyPlus && !numpadPlus && TypesLetter(ScanEquals)) KeyPlus = false;
+                    if (KeyMinus && !numpadMinus && TypesLetter(ScanMinus)) KeyMinus = false;
+                }
             }
             else
             {

@@ -25,6 +25,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
         private const float AutosaveThrottleSeconds = 2f;
 
         private static bool _announcedSpeedTuto;
+        private static int _newDayFrame = -1;
         private static bool _hasEnteredGameplay;
         private static float _lastAutosaveAnnouncedTime = -10f;
 
@@ -113,7 +114,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "ActionsManager_CancelAction", "ActionsManager", "CancelAction", self, prefixMethodName: nameof(ActionsManager_CancelAction_Prefix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "RoadEventsManager_SpawnRandomAnimal", "RoadEventsManager", "SpawnRandomAnimal", self, postfixMethodName: nameof(RoadEventsManager_SpawnRandomAnimal_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "DayNightManager_ChangeDayState", "DayNightManager", "ChangeDayState", self, prefixMethodName: nameof(DayNightManager_ChangeDayState_Prefix), postfixMethodName: nameof(DayNightManager_ChangeDayState_Postfix));
-            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "DayNightManager_StartNewDay", "DayNightManager", "StartNewDay", self, postfixMethodName: nameof(DayNightManager_StartNewDay_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "DayNightManager_StartNewDay", "DayNightManager", "StartNewDay", self, prefixMethodName: nameof(DayNightManager_StartNewDay_Prefix), postfixMethodName: nameof(DayNightManager_StartNewDay_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "PlayerData_ChangeEnergy", "PlayerData", "ChangeEnergy", self, prefixMethodName: nameof(PlayerData_ChangeEnergy_Prefix), postfixMethodName: nameof(PlayerData_ChangeEnergy_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Quest_StartQuest", "Quest", "StartQuest", self, prefixMethodName: nameof(Quest_StartOrStep_Prefix), postfixMethodName: nameof(Quest_StartQuest_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Quest_ChangeStep", "Quest", "ChangeStep", self, prefixMethodName: nameof(Quest_StartOrStep_Prefix), postfixMethodName: nameof(Quest_ChangeStep_Postfix));
@@ -213,9 +214,9 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 if (plugin == null || !plugin.CanSpeakGameEvent()) return;
 
                 var bubble = GameReflection.GetField<GameObject>(GameReflection.SpeedButtons_TutoBubble, __instance);
-                if (bubble == null || !bubble.activeSelf) return;
+                // The bubble is switched on at a stop too, but its parent only shows during a trip.
+                if (bubble == null || !bubble.activeInHierarchy || TripManager.State != ETripState.Traveling) return;
 
-                _announcedSpeedTuto = true;
                 var tmps = bubble.GetComponentsInChildren<TMP_Text>(includeInactive: false);
                 var parts = new List<string>(tmps.Length);
                 var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -230,6 +231,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
 
                 if (parts.Count > 0)
                 {
+                    _announcedSpeedTuto = true;
                     string msg = plugin.Loc.JoinSentences(parts.ToArray());
                     plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
                     plugin.RecordGameplayMessage(BufferCategory.Travel, msg);
@@ -363,7 +365,10 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 string time = plugin.Loc.TranslateGameText($"{PlayerData.GetDisplayedTimeOfDay()} {PlayerData.GetDisplayedAmPm().ToUpperInvariant()}");
                 string msg = $"{phase}, {time}";
                 plugin.RecordGameplayMessage(BufferCategory.TimeAndStatus, msg);
-                if (plugin.CanSpeakGameEvent())
+
+                // On waking and on loading a save, the location announcement that follows already says the phase and time.
+                bool spokenWithLocation = Time.frameCount == _newDayFrame || TripManager.State == ETripState.None;
+                if (!spokenWithLocation && plugin.CanSpeakGameEvent())
                 {
                     plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
                 }
@@ -372,6 +377,11 @@ namespace MilkiDeliveryAccess.Demo.Patches
             {
                 ResilientPatcher.LogPatchError("DayNightManager.ChangeDayState", ex);
             }
+        }
+
+        private static void DayNightManager_StartNewDay_Prefix()
+        {
+            _newDayFrame = Time.frameCount;
         }
 
         private static void DayNightManager_StartNewDay_Postfix()
@@ -383,7 +393,12 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 if (SceneTransitionManager.CurrentScene != SceneTransitionManager.SCENE_GAME_MAIN) return;
                 if (PlayerData.Day <= 0) return;
 
-                plugin.RecordGameplayMessage(BufferCategory.TimeAndStatus, plugin.Loc.T("pattern.day", PlayerData.Day));
+                string day = plugin.Loc.T("pattern.day", PlayerData.Day);
+                plugin.RecordGameplayMessage(BufferCategory.TimeAndStatus, day);
+                if (plugin.CanSpeakGameEvent())
+                {
+                    plugin.Speech.Enqueue(day, SpeechPriority.Queued);
+                }
             }
             catch (Exception ex)
             {

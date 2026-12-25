@@ -639,6 +639,13 @@ namespace MilkiDeliveryAccess.Demo.Systems
             var target = _targets[_selectedIndex];
             if (target == null) return;
 
+            // The game ignores new targets until the bike has finished rolling in to the arrival point.
+            if (GameReflection.IsBikeStickingToTarget())
+            {
+                _speech.Enqueue(_loc.T("mod.target_still_arriving"), SpeechPriority.Interrupt);
+                return;
+            }
+
             string name = DescribeInteractable(target);
             bool isHere = Singleton<Bike>.HasInstance
                 && NavigationMath.ComputeDirection(Bike.Position.x, target.InteractionBikeX) == RelativeDirection.Here;
@@ -1011,6 +1018,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         ? $"{_loc.T("mod.visual.delivery_ready")}, {delivText}"
                         : delivText);
                 }
+                if (tags.Count == 0 && _settings.AnnounceVisualCues && HasNewDialogue(character))
+                {
+                    tags.Add(_loc.T("mod.visual.wants_to_talk"));
+                }
                 return tags.Count > 0 ? $"{name} ({string.Join(", ", tags)})" : name;
             }
 
@@ -1135,6 +1146,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 label = _loc.TranslateGameText(inter.DataObject.InteractionInfo.MainChoice.ContentText);
             }
 
+            // The name goes in the middle of a longer sentence.
+            label = label.TrimEnd(' ', '.');
+
             var daily = inter.GetComponent<DailyInteractable>();
             if (daily != null)
             {
@@ -1151,6 +1165,17 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
 
             return label;
+        }
+
+        /// <summary>
+        /// True while the game shows its speech bubble icon over a character who still has something new to say.
+        /// </summary>
+        private static bool HasNewDialogue(Character character)
+        {
+            var prompt = GameReflection.GetField<SpriteRenderer>(GameReflection.Character_ActionPrompt, character);
+            return prompt != null
+                && prompt.gameObject.activeSelf
+                && !GameReflection.GetBool(GameReflection.Character_IsDefaultDialogueDone, character, true);
         }
 
         private string GetCharacterQuestCueText(ECharacterId characterId)
@@ -1201,9 +1226,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 return false;
             }
-            var objs = q.GetQuestObjectives();
-            if (objs == null || objs.Count == 0) return true;
-            return q.Step >= objs.Count - 1;
+            // Quest.GetQuestObjectives() only lists the objectives reached so far, so it cannot tell which step is the last.
+            var allObjectives = GameReflection.GetField<string[]>(GameReflection.Quest_ObjectivesTexts, q);
+            if (allObjectives == null || allObjectives.Length == 0) return false;
+            return q.Step >= allObjectives.Length - 1;
         }
     }
 }

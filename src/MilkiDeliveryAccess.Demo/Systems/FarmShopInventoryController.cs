@@ -2121,7 +2121,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     case EResourceChangeType.Money:
                     {
                         string moneyStr = _loc.T("mod.ui.cost_money", c.Amount);
-                        if (includeOwned && !EffectsHelper.IsCostPossible(c))
+                        if (includeOwned && (!_settings.ConciseSpeech || !EffectsHelper.IsCostPossible(c)))
                         {
                             moneyStr = $"{moneyStr} ({_loc.T("mod.ui.have_amount", PlayerData.Money)})";
                         }
@@ -2144,7 +2144,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         var itemObj = Database.Items.GetItemDataObject(c.ItemId);
                         string itemName = itemObj != null ? _loc.TranslateGameText(itemObj.DisplayName) : c.ItemId.ToString();
                         string itemStr = _loc.T("mod.ui.cost_item", c.Amount, itemName);
-                        if (includeOwned && PlayerData.Inventory != null && !EffectsHelper.IsCostPossible(c))
+                        if (includeOwned && PlayerData.Inventory != null && (!_settings.ConciseSpeech || !EffectsHelper.IsCostPossible(c)))
                         {
                             int owned = PlayerData.Inventory.HasInventoryItem(c.ItemId, 1)
                                 ? PlayerData.Inventory.GetInventoryItem(c.ItemId).Amount

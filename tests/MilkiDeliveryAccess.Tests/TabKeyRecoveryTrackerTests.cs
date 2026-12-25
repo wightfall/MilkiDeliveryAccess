@@ -151,6 +151,29 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
+        public void HeldShiftTab_KeyRepeatAfterKeyboardReset_DoesNotFireAgain()
+        {
+            var tracker = new TabKeyRecoveryTracker();
+            Assert.True(tracker.EvaluateTabPress(true, false, true, true, true, FrameDt, out _));
+            tracker.NotifyOverlaySilentClosed();
+
+            // Steam reports Tab as up for a moment, then down again, while the player never let go.
+            Assert.False(tracker.EvaluateTabPress(false, false, true, false, true, FrameDt, out _));
+            for (int i = 0; i < 10; i++)
+            {
+                Assert.False(tracker.EvaluateTabPress(false, false, true, true, true, FrameDt, out _));
+            }
+
+            // Unity's keyboard was reset, so the key repeat arrives as a new press.
+            Assert.False(tracker.EvaluateTabPress(true, false, true, true, true, FrameDt, out _));
+
+            // Released and pressed again: one more step, also when Windows shows the press a frame before Unity does.
+            Assert.False(tracker.EvaluateTabPress(false, false, true, false, true, FrameDt, out _));
+            Assert.False(tracker.EvaluateTabPress(false, false, true, true, true, FrameDt, out _));
+            Assert.True(tracker.EvaluateTabPress(true, false, true, true, true, FrameDt, out _));
+        }
+
+        [Fact]
         public void AltTabOrManualOverlayClose_SyncPhysicalDownPreventsStrayTabLeak()
         {
             var tracker = new TabKeyRecoveryTracker();

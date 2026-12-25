@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using BepInEx.Logging;
 using HarmonyLib;
 using MilkiDeliveryAccess.Core.Diagnostics;
+using MilkiDeliveryAccess.Core.Localization;
 using MilkiDeliveryAccess.Core.Speech;
 using MilkiDeliveryAccess.Core.Text;
 using MilkiDeliveryAccess.Demo.Reflection;
@@ -85,34 +86,22 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 {
                     if (!string.IsNullOrEmpty(line.Name))
                     {
-                        _lastSpeaker = plugin.Loc.TranslateGameText(line.Name);
-                        speaker = _lastSpeaker;
+                        _lastSpeaker = line.Name;
+                        speaker = plugin.Loc.TranslateGameText(_lastSpeaker);
                     }
                     else if (!string.IsNullOrEmpty(_lastSpeaker))
                     {
-                        speaker = _lastSpeaker;
+                        speaker = plugin.Loc.TranslateGameText(_lastSpeaker);
                     }
                 }
 
                 // Populate line-by-line reader for actual dialogues (skip tutorial/shop side bubbles so they never clobber DialogueUI lines)
                 if (!isTuto && !isShopBubble)
                 {
-                    string[] rawSegments = TextSanitizer.Sanitize(translatedWithNewlines, collapseNewlines: false).Split('\n');
-                    var readerLines = new List<string>(rawSegments.Length);
-                    for (int i = 0; i < rawSegments.Length; i++)
-                    {
-                        string seg = rawSegments[i].Trim();
-                        if (seg.Length == 0) continue;
-                        if (readerLines.Count == 0 && !string.IsNullOrEmpty(speaker))
-                        {
-                            readerLines.Add(plugin.Loc.T("mod.ui.dialogue_speaker", speaker, seg));
-                        }
-                        else
-                        {
-                            readerLines.Add(seg);
-                        }
-                    }
-                    plugin.FocusManager?.SetDialogueLines(readerLines);
+                    // Built again after a language change, so keep the game's own text here, not the translation.
+                    string rawSpeaker = _lastSpeaker;
+                    string rawDialogue = line.Dialogue;
+                    plugin.FocusManager?.SetDialogueLines(() => BuildDialogueLines(plugin.Loc, rawSpeaker, rawDialogue));
                 }
 
                 string msg = !string.IsNullOrEmpty(speaker)
@@ -144,6 +133,20 @@ namespace MilkiDeliveryAccess.Demo.Patches
             {
                 ResilientPatcher.LogPatchError("DialogueBubble.StartLine", ex);
             }
+        }
+
+        private static List<string> BuildDialogueLines(LocalizationManager loc, string rawSpeaker, string rawDialogue)
+        {
+            string speaker = string.IsNullOrEmpty(rawSpeaker) ? string.Empty : loc.TranslateGameText(rawSpeaker);
+            string[] segments = TextSanitizer.Sanitize(loc.TranslateGameText(rawDialogue), collapseNewlines: false).Split('\n');
+            var lines = new List<string>(segments.Length);
+            for (int i = 0; i < segments.Length; i++)
+            {
+                string seg = segments[i].Trim();
+                if (seg.Length == 0) continue;
+                lines.Add(lines.Count == 0 && speaker.Length > 0 ? loc.T("mod.ui.dialogue_speaker", speaker, seg) : seg);
+            }
+            return lines;
         }
 
         private static void DialogueUI_Open_Prefix()
@@ -454,6 +457,8 @@ namespace MilkiDeliveryAccess.Demo.Patches
             {
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
                 if (plugin == null || !plugin.AutoReadTooltips || !plugin.CanSpeakGameEvent()) return;
+                // A panel that opens under a mouse nobody is touching also shows a tooltip.
+                if (!plugin.PointerMovedRecently()) return;
                 if (string.IsNullOrWhiteSpace(text) ||
                     string.Equals(text.Trim(), "<MISSING TEXT>", StringComparison.OrdinalIgnoreCase))
                 {

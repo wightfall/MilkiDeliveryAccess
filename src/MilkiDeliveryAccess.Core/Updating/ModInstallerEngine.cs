@@ -48,20 +48,40 @@ namespace MilkiDeliveryAccess.Core.Updating
         public int FilesRemoved { get; }
         public string? ErrorMessage { get; }
 
-        private InstallOperationResult(bool success, string? installedVersion, int filesWritten, int filesRemoved, string? errorMessage)
+        /// <summary>Other mods that made an uninstall keep the BepInEx loader. Empty when the loader was not kept for them.</summary>
+        public IReadOnlyList<string> LoaderKeptForMods { get; }
+
+        /// <summary>True when an install was refused, before any change, because the zip does not hold this mod.</summary>
+        public bool NotAModPackage { get; private set; }
+
+        private InstallOperationResult(
+            bool success,
+            string? installedVersion,
+            int filesWritten,
+            int filesRemoved,
+            string? errorMessage,
+            IReadOnlyList<string>? loaderKeptForMods = null)
         {
             Success = success;
             InstalledVersion = installedVersion;
             FilesWritten = filesWritten;
             FilesRemoved = filesRemoved;
             ErrorMessage = errorMessage;
+            LoaderKeptForMods = loaderKeptForMods ?? Array.Empty<string>();
         }
 
-        public static InstallOperationResult Ok(string? version, int written, int removed) =>
-            new InstallOperationResult(true, version, written, removed, null);
+        public static InstallOperationResult Ok(
+            string? version,
+            int written,
+            int removed,
+            IReadOnlyList<string>? loaderKeptForMods = null) =>
+            new InstallOperationResult(true, version, written, removed, null, loaderKeptForMods);
 
         public static InstallOperationResult Fail(string error) =>
             new InstallOperationResult(false, null, 0, 0, error);
+
+        public static InstallOperationResult FailNotAModPackage(string error) =>
+            new InstallOperationResult(false, null, 0, 0, error) { NotAModPackage = true };
     }
 
     /// <summary>
@@ -70,6 +90,8 @@ namespace MilkiDeliveryAccess.Core.Updating
     /// </summary>
     public static class ModInstallerEngine
     {
+        private const string PluginFolderName = "MilkiDeliveryAccess";
+        private const string CoreDllName = "MilkiDeliveryAccess.Core.dll";
         public const string PluginRelativeFolder = @"BepInEx\plugins\MilkiDeliveryAccess";
         public const string ManifestRelativePath = @"BepInEx\plugins\MilkiDeliveryAccess\install-manifest.json";
 
@@ -270,6 +292,82 @@ namespace MilkiDeliveryAccess.Core.Updating
             }
         }
 
+        /// <summary>
+        /// Version of the mod in <paramref name="gameDir"/>, or <c>null</c> when it is not installed.
+        /// Reads the mod's own DLL as well as the manifest, because a mod unpacked by hand from the release zip has
+        /// no manifest, or still has the one of an older version.
+        /// </summary>
+        public static string? ReadInstalledVersion(string gameDir)
+        {
+            if (string.IsNullOrWhiteSpace(gameDir)) return null;
+
+            string? manifestVersion = ReadInstallManifest(gameDir)?.Version;
+            if (string.IsNullOrWhiteSpace(manifestVersion)) manifestVersion = null;
+
+            string? dllVersion = ReadPluginDllVersion(gameDir);
+            if (dllVersion == null) return manifestVersion;
+
+            // The DLL holds numbers only, so keep the manifest's text when it is the same version with a suffix (1.5.0-beta).
+            if (manifestVersion != null &&
+                SemVer.TryParse(manifestVersion, out SemVer fromManifest) &&
+                string.Equals($"{fromManifest.Major}.{fromManifest.Minor}.{fromManifest.Patch}", dllVersion, StringComparison.Ordinal))
+            {
+                return manifestVersion;
+            }
+
+            return dllVersion;
+        }
+
+        private static string? ReadPluginDllVersion(string gameDir)
+        {
+            try
+            {
+                string dll = Path.Combine(gameDir, "BepInEx", "plugins", PluginFolderName, CoreDllName);
+                if (!File.Exists(dll)) return null;
+
+                FileVersionInfo info = FileVersionInfo.GetVersionInfo(dll);
+                return string.IsNullOrWhiteSpace(info.FileVersion)
+                    ? null
+                    : $"{info.FileMajorPart}.{info.FileMinorPart}.{info.FileBuildPart}";
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Names of files and folders in BepInEx's <c>plugins</c> and <c>patchers</c> that do not belong to this mod.
+        /// Empty folders are left out.
+        /// </summary>
+        public static IReadOnlyList<string> FindOtherMods(string gameDir)
+        {
+            var names = new List<string>();
+            if (string.IsNullOrWhiteSpace(gameDir)) return names;
+
+            foreach (string sub in new[] { "plugins", "patchers" })
+            {
+                string dir = Path.Combine(gameDir, "BepInEx", sub);
+                if (!Directory.Exists(dir)) continue;
+
+                foreach (string file in Directory.GetFiles(dir))
+                {
+                    names.Add(Path.GetFileName(file));
+                }
+                foreach (string folder in Directory.GetDirectories(dir))
+                {
+                    string name = Path.GetFileName(folder);
+                    if (string.Equals(name, PluginFolderName, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Length > 0)
+                    {
+                        names.Add(name);
+                    }
+                }
+            }
+
+            return names;
+        }
+
         public static InstallOperationResult InstallFromZip(
             string zipPath,
             string gameDir,
@@ -321,6 +419,24 @@ namespace MilkiDeliveryAccess.Core.Updating
 
                         string canonicalRelative = destinationPath.Substring(normalizedRoot.Length);
                         validatedEntries.Add((entry, canonicalRelative, destinationPath));
+                    }
+
+                    // Any other zip (such as GitHub's "Source code") would leave its files in the game folder, and the
+                    // clean-up below would then delete the installed mod.
+                    if (!validatedEntries.Exists(e => IsModDll(e.CanonicalRelative)))
+                    {
+                        return InstallOperationResult.FailNotAModPackage($"Not a Milki Delivery Access package: {Path.GetFileName(zipPath)}");
+                    }
+
+                    // ReadInstalledVersion reads the Core DLL, so it goes last: an install that stops partway must not
+                    // show up as the new version.
+                    int coreIndex = validatedEntries.FindIndex(e =>
+                        string.Equals(e.CanonicalRelative, PluginRelativeFolder + @"\" + CoreDllName, StringComparison.OrdinalIgnoreCase));
+                    if (coreIndex >= 0)
+                    {
+                        var coreEntry = validatedEntries[coreIndex];
+                        validatedEntries.RemoveAt(coreIndex);
+                        validatedEntries.Add(coreEntry);
                     }
 
                     // Pass 2: extract validated entries.
@@ -392,6 +508,11 @@ namespace MilkiDeliveryAccess.Core.Updating
             }
         }
 
+        /// <summary>
+        /// Removes the mod. With <paramref name="removeBepInEx"/> the loader goes too, unless other mods are installed:
+        /// then it stays, together with their settings, and the result names them in
+        /// <see cref="InstallOperationResult.LoaderKeptForMods"/>.
+        /// </summary>
         public static InstallOperationResult Uninstall(
             string gameDir,
             bool removeBepInEx = false,
@@ -410,6 +531,12 @@ namespace MilkiDeliveryAccess.Core.Updating
             try
             {
                 progress?.Report(new InstallProgress(10, "installer.stage.uninstalling", gameDir));
+
+                IReadOnlyList<string> otherMods = removeBepInEx ? FindOtherMods(gameDir) : Array.Empty<string>();
+                if (otherMods.Count > 0)
+                {
+                    removeBepInEx = false;
+                }
 
                 var manifest = ReadInstallManifest(gameDir);
                 if (manifest != null)
@@ -453,14 +580,23 @@ namespace MilkiDeliveryAccess.Core.Updating
 
                 // Remove plugin directory (and manifest) cleanly
                 string pluginDir = Path.Combine(gameDir, PluginRelativeFolder);
+                bool keptPlayerLocales = false;
                 if (Directory.Exists(pluginDir))
                 {
                     foreach (string f in Directory.GetFiles(pluginDir, "*", SearchOption.AllDirectories))
                     {
+                        if (!removeUserConfig && IsPlayerLocaleFile(pluginDir, f))
+                        {
+                            keptPlayerLocales = true;
+                            continue;
+                        }
                         File.Delete(f);
                         removed++;
                     }
-                    Directory.Delete(pluginDir, recursive: true);
+                    if (!keptPlayerLocales)
+                    {
+                        Directory.Delete(pluginDir, recursive: true);
+                    }
                 }
 
                 if (removeBepInEx)
@@ -489,6 +625,7 @@ namespace MilkiDeliveryAccess.Core.Updating
                             // Preserve BepInEx\config while removing core/plugins/cache/patchers/LogOutput.log
                             foreach (string sub in new[] { "core", "plugins", "cache", "patchers" })
                             {
+                                if (sub == "plugins" && keptPlayerLocales) continue;
                                 string subPath = Path.Combine(bepDir, sub);
                                 if (Directory.Exists(subPath))
                                 {
@@ -507,7 +644,7 @@ namespace MilkiDeliveryAccess.Core.Updating
                 }
 
                 progress?.Report(new InstallProgress(100, "installer.stage.complete", string.Empty));
-                return InstallOperationResult.Ok(null, 0, removed);
+                return InstallOperationResult.Ok(null, 0, removed, otherMods);
             }
             catch (Exception ex)
             {
@@ -565,6 +702,34 @@ namespace MilkiDeliveryAccess.Core.Updating
             string norm = relativePath.Replace('/', '\\').TrimStart('\\');
             return norm.Equals(PluginRelativeFolder, StringComparison.OrdinalIgnoreCase) ||
                    norm.StartsWith(PluginRelativeFolder + @"\", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsModDll(string relativePath)
+        {
+            string norm = relativePath.Replace('/', '\\').TrimStart('\\');
+            string prefix = PluginRelativeFolder + @"\";
+            if (!norm.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+
+            string name = norm.Substring(prefix.Length);
+            return string.Equals(name, "MilkiDeliveryAccess.Demo.dll", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(name, "MilkiDeliveryAccess.Full.dll", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>True for a language file that the player added to the mod's <c>locales</c> folder.</summary>
+        private static bool IsPlayerLocaleFile(string pluginDir, string file)
+        {
+            string localesDir = Path.Combine(pluginDir, "locales");
+            if (!string.Equals(Path.GetDirectoryName(file), localesDir, StringComparison.OrdinalIgnoreCase)) return false;
+
+            string name = Path.GetFileNameWithoutExtension(file);
+            foreach (string shipped in new[] { "mod_en", "mod_th", "game_th" })
+            {
+                if (string.Equals(name, shipped, StringComparison.OrdinalIgnoreCase)) return false;
+            }
+
+            string ext = Path.GetExtension(file);
+            return (name.StartsWith("mod_", StringComparison.OrdinalIgnoreCase) || name.StartsWith("game_", StringComparison.OrdinalIgnoreCase)) &&
+                   (string.Equals(ext, ".txt", StringComparison.OrdinalIgnoreCase) || string.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase));
         }
 
         private static int CountFilesSafe(string directory)

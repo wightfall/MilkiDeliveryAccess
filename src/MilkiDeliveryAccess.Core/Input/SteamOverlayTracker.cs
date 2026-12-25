@@ -12,8 +12,9 @@ namespace MilkiDeliveryAccess.Core.Input
 
     /// <summary>
     /// Pure, platform-agnostic state machine that tracks Steam Overlay open/close state for a
-    /// specific game process by parsing appended ASCII lines from Steam's <c>gameoverlay_ui.txt</c>,
-    /// plus deterministic decision helpers for low-level keyboard hook filtering.
+    /// specific game process by parsing appended ASCII lines from Steam's overlay logs, plus deterministic decision helpers for low-level keyboard hook filtering.
+    /// <c>gameoverlay_renderer*.txt</c> is written by one game process each and names it in the first line.
+    /// <c>gameoverlay_ui.txt</c> is shared: when a second Steam game starts, its lines can no longer be told apart.
     /// </summary>
     public sealed class SteamOverlayTracker
     {
@@ -21,6 +22,10 @@ namespace MilkiDeliveryAccess.Core.Input
         private const string OverlayEnableMarker = "Overlay enable requested";
         private const string OverlayDisableMarker = "Overlay disable requested";
         private const string OverlayShutdownMarker = "Shutting down overlay";
+        private const string RendererSlotMarker = "Log slot ";
+        private const string RendererPidMarker = ", pid ";
+        private const string RendererShowMarker = "- Showing overlay";
+        private const string RendererHideMarker = "- Hiding overlay";
 
         public int TargetProcessId { get; }
         public bool MatchedCurrentPid { get; private set; }
@@ -53,10 +58,11 @@ namespace MilkiDeliveryAccess.Core.Input
 
             string text = line!;
 
-            int pidMarkerIdx = text.IndexOf(ConnectingToPidMarker, StringComparison.OrdinalIgnoreCase);
-            if (pidMarkerIdx >= 0)
+            bool isRendererHeader = TryParseRendererPid(text, out int parsedPid);
+            int pidMarkerIdx = isRendererHeader ? -1 : text.IndexOf(ConnectingToPidMarker, StringComparison.OrdinalIgnoreCase);
+            if (isRendererHeader || pidMarkerIdx >= 0)
             {
-                if (TryParseLeadingInt(text, pidMarkerIdx + ConnectingToPidMarker.Length, out int parsedPid))
+                if (isRendererHeader || TryParseLeadingInt(text, pidMarkerIdx + ConnectingToPidMarker.Length, out parsedPid))
                 {
                     bool wasOpen = IsOverlayOpen;
                     MatchedCurrentPid = parsedPid == TargetProcessId;
@@ -71,7 +77,8 @@ namespace MilkiDeliveryAccess.Core.Input
                 return SteamOverlayTransition.None;
             }
 
-            if (text.IndexOf(OverlayEnableMarker, StringComparison.OrdinalIgnoreCase) >= 0)
+            if (text.IndexOf(OverlayEnableMarker, StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf(RendererShowMarker, StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 if (!IsOverlayOpen)
                 {
@@ -82,7 +89,8 @@ namespace MilkiDeliveryAccess.Core.Input
             }
 
             if (text.IndexOf(OverlayDisableMarker, StringComparison.OrdinalIgnoreCase) >= 0
-                || text.IndexOf(OverlayShutdownMarker, StringComparison.OrdinalIgnoreCase) >= 0)
+                || text.IndexOf(OverlayShutdownMarker, StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf(RendererHideMarker, StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 if (IsOverlayOpen)
                 {
@@ -93,6 +101,22 @@ namespace MilkiDeliveryAccess.Core.Input
             }
 
             return SteamOverlayTransition.None;
+        }
+
+        /// <summary>
+        /// Reads the process ID from the first line of a <c>gameoverlay_renderer*.txt</c> log:
+        /// <c>... - Log slot 0, pid 34144, parent pid 13524 steam.exe</c>.
+        /// </summary>
+        public static bool TryParseRendererPid(string? line, out int pid)
+        {
+            pid = 0;
+            if (string.IsNullOrEmpty(line)) return false;
+
+            int slotIdx = line!.IndexOf(RendererSlotMarker, StringComparison.OrdinalIgnoreCase);
+            if (slotIdx < 0) return false;
+
+            int pidIdx = line.IndexOf(RendererPidMarker, slotIdx, StringComparison.OrdinalIgnoreCase);
+            return pidIdx >= 0 && TryParseLeadingInt(line, pidIdx + RendererPidMarker.Length, out pid);
         }
 
         public SteamOverlayTransition SetOverlayOpenForDebug(bool open)
@@ -194,6 +218,15 @@ namespace MilkiDeliveryAccess.Core.Input
         }
 
         /// <summary>
+        /// Tells whether a <c>Tab</c> key-down seen while the overlay is being dismissed is only the key repeat of the
+        /// <c>Shift+Tab</c> that opened it. Windows starts repeating a key 250 ms after the press at the earliest.
+        /// </summary>
+        public static bool IsHeldShiftTabRepeat(double secondsSinceShiftTabPress, bool tabReleasedSincePress)
+        {
+            return !tabReleasedSincePress && secondsSinceShiftTabPress >= 0.2;
+        }
+
+        /// <summary>
         /// Returns true when the low-level keyboard hook should consume <c>F8</c> while Steam Overlay
         /// is open and request closing Steam Overlay cleanly.
         /// </summary>
@@ -213,6 +246,21 @@ namespace MilkiDeliveryAccess.Core.Input
                 && !ctrlHeld
                 && !altHeld
                 && !winHeld;
+        }
+
+        /// <summary>
+        /// Returns true when an <c>F8</c> key-down that was passed on to the game should start the check for an
+        /// overlay that swallows keys. Unity reports only the first key-down of a held key, so Windows key repeats
+        /// (<paramref name="wasAlreadyDown"/>) must not start it.
+        /// </summary>
+        public static bool ShouldWatchForSwallowedCloseHotkey(
+            bool wasAlreadyDown,
+            bool shiftHeld,
+            bool ctrlHeld,
+            bool altHeld,
+            bool winHeld)
+        {
+            return !wasAlreadyDown && !shiftHeld && !ctrlHeld && !altHeld && !winHeld;
         }
 
         /// <summary>

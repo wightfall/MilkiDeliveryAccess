@@ -678,8 +678,8 @@ namespace MilkiDeliveryAccess.Tests
                     Encoding.UTF8);
 
                 Assert.Equal(GameEdition.Demo, SteamGameLocator.DetectEdition(customDemoDir));
-                // otherDir does not match appmanifest_4694360.acf's "installdir", so it must NOT be misclassified as Demo
-                Assert.Equal(GameEdition.Full, SteamGameLocator.DetectEdition(otherDir));
+                // Nothing tells which edition otherDir holds, so it must be taken for neither the Demo nor the full game
+                Assert.Equal(GameEdition.Unknown, SteamGameLocator.DetectEdition(otherDir));
                 Assert.Equal(GameEdition.Unknown, SteamGameLocator.DetectEdition(tempRoot));
             }
             finally
@@ -689,6 +689,248 @@ namespace MilkiDeliveryAccess.Tests
                     Directory.Delete(tempRoot, recursive: true);
                 }
             }
+        }
+
+        [Fact]
+        public void SteamGameLocator_FullGameInFirstLibrary_ListsDemoFirst()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "mdaccess-order-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string lib1 = Path.Combine(tempRoot, "Lib1");
+                string lib2 = Path.Combine(tempRoot, "Lib2");
+                CreateFakeGameInstall(Path.Combine(lib1, "steamapps", "common", "Milki Delivery"), false, ModInfo.FullSteamAppId);
+                CreateFakeGameInstall(Path.Combine(lib2, "steamapps", "common", "Milki Delivery Demo"), false, ModInfo.DemoSteamAppId);
+
+                // Real installs on the test machine are left out, so only the two above are compared.
+                var editions = SteamGameLocator.DiscoverInstallations(new[] { lib1, lib2 })
+                    .FindAll(i => i.GameDirectory.StartsWith(Path.GetFullPath(tempRoot), StringComparison.OrdinalIgnoreCase))
+                    .ConvertAll(i => i.Edition);
+                Assert.Equal(2, editions.Count);
+                Assert.Equal(GameEdition.Demo, editions[0]);
+                Assert.Equal(GameEdition.Full, editions[1]);
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+
+        [Theory]
+        [InlineData("plugins", "OtherMod", true)]
+        [InlineData("plugins", "", true)]
+        [InlineData("patchers", "", false)]
+        public void Uninstall_WithOtherMods_KeepsLoaderAndTheirFiles(string sub, string folder, bool removeUserConfig)
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "mdaccess-other-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string gameDir = Path.Combine(tempRoot, "Milki Delivery Demo");
+                CreateFakeGameInstall(gameDir, withBepInEx: true, appId: ModInfo.DemoSteamAppId);
+                string bepInEx = Path.Combine(gameDir, "BepInEx");
+                string otherMod = Path.Combine(bepInEx, sub, folder, "OtherMod.dll");
+                string otherConfig = Path.Combine(bepInEx, "config", "other.cfg");
+                string ownMod = Path.Combine(bepInEx, "plugins", "MilkiDeliveryAccess", "MilkiDeliveryAccess.Demo.dll");
+                foreach (string file in new[] { otherMod, otherConfig, ownMod, Path.Combine(gameDir, "winhttp.dll") })
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                    File.WriteAllText(file, "x");
+                }
+
+                var result = ModInstallerEngine.Uninstall(gameDir, removeBepInEx: true, removeUserConfig: removeUserConfig);
+
+                Assert.True(result.Success, result.ErrorMessage);
+                Assert.Equal(1, result.LoaderKeptForMods.Count);
+                Assert.Equal(folder.Length > 0 ? folder : "OtherMod.dll", result.LoaderKeptForMods[0]);
+                Assert.True(File.Exists(otherMod));
+                Assert.True(File.Exists(otherConfig));
+                Assert.True(File.Exists(Path.Combine(gameDir, "winhttp.dll")));
+                Assert.True(File.Exists(Path.Combine(bepInEx, "core", "BepInEx.dll")));
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void Uninstall_WithOnlyThisModAndEmptyFolders_RemovesLoader()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "mdaccess-only-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string gameDir = Path.Combine(tempRoot, "Milki Delivery Demo");
+                CreateFakeGameInstall(gameDir, withBepInEx: true, appId: ModInfo.DemoSteamAppId);
+                Directory.CreateDirectory(Path.Combine(gameDir, "BepInEx", "patchers"));
+                Directory.CreateDirectory(Path.Combine(gameDir, "BepInEx", "plugins", "EmptyLeftover"));
+
+                var result = ModInstallerEngine.Uninstall(gameDir, removeBepInEx: true, removeUserConfig: false);
+
+                Assert.True(result.Success, result.ErrorMessage);
+                Assert.Equal(0, result.LoaderKeptForMods.Count);
+                Assert.False(Directory.Exists(Path.Combine(gameDir, "BepInEx", "core")));
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+
+        [Theory]
+        [InlineData("MilkiDeliveryAccess-1.4.2/README.md")]
+        [InlineData("MilkiDeliveryAccess-Demo-v1.4.2-win-x64/BepInEx/plugins/MilkiDeliveryAccess/MilkiDeliveryAccess.Demo.dll")]
+        [InlineData("BepInEx/plugins/OtherMod/OtherMod.dll")]
+        public void InstallFromZip_NotThisMod_IsRefusedAndKeepsTheInstalledMod(string entry)
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "mdaccess-wrongzip-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string gameDir = Path.Combine(tempRoot, "Milki Delivery Demo");
+                CreateFakeGameInstall(gameDir, withBepInEx: true, appId: ModInfo.DemoSteamAppId);
+                string goodZip = Path.Combine(tempRoot, "good.zip");
+                CreateTestZip(goodZip, new Dictionary<string, string>
+                {
+                    ["BepInEx/plugins/MilkiDeliveryAccess/MilkiDeliveryAccess.Demo.dll"] = "mod"
+                });
+                Assert.True(ModInstallerEngine.InstallFromZip(goodZip, gameDir, "1.4.2", GameEdition.Demo).Success);
+
+                string wrongZip = Path.Combine(tempRoot, "wrong.zip");
+                CreateTestZip(wrongZip, new Dictionary<string, string> { [entry] = "x" });
+                var result = ModInstallerEngine.InstallFromZip(wrongZip, gameDir, "9.9.9", GameEdition.Demo);
+
+                Assert.False(result.Success);
+                Assert.True(result.NotAModPackage);
+                Assert.True(File.Exists(Path.Combine(gameDir, "BepInEx", "plugins", "MilkiDeliveryAccess", "MilkiDeliveryAccess.Demo.dll")));
+                Assert.Equal("1.4.2", ModInstallerEngine.ReadInstallManifest(gameDir)!.Version);
+                Assert.False(File.Exists(Path.Combine(gameDir, entry)));
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void InstallFromZip_StoppedPartway_DoesNotShowTheNewVersion()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "mdaccess-partway-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string gameDir = Path.Combine(tempRoot, "Milki Delivery Demo");
+                CreateFakeGameInstall(gameDir, withBepInEx: true, appId: ModInfo.DemoSteamAppId);
+                string pluginDir = Path.Combine(gameDir, "BepInEx", "plugins", "MilkiDeliveryAccess");
+                Directory.CreateDirectory(pluginDir);
+                string coreDll = Path.Combine(pluginDir, "MilkiDeliveryAccess.Core.dll");
+                string prism = Path.Combine(pluginDir, "prism.dll");
+                File.WriteAllText(coreDll, "old-core");
+                File.WriteAllText(prism, "old-prism");
+
+                string zip = Path.Combine(tempRoot, "new.zip");
+                CreateTestZip(zip, new Dictionary<string, string>
+                {
+                    ["BepInEx/plugins/MilkiDeliveryAccess/MilkiDeliveryAccess.Core.dll"] = "new-core",
+                    ["BepInEx/plugins/MilkiDeliveryAccess/MilkiDeliveryAccess.Demo.dll"] = "new-demo",
+                    ["BepInEx/plugins/MilkiDeliveryAccess/prism.dll"] = "new-prism"
+                });
+
+                using (File.Open(prism, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    Assert.False(ModInstallerEngine.InstallFromZip(zip, gameDir, "9.9.9", GameEdition.Demo).Success);
+                }
+                Assert.Equal("old-core", File.ReadAllText(coreDll));
+
+                Assert.True(ModInstallerEngine.InstallFromZip(zip, gameDir, "9.9.9", GameEdition.Demo).Success);
+                Assert.Equal("new-core", File.ReadAllText(coreDll));
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+
+        [Theory]
+        [InlineData(false, false, true)]
+        [InlineData(true, false, true)]
+        [InlineData(false, true, false)]
+        [InlineData(true, true, false)]
+        public void Uninstall_KeepsLanguageFilesThePlayerAdded_WhenKeepingSettings(bool removeBepInEx, bool removeUserConfig, bool kept)
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "mdaccess-locales-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string gameDir = Path.Combine(tempRoot, "Milki Delivery Demo");
+                CreateFakeGameInstall(gameDir, withBepInEx: true, appId: ModInfo.DemoSteamAppId);
+                string locales = Path.Combine(gameDir, "BepInEx", "plugins", "MilkiDeliveryAccess", "locales");
+                Directory.CreateDirectory(locales);
+                foreach (string name in new[] { "mod_en.txt", "mod_th.txt", "game_th.txt", "mod_ja.txt" })
+                {
+                    File.WriteAllText(Path.Combine(locales, name), "a = b");
+                }
+
+                Assert.True(ModInstallerEngine.Uninstall(gameDir, removeBepInEx, removeUserConfig).Success);
+
+                Assert.Equal(kept, File.Exists(Path.Combine(locales, "mod_ja.txt")));
+                Assert.False(File.Exists(Path.Combine(locales, "mod_en.txt")));
+                Assert.Equal(!removeBepInEx, Directory.Exists(Path.Combine(gameDir, "BepInEx", "core")));
+                Assert.Null(ModInstallerEngine.ReadInstalledVersion(gameDir));
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void ReadInstalledVersion_ModUnpackedByHand_ReadsTheDll()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "mdaccess-byhand-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string gameDir = Path.Combine(tempRoot, "Milki Delivery Demo");
+                CreateFakeGameInstall(gameDir, withBepInEx: true, appId: ModInfo.DemoSteamAppId);
+                Assert.Null(ModInstallerEngine.ReadInstalledVersion(gameDir));
+
+                string pluginDir = Path.Combine(gameDir, "BepInEx", "plugins", "MilkiDeliveryAccess");
+                Directory.CreateDirectory(pluginDir);
+                File.Copy(typeof(ModInfo).Assembly.Location, Path.Combine(pluginDir, "MilkiDeliveryAccess.Core.dll"));
+                Assert.Equal(ModInfo.Version, ModInstallerEngine.ReadInstalledVersion(gameDir));
+
+                // A manifest of an older version, left there before the new files were unpacked over it
+                string manifest = Path.Combine(gameDir, ModInstallerEngine.ManifestRelativePath);
+                File.WriteAllText(manifest, "{\"version\":\"1.0.0\",\"edition\":\"Demo\",\"installedFiles\":[]}");
+                Assert.Equal(ModInfo.Version, ModInstallerEngine.ReadInstalledVersion(gameDir));
+
+                // The same version with a suffix keeps the suffix
+                File.WriteAllText(manifest, "{\"version\":\"" + ModInfo.Version + "-beta\",\"edition\":\"Demo\",\"installedFiles\":[]}");
+                Assert.Equal(ModInfo.Version + "-beta", ModInstallerEngine.ReadInstalledVersion(gameDir));
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+
+        [Fact]
+        public async Task IdleTimeout_SilentStep_ThrowsTimeout_AndCancelStaysCancel()
+        {
+            static async Task<int> Silent(CancellationToken token)
+            {
+                await Task.Delay(Timeout.Infinite, token);
+                return 0;
+            }
+
+            Assert.Equal(7, await IdleTimeout.RunAsync(_ => Task.FromResult(7), TimeSpan.FromSeconds(5)));
+
+            bool timedOut = false;
+            try { await IdleTimeout.RunAsync(Silent, TimeSpan.FromMilliseconds(50)); }
+            catch (TimeoutException) { timedOut = true; }
+            Assert.True(timedOut);
+
+            bool canceled = false;
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+            try { await IdleTimeout.RunAsync(Silent, TimeSpan.FromSeconds(30), cts.Token); }
+            catch (OperationCanceledException) { canceled = true; }
+            Assert.True(canceled);
         }
 
         private sealed class StubHttpHandler : HttpMessageHandler
