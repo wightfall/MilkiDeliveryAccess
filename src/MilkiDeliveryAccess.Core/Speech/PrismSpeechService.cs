@@ -299,7 +299,7 @@ namespace MilkiDeliveryAccess.Core.Speech
                 byte[] utf8 = PrismNative.ToUtf8NullTerminated(cleaned);
                 PrismError err = PrismNative.prism_backend_speak(_backend, utf8, interrupt);
 
-                if (ShouldRecover(err))
+                if (ShouldRecoverLocked(err))
                 {
                     FreeBackendLocked();
                     if (AcquireBestBackendLocked())
@@ -407,7 +407,7 @@ namespace MilkiDeliveryAccess.Core.Speech
                 byte[] utf8 = PrismNative.ToUtf8NullTerminated(cleaned);
                 PrismError err = InvokeOutputOrSpeakLocked(utf8, interrupt);
 
-                if (ShouldRecover(err))
+                if (ShouldRecoverLocked(err))
                 {
                     _log?.Invoke($"PrismSpeechService: backend error {err}; re-acquiring backend.");
                     FreeBackendLocked();
@@ -440,7 +440,7 @@ namespace MilkiDeliveryAccess.Core.Speech
                 }
 
                 PrismError err = PrismNative.prism_backend_stop(_backend);
-                if (ShouldRecover(err))
+                if (ShouldRecoverLocked(err))
                 {
                     FreeBackendLocked();
                     AcquireBestBackendLocked();
@@ -748,11 +748,28 @@ namespace MilkiDeliveryAccess.Core.Speech
             return (long)(Stopwatch.GetTimestamp() * (1000.0 / Stopwatch.Frequency));
         }
 
-        private static bool ShouldRecover(PrismError err)
+        private const long UnclearErrorRetryMs = 3000;
+        private long _lastUnclearErrorRecoveryMs = -UnclearErrorRetryMs;
+
+        private bool ShouldRecoverLocked(PrismError err)
         {
-            return err == PrismError.BackendNotAvailable ||
-                   err == PrismError.NotInitialized ||
-                   err == PrismError.BackendEnteredUndefinedState;
+            if (err == PrismError.BackendNotAvailable ||
+                err == PrismError.NotInitialized ||
+                err == PrismError.BackendEnteredUndefinedState)
+            {
+                return true;
+            }
+
+            // These do not say whether the screen reader is gone, so look for a working voice again, but not on every message.
+            if (err != PrismError.SpeakFailure && err != PrismError.Internal && err != PrismError.Unknown)
+            {
+                return false;
+            }
+
+            long now = CurrentClockMs();
+            if (now - _lastUnclearErrorRecoveryMs < UnclearErrorRetryMs) return false;
+            _lastUnclearErrorRecoveryMs = now;
+            return true;
         }
     }
 }

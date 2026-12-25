@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using BepInEx.Logging;
 using HarmonyLib;
 using MilkiDeliveryAccess.Core.Diagnostics;
+using MilkiDeliveryAccess.Core.Help;
 using MilkiDeliveryAccess.Core.Localization;
 using MilkiDeliveryAccess.Core.Speech;
 using MilkiDeliveryAccess.Core.Text;
@@ -124,7 +125,11 @@ namespace MilkiDeliveryAccess.Demo.Patches
                     _isFirstDialogueLineInOpen = false;
                 }
 
-                if (plugin.CanSpeakGameEvent())
+                if (!isTuto && !isShopBubble)
+                {
+                    plugin.SpeakOpening(ScreenId.Dialogue, msg, priority);
+                }
+                else if (plugin.CanSpeakGameEvent())
                 {
                     plugin.Speech.Enqueue(msg, priority);
                 }
@@ -184,7 +189,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 string rawPrompt = plugin.Loc.TranslateGameText(interaction.Info.DialogueLine);
                 if (plugin.FocusManager != null)
                 {
-                    plugin.FocusManager.SetupInteractionPopup(rawPrompt, announceOpen: canSpeak);
+                    plugin.FocusManager.SetupInteractionPopup(rawPrompt);
                 }
                 else if (canSpeak)
                 {
@@ -261,7 +266,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 string msg = plugin.Loc.T("mod.ui.delivery_receipt", info.MilkCount, info.PricePerBottle, info.Money);
                 if (plugin.FocusManager != null)
                 {
-                    plugin.FocusManager.SetupDeliveryReceipt(lines, msg, announceOpen: canSpeak);
+                    plugin.FocusManager.SetupDeliveryReceipt(lines, msg);
                 }
                 else if (canSpeak)
                 {
@@ -314,7 +319,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
                     : plugin.Loc.JoinSentences(summary, priceLine, cowLine);
                 if (plugin.FocusManager != null)
                 {
-                    plugin.FocusManager.SetupNightSummary(nightLines, msg, announceOpen: canSpeak, isPassedOut: isPassedOut);
+                    plugin.FocusManager.SetupNightSummary(nightLines, msg, isPassedOut: isPassedOut);
                 }
                 else if (canSpeak)
                 {
@@ -353,37 +358,37 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
                 if (plugin == null) return;
 
-                bool canSpeak = plugin.CanSpeakGameEvent();
-                var results = FarmCowManager.ComputedResults;
-                var parts = new List<string>(results.Count);
-                var resultLines = new List<string>(results.Count + 2)
-                {
-                    plugin.Loc.T("mod.line.milk_collected_header")
-                };
-                for (int i = 0; i < results.Count; i++)
-                {
-                    var item = results[i];
-                    if (item != null && item.DataObject != null)
-                    {
-                        string entry = $"{item.Amount} {plugin.Loc.TranslateGameText(item.DataObject.DisplayName)}";
-                        parts.Add(entry);
-                        resultLines.Add(entry);
-                    }
-                }
-                if (parts.Count == 0)
-                {
-                    resultLines.Add("0");
-                }
-
-                string summary = parts.Count > 0 ? string.Join(", ", parts) : "0";
-                string msg = plugin.Loc.T("mod.ui.cow_milk_results", summary);
-                plugin.SetupFarmResults(resultLines, msg, announceOpen: canSpeak);
+                List<string> resultLines = BuildFarmResultLines(plugin.Loc, out string msg);
+                plugin.SetupFarmResults(resultLines, msg);
                 plugin.RecordGameplayMessage(BufferCategory.Deliveries, msg);
             }
             catch (Exception ex)
             {
                 ResilientPatcher.LogPatchError("FarmPanelResults.Open", ex);
             }
+        }
+
+        internal static List<string> BuildFarmResultLines(LocalizationManager loc, out string summaryAnnouncement)
+        {
+            var results = FarmCowManager.ComputedResults;
+            var parts = new List<string>(results.Count);
+            for (int i = 0; i < results.Count; i++)
+            {
+                var item = results[i];
+                if (item != null && item.DataObject != null)
+                {
+                    parts.Add($"{item.Amount} {loc.TranslateGameText(item.DataObject.DisplayName)}");
+                }
+            }
+            if (parts.Count == 0)
+            {
+                parts.Add("0");
+            }
+
+            summaryAnnouncement = loc.T("mod.ui.cow_milk_results", string.Join(", ", parts));
+            var lines = new List<string>(parts.Count + 1) { loc.T("mod.line.milk_collected_header") };
+            lines.AddRange(parts);
+            return lines;
         }
 
         private static void FarmPanelResults_Closed_Postfix()

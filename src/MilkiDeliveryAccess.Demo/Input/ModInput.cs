@@ -133,6 +133,8 @@ namespace MilkiDeliveryAccess.Demo.Input
         public bool Home { get; private set; }
         public bool End { get; private set; }
         public bool Enter { get; private set; }
+        /// <summary>Numpad Enter alone. <see cref="Enter"/> is also true.</summary>
+        public bool NumpadEnter { get; private set; }
         public bool Space { get; private set; }
         public bool Confirm => Enter || Space || GamepadSouth;
         public bool Cancel { get; private set; }
@@ -536,7 +538,7 @@ namespace MilkiDeliveryAccess.Demo.Input
             WorldTargetPrev = WorldTargetNext = false;
             Tab = ShiftTab = ShiftHeld = CtrlTab = false;
             PageUp = PageDown = Home = End = false;
-            Enter = Space = Cancel = false;
+            Enter = NumpadEnter = Space = Cancel = false;
             TabPrev = TabNext = Comma = Period = false;
             GamepadSouth = GamepadEast = GamepadWest = GamepadNorth = false;
             GamepadStart = GamepadLeftShoulder = GamepadRightShoulder = false;
@@ -583,6 +585,7 @@ namespace MilkiDeliveryAccess.Demo.Input
                 "home" => m => m.Home = true,
                 "end" => m => m.End = true,
                 "enter" or "return" => m => m.Enter = true,
+                "numpadenter" => m => { m.Enter = true; m.NumpadEnter = true; },
                 "space" => m => m.Space = true,
                 "esc" or "escape" or "cancel" => m => m.Cancel = true,
                 "f1" => m => m.HelpF1 = true,
@@ -1089,7 +1092,8 @@ namespace MilkiDeliveryAccess.Demo.Input
             Home = WasPressed(kb, Key.Home, KeyCode.Home);
             End = WasPressed(kb, Key.End, KeyCode.End);
 
-            Enter = WasPressed(kb, Key.Enter, KeyCode.Return) || WasPressed(kb, Key.NumpadEnter, KeyCode.KeypadEnter);
+            NumpadEnter = WasPressed(kb, Key.NumpadEnter, KeyCode.KeypadEnter);
+            Enter = WasPressed(kb, Key.Enter, KeyCode.Return) || NumpadEnter;
             Space = WasPressed(kb, Key.Space, KeyCode.Space);
 
             GamepadSouth = gp != null && gp.buttonSouth.wasPressedThisFrame;

@@ -105,6 +105,57 @@ namespace MilkiDeliveryAccess.Demo
             return Application.isFocused && !IsAnyModOverlayOpen && !IsSteamOverlayOpen;
         }
 
+        /// <summary>How long to wait after the game window gets focus, so the screen reader's own window title does not cut the text off.</summary>
+        private const float MissedOpeningFocusDelaySeconds = 0.5f;
+
+        private string? _missedOpening;
+        private ScreenId _missedOpeningScreen;
+        private float _missedOpeningReadyAt;
+
+        /// <summary>
+        /// Speaks the text of a dialogue or popup that just opened. If the player is in another window, the Steam
+        /// Overlay or a mod menu, the text is kept and spoken when they come back and that screen is still open.
+        /// </summary>
+        internal void SpeakOpening(ScreenId screen, string? message, SpeechPriority priority = SpeechPriority.Queued)
+        {
+            if (string.IsNullOrEmpty(message)) return;
+            if (CanSpeakGameEvent())
+            {
+                _missedOpening = null;
+                Speech.Enqueue(message!, priority);
+                return;
+            }
+            _missedOpening = message;
+            _missedOpeningScreen = screen;
+        }
+
+        private bool IsMissedOpeningFor(ScreenId screen)
+        {
+            return _missedOpening != null && screen == _missedOpeningScreen;
+        }
+
+        private void SpeakMissedOpening(ScreenId current)
+        {
+            if (_missedOpening == null
+                || IsAnyModOverlayOpen
+                || Time.unscaledTime < _missedOpeningReadyAt
+                || current == ScreenId.Unknown
+                || current == ScreenId.SceneTransition
+                || current == ScreenId.MenuTransition
+                || current == ScreenId.GameplayActionSequence)
+            {
+                return;
+            }
+
+            string message = _missedOpening;
+            bool stillOpen = IsMissedOpeningFor(current);
+            _missedOpening = null;
+            if (stillOpen)
+            {
+                Speech.Enqueue(message, SpeechPriority.Queued);
+            }
+        }
+
         private void Awake()
         {
             Instance = this;
@@ -245,6 +296,7 @@ namespace MilkiDeliveryAccess.Demo
                 Speech.LanguageCode = newCode;
             }
             FocusManager?.OnLanguageChanged();
+            _fsi?.OnLanguageChanged();
             LogDebug($"LanguageChanged -> '{newCode}'");
         }
 
@@ -256,6 +308,11 @@ namespace MilkiDeliveryAccess.Demo
             }
 
             ScreenId underlying = _screenDetector.Detect(false, false, false);
+            if (IsMissedOpeningFor(underlying))
+            {
+                // The whole text, with the focused button, is spoken next.
+                announce = false;
+            }
             if (underlying == ScreenId.FarmCow && ScreenDetector.IsFarmResultsOpen)
             {
                 _fsi?.RestoreFarmResultsAfterOverlayClose(announce);
@@ -344,6 +401,7 @@ namespace MilkiDeliveryAccess.Demo
             ScreenDetector.IsSaveResetOpen = false;
             ScreenDetector.IsFarmResultsOpen = false;
             ScreenDetector.IsFarmResultsClosing = false;
+            _missedOpening = null;
             RunSubsystem("ModSettings", () => _modSettings?.Close(announce: false));
             RunSubsystem("HelpBrowser", () => _helpBrowser?.CloseIfOpen(announce: false));
             RunSubsystem("WorldScanner", () => _worldScanner?.Close(announce: false));
@@ -457,6 +515,8 @@ namespace MilkiDeliveryAccess.Demo
             }
             else
             {
+                _missedOpeningReadyAt = Time.unscaledTime + MissedOpeningFocusDelaySeconds;
+
                 // Upgrade fallback speech engine to UIA/NVDA as soon as Unity's HWND gains focus
                 // so the very first spoken popup never starts on OneCore and gets cut off later.
                 Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
@@ -563,6 +623,9 @@ namespace MilkiDeliveryAccess.Demo
             return Time.unscaledTime - _lastPointerMoveTime < 1f;
         }
 
+        private const int ScreenReaderProbeIntervalMs = 5000;
+        private float _nextScreenReaderProbeAt;
+
         private void LateUpdate()
         {
             try
@@ -573,8 +636,14 @@ namespace MilkiDeliveryAccess.Demo
 
                 // If queued speech is about to flush on a fallback engine (e.g. OneCore at startup),
                 // upgrade to UIA/screen reader BEFORE flushing so the utterance is never cut off mid-speech.
-                if (Speech != null && Speech.PendingQueueCount > 0 && !Speech.IsScreenReaderBackend)
+                // Menu speech interrupts and never waits in the queue, so also look again every few seconds while the
+                // mod is speaking. That finds a screen reader that was restarted during the game.
+                if (Speech != null && !Speech.IsScreenReaderBackend
+                    && (Speech.PendingQueueCount > 0
+                        || (Time.unscaledTime >= _nextScreenReaderProbeAt
+                            && Speech.GetRecentDispatchedText(ScreenReaderProbeIntervalMs) != null)))
                 {
+                    _nextScreenReaderProbeAt = Time.unscaledTime + ScreenReaderProbeIntervalMs / 1000f;
                     Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
                 }
 
@@ -901,6 +970,7 @@ namespace MilkiDeliveryAccess.Demo
                 _lastScreen = currentScreen;
                 OnScreenTransition(prev, currentScreen);
             }
+            SpeakMissedOpening(currentScreen);
 
             // 5b. Gameplay-only categorized message buffer review (, / . / [ / ] + Shift + Controller Right Stick)
             if (MessageBuffer != null && RunSubsystem("MessageBuffer", () => MessageBuffer.HandleInput(_input, currentScreen), false))
@@ -1206,15 +1276,15 @@ namespace MilkiDeliveryAccess.Demo
             _input?.DiscardTypedText(swallowNextNativeFrame);
         }
 
-        internal void SetupFarmResults(IReadOnlyList<string> lines, string summaryAnnouncement, bool announceOpen = true)
+        internal void SetupFarmResults(IReadOnlyList<string> lines, string summaryAnnouncement)
         {
             if (_fsi != null)
             {
-                _fsi.SetupFarmResults(lines, summaryAnnouncement, announceOpen);
+                _fsi.SetupFarmResults(lines, summaryAnnouncement);
             }
-            else if (announceOpen && !string.IsNullOrEmpty(summaryAnnouncement))
+            else
             {
-                Speech?.Enqueue(summaryAnnouncement, SpeechPriority.Queued);
+                SpeakOpening(ScreenId.FarmCow, summaryAnnouncement);
             }
         }
 

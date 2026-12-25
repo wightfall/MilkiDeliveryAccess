@@ -54,6 +54,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private bool _dialogueLineNavStarted;
         private int _creditsIndex;
         private int _settingsIndex;
+        private ScreenId _lastScreen;
 
         public bool SuppressNextFocusAnnouncement { get; set; }
         public bool SuppressNextPauseHeader { get; set; }
@@ -236,7 +237,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _lastSelected = null;
             _lastValidSelectable = null;
             _creditsIndex = 0;
-            _settingsIndex = 0;
+            // Closing Save Reset returns to the row it was opened from.
+            if (screen != ScreenId.SaveResetModal && _lastScreen != ScreenId.SaveResetModal)
+            {
+                _settingsIndex = 0;
+            }
+            _lastScreen = screen;
             _saveResetPendingFocus = false;
             _dialogueLineNavStarted = false;
             _firstLetter.Reset();
@@ -330,6 +336,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     // Advance (Enter/Space/Gamepad South) is handled natively by InputsManager.OnUISubmit -> UIManager.OnSubmit()
                     // (do NOT duplicate ProgressDialogueWithInput here or gamepad skips lines).
                     // Up/Down/Home/End read dialogue line by line, or cleanly repeat a single-line dialogue!
+                    // The game's own Submit action does not include Numpad Enter, so that one key is passed on here.
+                    if (input.NumpadEnter && Singleton<UIManager>.HasInstance && UIManager.Dialogue != null)
+                    {
+                        UIManager.Dialogue.ProgressDialogueWithInput();
+                        break;
+                    }
                     TryHandleLineReading(input, _dialogueLines);
                     break;
             }
@@ -909,8 +921,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
         {
             var panel = GetActiveSettingsPanel();
             if (panel == null) return;
-            _settingsIndex = 0;
-            AnnounceSettingsRow(panel, GetSettingsRows(panel), priorityOverride: SpeechPriority.Queued);
+            var rows = GetSettingsRows(panel);
+            _settingsIndex = Mathf.Clamp(_settingsIndex, 0, Mathf.Max(0, rows.Count - 1));
+            AnnounceSettingsRow(panel, rows, priorityOverride: SpeechPriority.Queued);
         }
 
         private void HandleSettingsScreen(ModInput input)
@@ -1685,6 +1698,16 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 AnnounceAndFocusDemoLetter(useQueuedPriority: true);
             }
 
+            if (IsWaitingForEndingLetter(mgr, activePanel))
+            {
+                if (_endingWaitStartedAt < 0f || input.Cancel || input.Confirm)
+                {
+                    if (_endingWaitStartedAt < 0f) _endingWaitStartedAt = Time.unscaledTime;
+                    _speech.Enqueue(_loc.T("mod.ending_starting"), input.Cancel || input.Confirm ? SpeechPriority.Interrupt : SpeechPriority.Queued);
+                }
+                return;
+            }
+
             if (input.Cancel)
             {
                 _firstLetter.Reset();
@@ -1695,8 +1718,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             var buttons = GetDemoLetterButtons(activePanel);
 
-            // Preserve Panel - Ending 9.0s Animator reveal guard: while Letter body & buttons are still inactive,
-            // do NOT allow accidental Enter to dismiss prematurely (Escape still skips early above).
+            // While a letter's body and buttons are still inactive, do not let Enter dismiss it.
             if (_lastAnnouncedLetterPanel != activePanel && buttons.Count == 0)
             {
                 return;
@@ -1734,6 +1756,23 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 },
                 allowFirstLetter: true);
         }
+
+        /// <summary>
+        /// The ending shows its letter about 9 seconds after it opens. Leaving before that would skip the letter, so
+        /// Escape waits for it. It works again after 20 seconds in case the letter never appears.
+        /// </summary>
+        private bool IsWaitingForEndingLetter(TEMP_LettersManager mgr, GameObject activePanel)
+        {
+            if (_lastAnnouncedLetterPanel == activePanel
+                || activePanel != GameReflection.GetField<GameObject>(GameReflection.Letters_Ending, mgr))
+            {
+                _endingWaitStartedAt = -1f;
+                return false;
+            }
+            return _endingWaitStartedAt < 0f || Time.unscaledTime - _endingWaitStartedAt < 20f;
+        }
+
+        private float _endingWaitStartedAt = -1f;
 
         private static GameObject? GetActiveLetterSubpanel(TEMP_LettersManager mgr)
         {
@@ -1869,11 +1908,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     ? rawPrompt
                     : string.Empty;
                 string focusSpeech = _interactionNav.FormatCurrentAnnouncement(_loc);
-                string msg = _loc.JoinSentences(promptSpeech, focusSpeech);
-                if (!string.IsNullOrEmpty(msg))
-                {
-                    _speech.Enqueue(msg, SpeechPriority.Queued);
-                }
+                MilkiDeliveryAccessPlugin.Instance?.SpeakOpening(
+                    ScreenId.InteractionPopup,
+                    _loc.JoinSentences(promptSpeech, focusSpeech));
             }
         }
 
@@ -1976,7 +2013,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         // ---- DeliveryUI ----
 
-        public void SetupDeliveryReceipt(IEnumerable<string> lines, string summaryAnnouncement, bool announceOpen = true)
+        public void SetupDeliveryReceipt(IEnumerable<string> lines, string summaryAnnouncement)
         {
             if (!Singleton<UIManager>.HasInstance || UIManager.Delivery == null) return;
 
@@ -1991,18 +2028,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _deliveryConfigured = true;
             SyncEventSystemFromNavigator(_deliveryNav, buttons);
 
-            if (announceOpen)
-            {
-                if (!string.IsNullOrEmpty(summaryAnnouncement))
-                {
-                    _speech.Enqueue(summaryAnnouncement, SpeechPriority.Queued);
-                }
-                string btnSpeech = _deliveryNav.FormatCurrentAnnouncement(_loc);
-                if (!string.IsNullOrEmpty(btnSpeech))
-                {
-                    _speech.Enqueue(btnSpeech, SpeechPriority.Queued);
-                }
-            }
+            MilkiDeliveryAccessPlugin.Instance?.SpeakOpening(
+                ScreenId.DeliveryReceipt,
+                _loc.JoinSentences(summaryAnnouncement, _deliveryNav.FormatCurrentAnnouncement(_loc)));
         }
 
         private List<Button> GetDeliveryButtons()
@@ -2082,7 +2110,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         // ---- NightPanel ----
 
-        public void SetupNightSummary(IEnumerable<string> lines, string summaryAnnouncement, bool announceOpen = true, bool isPassedOut = false)
+        public void SetupNightSummary(IEnumerable<string> lines, string summaryAnnouncement, bool isPassedOut = false)
         {
             _nightPassedOut = isPassedOut;
             var buttons = GetNightSummaryButtons();
@@ -2096,18 +2124,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _nightConfigured = true;
             SyncEventSystemFromNavigator(_nightNav, buttons);
 
-            if (announceOpen)
-            {
-                if (!string.IsNullOrEmpty(summaryAnnouncement))
-                {
-                    _speech.Enqueue(summaryAnnouncement, SpeechPriority.Queued);
-                }
-                string btnSpeech = _nightNav.FormatCurrentAnnouncement(_loc);
-                if (!string.IsNullOrEmpty(btnSpeech))
-                {
-                    _speech.Enqueue(btnSpeech, SpeechPriority.Queued);
-                }
-            }
+            MilkiDeliveryAccessPlugin.Instance?.SpeakOpening(
+                ScreenId.NightSummary,
+                _loc.JoinSentences(summaryAnnouncement, _nightNav.FormatCurrentAnnouncement(_loc)));
         }
 
         private List<Button> GetNightSummaryButtons()

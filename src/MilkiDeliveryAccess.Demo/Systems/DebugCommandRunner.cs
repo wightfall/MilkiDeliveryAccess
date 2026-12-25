@@ -502,6 +502,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 case "back":
                     TEMP_LettersManager.OpenBackToMenu();
                     return "ok: opened back-to-menu letter";
+                case "ending_live":
+                    // As in the game: the letter itself appears after about 9 seconds.
+                    TEMP_LettersManager.OpenEnding();
+                    return "ok: opened ending letter without skipping its animation";
                 case "ending":
                 {
                     TEMP_LettersManager.OpenEnding();

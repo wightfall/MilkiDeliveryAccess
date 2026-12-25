@@ -313,11 +313,13 @@ namespace MilkiDeliveryAccess.Demo.Patches
             try
             {
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || !plugin.CanSpeakGameEvent()) return;
+                if (plugin == null) return;
 
-                plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing, pan: 0.6f);
                 string cueMsg = plugin.Loc.T(SettingsData.IsAutoClickAnimals ? "mod.animal_passing_auto" : "mod.animal_passing");
                 plugin.RecordGameplayMessage(BufferCategory.Travel, cueMsg);
+                if (!plugin.CanSpeakGameEvent()) return;
+
+                plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing, pan: 0.6f);
                 if (!SettingsData.IsAutoClickAnimals && plugin.Settings.AutoAnnouncePassingObjects)
                 {
                     // When spawned during ConfirmDestination() while MapUI is still closing, defer briefly
@@ -536,17 +538,21 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 }
 
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || __instance == null || !plugin.CanSpeakGameEvent()) return;
+                if (plugin == null || __instance == null) return;
 
-                plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing);
+                bool canSpeak = plugin.CanSpeakGameEvent();
                 string msg = plugin.Loc.T("mod.ui.quest_completed", plugin.Loc.TranslateGameText(__instance.DisplayedName));
-                plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                if (canSpeak)
+                {
+                    plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing);
+                    plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                }
                 plugin.RecordGameplayMessage(BufferCategory.Quests, msg);
 
                 if (!string.IsNullOrEmpty(pendingReward) && plugin.Settings.AnnounceQuestRewards)
                 {
                     string rewardMsg = plugin.Loc.T("mod.quest.reward_received", pendingReward!);
-                    plugin.Speech.Enqueue(rewardMsg, SpeechPriority.Queued);
+                    if (canSpeak) plugin.Speech.Enqueue(rewardMsg, SpeechPriority.Queued);
                     plugin.RecordGameplayMessage(BufferCategory.Quests, rewardMsg);
                 }
             }
