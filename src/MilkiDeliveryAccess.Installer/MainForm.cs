@@ -38,6 +38,7 @@ namespace MilkiDeliveryAccess.Installer
         private bool _isBusy;
         private CancellationTokenSource? _downloadCts;
         private bool _closeAfterDownloadCancel;
+        private TaskCompletionSource<bool>? _cancelDownloadQuestion;
         private bool _suppressSelectionEvents;
         private bool _userHasInteracted;
         private int _lastSpokenMilestone = -1;
@@ -686,19 +687,39 @@ namespace MilkiDeliveryAccess.Installer
             if (download != null && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
-                DialogResult answer = MessageBox.Show(
-                    this,
-                    _ui.ConfirmCancelDownload,
-                    _ui.WindowTitle,
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Question,
-                    MessageBoxDefaultButton.Button2);
+                if (_cancelDownloadQuestion != null) return;
 
-                // The download may have ended while the question was open; then there is nothing left to cancel.
-                if (answer == DialogResult.Yes && ReferenceEquals(download, _downloadCts))
+                // The download goes on behind the question, but the install waits for the answer.
+                var question = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _cancelDownloadQuestion = question;
+                try
                 {
-                    _closeAfterDownloadCancel = true;
-                    download.Cancel();
+                    DialogResult answer = MessageBox.Show(
+                        this,
+                        _ui.ConfirmCancelDownload,
+                        _ui.WindowTitle,
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question,
+                        MessageBoxDefaultButton.Button2);
+
+                    if (answer == DialogResult.Yes)
+                    {
+                        if (ReferenceEquals(download, _downloadCts))
+                        {
+                            _closeAfterDownloadCancel = true;
+                            download.Cancel();
+                        }
+                        else
+                        {
+                            // The download failed while the question was open, so the window can close right away.
+                            e.Cancel = _isBusy;
+                        }
+                    }
+                }
+                finally
+                {
+                    _cancelDownloadQuestion = null;
+                    question.SetResult(true);
                 }
                 return;
             }
@@ -1384,6 +1405,12 @@ namespace MilkiDeliveryAccess.Installer
                     }
                 }
 
+                while (_cancelDownloadQuestion is { } openQuestion)
+                {
+                    await openQuestion.Task;
+                }
+                if (IsDisposed) return;
+
                 // From here on files are written, so closing the window must wait again.
                 downloadCts.Token.ThrowIfCancellationRequested();
                 _downloadCts = null;
@@ -1391,6 +1418,13 @@ namespace MilkiDeliveryAccess.Installer
                 if (!verified && !AskYesNo(_ui.ConfirmUnverifiedDownload(safeAssetName), _ui.UnverifiedDownloadTitle, _txtLog))
                 {
                     finalStatus = _ui.InstallCanceled;
+                    return;
+                }
+
+                // The game may have been started during the download.
+                if (ModInstallerEngine.IsGameRunning(gameDir))
+                {
+                    finalStatus = _ui.T("installer.status.game_running");
                     return;
                 }
 
@@ -1411,7 +1445,7 @@ namespace MilkiDeliveryAccess.Installer
                 }
                 else
                 {
-                    finalStatus = _ui.T("installer.status.install_failed", installResult.ErrorMessage ?? _ui.T("installer.status.unknown_error"));
+                    finalStatus = _ui.T("installer.status.install_failed", InstallError(installResult));
                 }
             }
             catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested)
@@ -1466,6 +1500,9 @@ namespace MilkiDeliveryAccess.Installer
                 _ui.EditionCheckTitle,
                 returnTarget);
         }
+
+        private string InstallError(InstallOperationResult result) =>
+            result.NotAModPackage ? _ui.NotAModPackage : result.ErrorMessage ?? _ui.T("installer.status.unknown_error");
 
         private bool AskYesNo(string message, string title, Control returnTarget)
         {
@@ -1555,7 +1592,7 @@ namespace MilkiDeliveryAccess.Installer
                 }
                 else
                 {
-                    finalStatus = _ui.T("installer.status.install_failed", result.ErrorMessage ?? _ui.T("installer.status.unknown_error"));
+                    finalStatus = _ui.T("installer.status.install_failed", InstallError(result));
                 }
             }
             catch (Exception ex)

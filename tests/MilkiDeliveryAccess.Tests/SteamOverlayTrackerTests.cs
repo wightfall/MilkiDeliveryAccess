@@ -56,6 +56,39 @@ namespace MilkiDeliveryAccess.Tests
             Assert.False(tracker.IsOverlayOpen);
         }
 
+        [Theory]
+        [InlineData(0.26, false, true)]   // still held: key repeat
+        [InlineData(0.26, true, false)]   // let go and pressed again
+        [InlineData(0.10, false, false)]  // too early for a key repeat, so a quick Tab tap
+        public void IsHeldShiftTabRepeat_OnlyWhileTabWasNeverReleased(double seconds, bool released, bool expected)
+        {
+            Assert.Equal(expected, SteamOverlayTracker.IsHeldShiftTabRepeat(seconds, released));
+        }
+
+        [Fact]
+        public void ProcessLine_RendererLogOfThisGame_TracksOpenAndClose()
+        {
+            var tracker = new SteamOverlayTracker(34144);
+            tracker.ProcessLine("Fri Dec 25 01:15:02 2026 UTC - Log slot 0, pid 34144, parent pid 13524 steam.exe (no log)");
+            Assert.True(tracker.MatchedCurrentPid);
+
+            Assert.Equal(SteamOverlayTransition.None, tracker.ProcessLine("Fri Dec 25 01:15:49 2026 UTC - Detected hot-key via base input, now requesting overlay enable"));
+            Assert.Equal(SteamOverlayTransition.Opened, tracker.ProcessLine("Fri Dec 25 01:15:49 2026 UTC - Showing overlay and saving cursor show count: -1"));
+            Assert.Equal(SteamOverlayTransition.None, tracker.ProcessLine("Fri Dec 25 01:15:49 2026 UTC - ESC press detected, requesting overlay disable"));
+            Assert.Equal(SteamOverlayTransition.Closed, tracker.ProcessLine("Fri Dec 25 01:15:49 2026 UTC - Hiding overlay and restoring cursor show count: -1"));
+        }
+
+        [Theory]
+        [InlineData("Fri Dec 25 01:15:03 2026 UTC - Log slot 1, pid 19176, parent pid 34144 MilkiDelivery.exe (log slot 0)", true, 19176)]
+        [InlineData("?. ?.?. 25 01:15:08 2026 UTC - GameOverlay process connecting to: pid: 34144", false, 0)]
+        [InlineData("Fri Dec 25 01:15:02 2026 UTC - Process ID: 34144", false, 0)]
+        [InlineData("", false, 0)]
+        public void TryParseRendererPid_ReadsOnlyTheHeader(string line, bool expected, int expectedPid)
+        {
+            Assert.Equal(expected, SteamOverlayTracker.TryParseRendererPid(line, out int pid));
+            Assert.Equal(expectedPid, pid);
+        }
+
         [Fact]
         public void ProcessLine_AnotherPidConnectingWhileOpen_ClosesAndUnmatches()
         {

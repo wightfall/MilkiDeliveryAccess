@@ -75,6 +75,9 @@ namespace MilkiDeliveryAccess.Demo.Config
         private readonly ConfigFile _config;
         private bool _writePending;
 
+        /// <summary>Raised when changed settings could not be written, so they are lost when the game closes.</summary>
+        public event Action? WriteFailed;
+
         // Group 1 — General & Speech (21 entries)
         private readonly ConfigEntry<string> _language;
         private readonly ConfigEntry<bool> _showStartupDemoNotice;
@@ -367,6 +370,7 @@ namespace MilkiDeliveryAccess.Demo.Config
                 _writePending = true;
                 MilkiDeliveryAccessPlugin.Log?.LogWarning(
                     $"Could not write the settings file '{_config.ConfigFilePath}': {ex.Message} Settings apply to this session only.");
+                WriteFailed?.Invoke();
                 return false;
             }
         }

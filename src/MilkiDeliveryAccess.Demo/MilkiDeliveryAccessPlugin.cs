@@ -112,6 +112,7 @@ namespace MilkiDeliveryAccess.Demo
 
             // 1. Bind & load all 46 ModSettingsData entries from BepInEx config
             _configStore = new ModConfigStore(Config);
+            _configStore.WriteFailed += OnSettingsWriteFailed;
             Settings = _configStore.Load();
 
             string pluginDir = Path.GetDirectoryName(Info.Location) ?? AppDomain.CurrentDomain.BaseDirectory;
@@ -277,6 +278,28 @@ namespace MilkiDeliveryAccess.Demo
             FocusManager?.RestoreAfterOverlayClose(savedSelection, underlying, announce);
         }
 
+        private bool _settingsWriteFailureSpoken;
+        private bool _settingsWriteFailurePending;
+        private int _settingsWriteFailureFrame;
+
+        private void OnSettingsWriteFailed()
+        {
+            if (_settingsWriteFailureSpoken) return;
+            _settingsWriteFailurePending = true;
+            _settingsWriteFailureFrame = Time.frameCount;
+        }
+
+        /// <summary>
+        /// Speaks the notice a frame later, after the changed setting itself, which interrupts anything already queued.
+        /// </summary>
+        private void SpeakPendingSettingsWriteFailure()
+        {
+            if (!_settingsWriteFailurePending || !_announcedWelcome || Time.frameCount <= _settingsWriteFailureFrame) return;
+            _settingsWriteFailurePending = false;
+            _settingsWriteFailureSpoken = true;
+            Speech?.Enqueue(Loc.T("settings.not_saved"), SpeechPriority.Queued);
+        }
+
         private void OnSettingsChangedFromMenu(ModSettingsData settings, string? changedId, string? changedValue)
         {
             if (Speech != null)
@@ -356,6 +379,16 @@ namespace MilkiDeliveryAccess.Demo
             StartCoroutine(RefreshAfterSceneLoad());
         }
 
+        /// <summary>
+        /// Remembers the player's own choice in the game's settings, so the mod does not switch the option back on later.
+        /// </summary>
+        internal void RememberAutoClickChoice(bool enabled)
+        {
+            if (Settings.AutoEnableAutoClickAnimals == enabled) return;
+            Settings.AutoEnableAutoClickAnimals = enabled;
+            _configStore.Save(Settings);
+        }
+
         internal void EnsureWelcomeAnnounced()
         {
             if (_announcedWelcome || Speech == null || Loc == null)
@@ -413,6 +446,7 @@ namespace MilkiDeliveryAccess.Demo
         private void OnApplicationFocus(bool hasFocus)
         {
             _input?.OnFocusChanged(hasFocus);
+            _steamOverlay?.OnFocusChanged();
 
             if (!hasFocus)
             {
@@ -512,11 +546,30 @@ namespace MilkiDeliveryAccess.Demo
             Speech.EndEmissionHold(Loc?.CurrentLanguage);
         }
 
+        private Vector2 _lastPointerPosition;
+        private float _lastPointerMoveTime = -10f;
+
+        /// <summary>
+        /// True when the player is moving the mouse, as opposed to it resting wherever it was left.
+        /// </summary>
+        internal bool PointerMovedRecently()
+        {
+            Vector2 position = CursorManager.CursorPosition;
+            if (position != _lastPointerPosition)
+            {
+                _lastPointerPosition = position;
+                _lastPointerMoveTime = Time.unscaledTime;
+            }
+            return Time.unscaledTime - _lastPointerMoveTime < 1f;
+        }
+
         private void LateUpdate()
         {
             try
             {
+                PointerMovedRecently();
                 UpdateShiftTabSpeechHold();
+                SpeakPendingSettingsWriteFailure();
 
                 // If queued speech is about to flush on a fallback engine (e.g. OneCore at startup),
                 // upgrade to UIA/screen reader BEFORE flushing so the utterance is never cut off mid-speech.
@@ -588,6 +641,7 @@ namespace MilkiDeliveryAccess.Demo
             {
                 ReleaseShiftTabSpeechHold(notifyNoOverlayIfPreHold: false);
                 _input.OnFocusChanged(true);
+                _input.OnOverlayClosed();
                 Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
                 if (EventSystem.current != null)
                 {
@@ -686,7 +740,7 @@ namespace MilkiDeliveryAccess.Demo
                 lowLevelForwardTab,
                 Settings.FirstLetterNavigation);
 
-            if (_input.CloseOverlayF8)
+            if (_input.UnityReceivedF8)
             {
                 _steamOverlay.NotifyUnityObservedF8();
             }
@@ -1240,7 +1294,7 @@ namespace MilkiDeliveryAccess.Demo
         {
             try
             {
-                var inputsMgr = GameReflection.GetMultiSceneSingleton<InputsManager>();
+                var inputsMgr = GameReflection.GetSingleton<InputsManager>();
                 if (inputsMgr != null)
                 {
                     var playerInput = GameReflection.GetField<UnityEngine.InputSystem.PlayerInput>(GameReflection.Inputs_PlayerInput, inputsMgr);

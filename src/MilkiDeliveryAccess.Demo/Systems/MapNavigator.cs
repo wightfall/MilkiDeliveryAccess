@@ -354,7 +354,14 @@ namespace MilkiDeliveryAccess.Demo.Systems
             else
             {
                 parts.Add(locName);
-                parts.Add(_loc.T("mod.ui.map_not_connected"));
+                parts.Add(DescribeRoute(curLoc, locationId) ?? _loc.T("mod.ui.map_not_connected"));
+            }
+
+            // The map shows where each place lies. This also tells several "Undiscovered" places apart.
+            if (!isHere && curLoc != ELocationId.None)
+            {
+                string? direction = DescribeMapDirection(curLoc, locationId);
+                if (direction != null) parts[0] = $"{parts[0]}, {direction}";
             }
 
             // Character & trust (null-guarded & avoids Unity Debug.LogError on Biome 2 placeholder charId 4/5/6)
@@ -575,6 +582,72 @@ namespace MilkiDeliveryAccess.Demo.Systems
             {
                 return null;
             }
+        }
+
+        /// <summary>
+        /// Says how many trips away a place is and where to go first, using only roads the map shows as open.
+        /// Returns null when no such way is known.
+        /// </summary>
+        private string? DescribeRoute(ELocationId from, ELocationId to)
+        {
+            if (from == ELocationId.None) return null;
+            var map = GameReflection.GetField<Map>(GameReflection.MapUI_Map, UIManager.Map);
+            var paths = map != null ? GameReflection.GetField<MapPath[]>(GameReflection.Map_Paths, map) : null;
+            if (paths == null) return null;
+
+            var rideable = new List<KeyValuePair<int, int>>();
+            var open = new List<KeyValuePair<int, int>>();
+            for (int i = 0; i < paths.Length; i++)
+            {
+                var path = paths[i];
+                if (path == null || path.PathDataObject == null) continue;
+                ELocationId a = path.LocationId1;
+                ELocationId b = path.LocationId2;
+                if (!IsRevealed(a) || !IsRevealed(b) || ProgressData.IsPathBlocked(a, b)) continue;
+
+                var road = new KeyValuePair<int, int>((int)a, (int)b);
+                open.Add(road);
+                if (TripParams.GetRoadTypeInfo(path.PathDataObject.RoadType).IsRequirementsMet()) rideable.Add(road);
+            }
+
+            var route = MapRouteFinder.FindRoute((int)from, (int)to, rideable);
+            bool needsTires = route.Count == 0;
+            if (needsTires) route = MapRouteFinder.FindRoute((int)from, (int)to, open);
+            if (route.Count < 2) return null;
+
+            var first = (ELocationId)route[0];
+            string firstName = ResolveLocationDisplayName(Database.World.GetLocationData(first), first, _loc);
+            string? direction = DescribeMapDirection(from, first);
+            if (direction != null) firstName = $"{firstName}, {direction}";
+            string text = _loc.T("mod.map.route", route.Count, firstName);
+            return needsTires ? _loc.JoinSentences(text, _loc.T("mod.map.route_needs_tires")) : text;
+        }
+
+        private static bool IsRevealed(ELocationId id)
+        {
+            var data = Database.World.GetLocationData(id);
+            return data != null && data.IsRevealed;
+        }
+
+        private string? DescribeMapDirection(ELocationId from, ELocationId to)
+        {
+            var map = GameReflection.GetField<Map>(GameReflection.MapUI_Map, UIManager.Map);
+            var all = map != null ? GameReflection.GetField<MapPoint[]>(GameReflection.Map_Points, map) : null;
+            if (all == null) return null;
+
+            MapPoint? a = null;
+            MapPoint? b = null;
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (all[i] == null) continue;
+                if (all[i].LocationId == from) a = all[i];
+                else if (all[i].LocationId == to) b = all[i];
+            }
+            if (a == null || b == null) return null;
+
+            Vector3 delta = b.transform.localPosition - a.transform.localPosition;
+            string? point = MapRouteFinder.CompassPoint(delta.x, delta.y);
+            return point != null ? _loc.T("mod.map.dir." + point) : null;
         }
 
         private static bool HasRawPath(ELocationId a, ELocationId b)

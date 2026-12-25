@@ -40,6 +40,7 @@ namespace MilkiDeliveryAccess.Demo.Input
         private const int VkControl = 0x11;
         private const int VkMenu = 0x12;
         private const int VkEscape = 0x1B;
+        private const int VkF8 = 0x77;
 
         private static readonly bool IsWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
@@ -52,6 +53,17 @@ namespace MilkiDeliveryAccess.Demo.Input
         private float _rStickNavTimerY;
         private int _lastRStickX;
         private int _lastRStickY;
+
+        private readonly HeldKeyLatch _f8Latch = new HeldKeyLatch();
+        private float _ignoreF8Seconds;
+
+        /// <summary>True when Unity saw an F8 press this frame, also one that <see cref="CloseOverlayF8"/> leaves out.</summary>
+        public bool UnityReceivedF8 { get; private set; }
+
+        /// <summary>
+        /// Call when Steam Overlay closed: if F8 closed it and is still held, its key repeats must not count as new presses.
+        /// </summary>
+        public void OnOverlayClosed() => _ignoreF8Seconds = 0.6f;
 
         private readonly Queue<Action<ModInput>> _syntheticQueue = new Queue<Action<ModInput>>();
         private readonly object _textLock = new object();
@@ -1016,7 +1028,10 @@ namespace MilkiDeliveryAccess.Demo.Input
             ReconnectF5 = !ctrl && WasPressed(kb, Key.F5, KeyCode.F5);
             ModSettingsF6 = (!ctrl && WasPressed(kb, Key.F6, KeyCode.F6)) || gpModSettings;
             WorldScannerF7 = !ctrl && WasPressed(kb, Key.F7, KeyCode.F7);
-            CloseOverlayF8 = !ctrl && !shift && WasPressed(kb, Key.F8, KeyCode.F8);
+            bool osF8Known = TryIsOsKeyDown(VkF8, out bool osF8Down);
+            UnityReceivedF8 = WasPressed(kb, Key.F8, KeyCode.F8);
+            if (_ignoreF8Seconds > 0f) _ignoreF8Seconds -= dt;
+            CloseOverlayF8 = _f8Latch.Accept(!ctrl && !shift && UnityReceivedF8, osF8Known, osF8Down, ignore: _ignoreF8Seconds > 0f);
             bool f9 = WasPressed(kb, Key.F9, KeyCode.F9);
             ShiftF9 = f9 && shift && !ctrl;
             DebugF9 = f9 && !shift && !ctrl;

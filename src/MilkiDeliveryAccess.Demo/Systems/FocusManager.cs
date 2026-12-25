@@ -36,6 +36,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private readonly Dictionary<int, string> _labelOverrides = new Dictionary<int, string>();
         private readonly FirstLetterNavigator _firstLetter = new FirstLetterNavigator();
         private readonly LineReaderModel _dialogueLines = new LineReaderModel();
+        private Func<List<string>>? _buildDialogueLines;
         private readonly PopupLineAndButtonNavigator _letterNav = new PopupLineAndButtonNavigator();
         private readonly PopupLineAndButtonNavigator _interactionNav = new PopupLineAndButtonNavigator();
         private readonly PopupLineAndButtonNavigator _deliveryNav = new PopupLineAndButtonNavigator();
@@ -85,10 +86,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _letterNav.Clear();
         }
 
-        public void SetDialogueLines(IEnumerable<string> lines)
+        public void SetDialogueLines(Func<List<string>> buildLines)
         {
+            _buildDialogueLines = buildLines;
             SyncLineReader(_dialogueLines);
-            _dialogueLines.SetLines(lines, _loc.CurrentLanguage);
+            _dialogueLines.SetLines(buildLines(), _loc.CurrentLanguage);
             _dialogueLineNavStarted = false;
         }
 
@@ -184,6 +186,20 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _interactionConfigured = false;
             _deliveryConfigured = false;
             _nightConfigured = false;
+
+            if (_dialogueLines.HasLines && _buildDialogueLines != null)
+            {
+                SetDialogueLines(_buildDialogueLines);
+            }
+
+            // Letters are set up once per panel. The buttons follow the language by themselves; the text does not.
+            if (_letterNav.HasContent && _lastAnnouncedLetterPanel != null && _lastAnnouncedLetterPanel.activeInHierarchy)
+            {
+                CollectLetterText(_lastAnnouncedLetterPanel, out var lines, out _);
+                int focusedButton = _letterNav.FocusedButtonIndex;
+                var buttons = GetDemoLetterButtons(_lastAnnouncedLetterPanel);
+                ConfigureLetterNav(lines, buttons, focusedButton >= 0 ? focusedButton : 0);
+            }
         }
 
         public void OnSceneReset()
@@ -1108,6 +1124,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         _audio.RunWithCueFallback(() => panel.OnToggleAutoClickAnimals(next), ModAudioCue.UiActivate);
                         var tgl = GameReflection.GetField<Toggle>(GameReflection.SettingsPanel_ToggleAutoClick, panel);
                         tgl?.SetIsOnWithoutNotify(next);
+                        MilkiDeliveryAccessPlugin.Instance?.RememberAutoClickChoice(next);
                         AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                     }
                     break;
@@ -1568,26 +1585,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return;
             }
 
-            var paragraphs = new List<string>();
-            var readerSourceLines = new List<string>();
-            var tmps = activePanel.GetComponentsInChildren<TMP_Text>(includeInactive: false);
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            for (int i = 0; i < tmps.Length; i++)
-            {
-                if (tmps[i].GetComponentInParent<Button>() != null) continue;
-                string rawCollapsed = TextSanitizer.Sanitize(tmps[i].text, collapseNewlines: true);
-                if (!string.IsNullOrEmpty(rawCollapsed) && rawCollapsed != "n" && seen.Add(rawCollapsed))
-                {
-                    // Translate with newlines preserved so game_th.txt matches exact multi-line keys AND line reader gets clean lines!
-                    string translated = _loc.TranslateGameText(tmps[i].text);
-                    if (!string.IsNullOrWhiteSpace(translated))
-                    {
-                        readerSourceLines.Add(translated);
-                        paragraphs.Add(TextSanitizer.Sanitize(translated, collapseNewlines: true));
-                    }
-                }
-            }
-
+            CollectLetterText(activePanel, out var readerSourceLines, out var paragraphs);
             var buttons = GetDemoLetterButtons(activePanel);
 
             // Never lock _lastAnnouncedLetterPanel while child content is still inactive (e.g. Panel - Ending's
@@ -1598,16 +1596,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
 
             _lastAnnouncedLetterPanel = activePanel;
-            var buttonItems = BuildPopupButtonItems(buttons, fallbackLabel: _loc.T("installer.btn.close"));
-            SyncPopupNavigator(_letterNav);
-            _letterNav.Configure(
-                readerSourceLines,
-                buttonItems,
-                _loc.CurrentLanguage,
-                initialButtonIndex: 0,
-                splitInlineBullets: true,
-                splitSingleLineSentences: true);
-            SyncEventSystemFromNavigator(_letterNav, buttons);
+            ConfigureLetterNav(readerSourceLines, buttons, initialButtonIndex: 0);
 
             string announcement = _loc.JoinSentences(paragraphs.ToArray());
             _speech.Enqueue(announcement, useQueuedPriority ? SpeechPriority.Queued : SpeechPriority.Interrupt);
@@ -1629,6 +1618,43 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 }
             }
             MilkiDeliveryAccessPlugin.LogDebug($"DemoLetter announced ('{activePanel.name}', lines={_letterNav.TextLineCount}, buttons={_letterNav.ButtonCount}): {announcement}");
+        }
+
+        private void CollectLetterText(GameObject activePanel, out List<string> readerSourceLines, out List<string> paragraphs)
+        {
+            paragraphs = new List<string>();
+            readerSourceLines = new List<string>();
+            var tmps = activePanel.GetComponentsInChildren<TMP_Text>(includeInactive: false);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < tmps.Length; i++)
+            {
+                if (tmps[i].GetComponentInParent<Button>() != null) continue;
+                string rawCollapsed = TextSanitizer.Sanitize(tmps[i].text, collapseNewlines: true);
+                if (!string.IsNullOrEmpty(rawCollapsed) && rawCollapsed != "n" && seen.Add(rawCollapsed))
+                {
+                    // Translate with newlines preserved so game_th.txt matches exact multi-line keys AND line reader gets clean lines!
+                    string translated = _loc.TranslateGameText(tmps[i].text);
+                    if (!string.IsNullOrWhiteSpace(translated))
+                    {
+                        readerSourceLines.Add(translated);
+                        paragraphs.Add(TextSanitizer.Sanitize(translated, collapseNewlines: true));
+                    }
+                }
+            }
+        }
+
+        private void ConfigureLetterNav(List<string> lines, List<Button> buttons, int initialButtonIndex)
+        {
+            var buttonItems = BuildPopupButtonItems(buttons, fallbackLabel: _loc.T("installer.btn.close"));
+            SyncPopupNavigator(_letterNav);
+            _letterNav.Configure(
+                lines,
+                buttonItems,
+                _loc.CurrentLanguage,
+                initialButtonIndex: initialButtonIndex,
+                splitInlineBullets: true,
+                splitSingleLineSentences: true);
+            SyncEventSystemFromNavigator(_letterNav, buttons);
         }
 
         private List<Button> GetDemoLetterButtons(GameObject activePanel)

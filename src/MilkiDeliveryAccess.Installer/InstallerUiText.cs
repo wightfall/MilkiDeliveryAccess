@@ -135,6 +135,9 @@ namespace MilkiDeliveryAccess.Installer
             assetName);
 
         public string InstallCanceled => Bi("Installation canceled. Nothing was changed.", "ยกเลิกการติดตั้งแล้ว ไม่มีการเปลี่ยนแปลงใดๆ");
+        public string NotAModPackage => Bi(
+            "This zip is not a Milki Delivery Access package, so nothing was changed. Choose the file whose name starts with MilkiDeliveryAccess-Demo.",
+            "ไฟล์ซิปนี้ไม่ใช่ชุดติดตั้ง Milki Delivery Access จึงไม่มีการเปลี่ยนแปลงใดๆ กรุณาเลือกไฟล์ที่ชื่อขึ้นต้นด้วย MilkiDeliveryAccess-Demo");
         public string DownloadStalled => Bi(
             "The download stopped responding. Check your internet connection and try again.",
             "การดาวน์โหลดหยุดตอบสนอง กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง");

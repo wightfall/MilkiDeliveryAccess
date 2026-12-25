@@ -51,6 +51,9 @@ namespace MilkiDeliveryAccess.Core.Updating
         /// <summary>Other mods that made an uninstall keep the BepInEx loader. Empty when the loader was not kept for them.</summary>
         public IReadOnlyList<string> LoaderKeptForMods { get; }
 
+        /// <summary>True when an install was refused, before any change, because the zip does not hold this mod.</summary>
+        public bool NotAModPackage { get; private set; }
+
         private InstallOperationResult(
             bool success,
             string? installedVersion,
@@ -76,6 +79,9 @@ namespace MilkiDeliveryAccess.Core.Updating
 
         public static InstallOperationResult Fail(string error) =>
             new InstallOperationResult(false, null, 0, 0, error);
+
+        public static InstallOperationResult FailNotAModPackage(string error) =>
+            new InstallOperationResult(false, null, 0, 0, error) { NotAModPackage = true };
     }
 
     /// <summary>
@@ -85,6 +91,7 @@ namespace MilkiDeliveryAccess.Core.Updating
     public static class ModInstallerEngine
     {
         private const string PluginFolderName = "MilkiDeliveryAccess";
+        private const string CoreDllName = "MilkiDeliveryAccess.Core.dll";
         public const string PluginRelativeFolder = @"BepInEx\plugins\MilkiDeliveryAccess";
         public const string ManifestRelativePath = @"BepInEx\plugins\MilkiDeliveryAccess\install-manifest.json";
 
@@ -315,7 +322,7 @@ namespace MilkiDeliveryAccess.Core.Updating
         {
             try
             {
-                string dll = Path.Combine(gameDir, "BepInEx", "plugins", PluginFolderName, "MilkiDeliveryAccess.Core.dll");
+                string dll = Path.Combine(gameDir, "BepInEx", "plugins", PluginFolderName, CoreDllName);
                 if (!File.Exists(dll)) return null;
 
                 FileVersionInfo info = FileVersionInfo.GetVersionInfo(dll);
@@ -412,6 +419,24 @@ namespace MilkiDeliveryAccess.Core.Updating
 
                         string canonicalRelative = destinationPath.Substring(normalizedRoot.Length);
                         validatedEntries.Add((entry, canonicalRelative, destinationPath));
+                    }
+
+                    // Any other zip (such as GitHub's "Source code") would leave its files in the game folder, and the
+                    // clean-up below would then delete the installed mod.
+                    if (!validatedEntries.Exists(e => IsModDll(e.CanonicalRelative)))
+                    {
+                        return InstallOperationResult.FailNotAModPackage($"Not a Milki Delivery Access package: {Path.GetFileName(zipPath)}");
+                    }
+
+                    // ReadInstalledVersion reads the Core DLL, so it goes last: an install that stops partway must not
+                    // show up as the new version.
+                    int coreIndex = validatedEntries.FindIndex(e =>
+                        string.Equals(e.CanonicalRelative, PluginRelativeFolder + @"\" + CoreDllName, StringComparison.OrdinalIgnoreCase));
+                    if (coreIndex >= 0)
+                    {
+                        var coreEntry = validatedEntries[coreIndex];
+                        validatedEntries.RemoveAt(coreIndex);
+                        validatedEntries.Add(coreEntry);
                     }
 
                     // Pass 2: extract validated entries.
@@ -555,14 +580,23 @@ namespace MilkiDeliveryAccess.Core.Updating
 
                 // Remove plugin directory (and manifest) cleanly
                 string pluginDir = Path.Combine(gameDir, PluginRelativeFolder);
+                bool keptPlayerLocales = false;
                 if (Directory.Exists(pluginDir))
                 {
                     foreach (string f in Directory.GetFiles(pluginDir, "*", SearchOption.AllDirectories))
                     {
+                        if (!removeUserConfig && IsPlayerLocaleFile(pluginDir, f))
+                        {
+                            keptPlayerLocales = true;
+                            continue;
+                        }
                         File.Delete(f);
                         removed++;
                     }
-                    Directory.Delete(pluginDir, recursive: true);
+                    if (!keptPlayerLocales)
+                    {
+                        Directory.Delete(pluginDir, recursive: true);
+                    }
                 }
 
                 if (removeBepInEx)
@@ -591,6 +625,7 @@ namespace MilkiDeliveryAccess.Core.Updating
                             // Preserve BepInEx\config while removing core/plugins/cache/patchers/LogOutput.log
                             foreach (string sub in new[] { "core", "plugins", "cache", "patchers" })
                             {
+                                if (sub == "plugins" && keptPlayerLocales) continue;
                                 string subPath = Path.Combine(bepDir, sub);
                                 if (Directory.Exists(subPath))
                                 {
@@ -667,6 +702,34 @@ namespace MilkiDeliveryAccess.Core.Updating
             string norm = relativePath.Replace('/', '\\').TrimStart('\\');
             return norm.Equals(PluginRelativeFolder, StringComparison.OrdinalIgnoreCase) ||
                    norm.StartsWith(PluginRelativeFolder + @"\", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsModDll(string relativePath)
+        {
+            string norm = relativePath.Replace('/', '\\').TrimStart('\\');
+            string prefix = PluginRelativeFolder + @"\";
+            if (!norm.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+
+            string name = norm.Substring(prefix.Length);
+            return string.Equals(name, "MilkiDeliveryAccess.Demo.dll", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(name, "MilkiDeliveryAccess.Full.dll", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>True for a language file that the player added to the mod's <c>locales</c> folder.</summary>
+        private static bool IsPlayerLocaleFile(string pluginDir, string file)
+        {
+            string localesDir = Path.Combine(pluginDir, "locales");
+            if (!string.Equals(Path.GetDirectoryName(file), localesDir, StringComparison.OrdinalIgnoreCase)) return false;
+
+            string name = Path.GetFileNameWithoutExtension(file);
+            foreach (string shipped in new[] { "mod_en", "mod_th", "game_th" })
+            {
+                if (string.Equals(name, shipped, StringComparison.OrdinalIgnoreCase)) return false;
+            }
+
+            string ext = Path.GetExtension(file);
+            return (name.StartsWith("mod_", StringComparison.OrdinalIgnoreCase) || name.StartsWith("game_", StringComparison.OrdinalIgnoreCase)) &&
+                   (string.Equals(ext, ".txt", StringComparison.OrdinalIgnoreCase) || string.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase));
         }
 
         private static int CountFilesSafe(string directory)
