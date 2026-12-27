@@ -96,7 +96,7 @@ namespace MilkiDeliveryAccess.Installer
 
                 // Let dedicated screen readers (NVDA/JAWS/Narrator) announce the dialog title & focused textbox
                 // natively via UIA without cancelSpeech() cutting them off; speak non-interrupting only for TTS fallback.
-                if (!speech.IsScreenReaderBackend)
+                if (!speech.IsScreenReaderRunning)
                 {
                     speech.Output(ui.NormalizeForSpeech(ui.Bi(
                         "Installer help opened. Use Up and Down arrows to read shortcuts, or press Escape to close.",

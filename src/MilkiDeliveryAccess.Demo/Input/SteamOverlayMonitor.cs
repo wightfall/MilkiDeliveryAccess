@@ -56,6 +56,8 @@ namespace MilkiDeliveryAccess.Demo.Input
         private const float LogPollIntervalSeconds = 0.02f;
         private const double FastLogPollWindowSeconds = 0.5;
         private const int InitialLogTailBytes = 65536;
+        private const float RendererLogSearchSeconds = 3f;
+        private const int RendererLogSearches = 10;
         private const float SwallowedF8DetectSeconds = 0.16f;
         private const double ManualCloseCooldownSeconds = 0.35;
         private const double AutoDismissCooldownSeconds = 0.02;
@@ -172,7 +174,9 @@ namespace MilkiDeliveryAccess.Demo.Input
         private readonly int _currentProcessId;
         private readonly DateTime _gameStartedUtc = DateTime.MinValue.AddDays(1);
         private float _overlayProcessTimer;
-        private bool _overlayProcessSeen;
+        private readonly OverlayProcessWatch _overlayProcess = new OverlayProcessWatch();
+        private int _overlayProcessChecking;
+        private int _overlayProcessResult; // Written by the checking thread: 0 = nothing new, 1 = running, 2 = not running.
         private readonly SteamOverlayTracker _tracker;
         private readonly Action<string>? _log;
         private readonly Action<string>? _logDebug;
@@ -193,6 +197,8 @@ namespace MilkiDeliveryAccess.Demo.Input
         private long _gameWindowHwndRaw;
         private string? _overlayLogPath;
         private bool _readWholeLog;
+        private float _rendererLogSearchTimer;
+        private int _rendererLogSearchesLeft = RendererLogSearches;
         private bool _logInitialized;
         private long _lastLogOffset;
         private float _moduleCheckTimer;
@@ -399,6 +405,8 @@ namespace MilkiDeliveryAccess.Demo.Input
                 }
                 else
                 {
+                    LookForRendererLogAgain(dt);
+
                     bool fastPoll = _autoDismissInProgress || _sendingAutoDismissClose;
                     if (!fastPoll && enableShiftTabNavigation)
                     {
@@ -426,7 +434,8 @@ namespace MilkiDeliveryAccess.Demo.Input
                     if (!_isOverlayOpen)
                     {
                         _overlayProcessTimer = 0f;
-                        _overlayProcessSeen = false;
+                        _overlayProcess.Reset();
+                        Volatile.Write(ref _overlayProcessResult, 0);
                     }
                     else if (_readWholeLog && !rawOpened && IsOverlayProcessGone(dt))
                     {
@@ -1187,8 +1196,9 @@ namespace MilkiDeliveryAccess.Demo.Input
         }
 
         /// <summary>
-        /// The game's own overlay log may not say so when Steam's overlay process ends while the overlay is open. The mod
-        /// would then ignore its keys for good, so look every few seconds whether that process still runs.
+        /// When Steam's overlay process ends while the overlay is open, Steam gives the keys back to the game by itself after
+        /// about five seconds and writes that to its log. This is for the case that it never does: the mod would then ignore
+        /// its keys for good.
         /// </summary>
         private bool IsOverlayProcessGone(float dt)
         {
@@ -1196,25 +1206,40 @@ namespace MilkiDeliveryAccess.Demo.Input
             if (_overlayProcessTimer < OverlayProcessCheckSeconds) return false;
             _overlayProcessTimer = 0f;
 
-            try
+            int result = Interlocked.Exchange(ref _overlayProcessResult, 0);
+            if (result != 0 && _overlayProcess.Report(isRunning: result == 1)) return true;
+
+            // Looking through all processes takes about 40 ms, so the game does not wait for it.
+            if (Interlocked.Exchange(ref _overlayProcessChecking, 1) == 0)
             {
-                foreach (string name in new[] { "gameoverlayui64", "gameoverlayui" })
+                ThreadPool.QueueUserWorkItem(_ =>
                 {
-                    Process[] found = Process.GetProcessesByName(name);
-                    foreach (Process process in found) process.Dispose();
-                    if (found.Length > 0)
+                    try
                     {
-                        _overlayProcessSeen = true;
-                        return false;
+                        Volatile.Write(ref _overlayProcessResult, IsOverlayProcessRunning() ? 1 : 2);
                     }
-                }
-                return _overlayProcessSeen;
+                    catch (Exception)
+                    {
+                        // Unknown, so nothing is reported.
+                    }
+                    finally
+                    {
+                        Volatile.Write(ref _overlayProcessChecking, 0);
+                    }
+                });
             }
-            catch (Exception ex)
+            return false;
+        }
+
+        private static bool IsOverlayProcessRunning()
+        {
+            foreach (string name in new[] { "gameoverlayui64", "gameoverlayui" })
             {
-                _logDebug?.Invoke($"SteamOverlayMonitor: cannot look for the overlay process: {ex.Message}");
-                return false;
+                Process[] found = Process.GetProcessesByName(name);
+                foreach (Process process in found) process.Dispose();
+                if (found.Length > 0) return true;
             }
+            return false;
         }
 
         /// <summary>
@@ -1262,6 +1287,33 @@ namespace MilkiDeliveryAccess.Demo.Input
                 _logDebug?.Invoke($"SteamOverlayMonitor: renderer log not usable: {ex.Message}");
             }
             return null;
+        }
+
+        /// <summary>
+        /// Another program can have this game's log open just when the game starts. Quick presses after Shift+Tab are
+        /// less reliable with the shared log, so the mod does not stay with it for the whole game.
+        /// </summary>
+        private void LookForRendererLogAgain(float dt)
+        {
+            if (_readWholeLog || _rendererLogSearchesLeft <= 0 || string.IsNullOrEmpty(_overlayLogPath)
+                || _isOverlayOpen || _autoDismissInProgress || _sendingAutoDismissClose)
+            {
+                return;
+            }
+
+            _rendererLogSearchTimer += dt;
+            if (_rendererLogSearchTimer < RendererLogSearchSeconds) return;
+            _rendererLogSearchTimer = 0f;
+            _rendererLogSearchesLeft--;
+
+            string? rendererLog = FindRendererLog(Path.GetDirectoryName(_overlayLogPath!)!);
+            if (rendererLog == null) return;
+
+            _overlayLogPath = rendererLog;
+            _readWholeLog = true;
+            _logInitialized = false;
+            _tracker.Reset(preserveMatchedPid: false);
+            _log?.Invoke($"SteamOverlayMonitor: the log of this game can be read now ('{rendererLog}').");
         }
 
         private void TryDetectSteamOverlay()

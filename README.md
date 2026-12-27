@@ -23,7 +23,7 @@ Powered by **[PRISM v0.18.4](https://github.com/ethindp/prism)** (`prism.dll` x6
 
 - **NVDA** (speech + braille via local RPC)
 - **JAWS** (speech + braille via COM)
-- **Windows Narrator** (explicitly detected and connected via Prism's **UIA** backend once the game window is shown)
+- **Windows Narrator:** the mod does not speak through Narrator, it uses the Windows voice (OneCore) next to it
 - **ZoomText**, **Sense Reader**, **ZDSR**, **PC-Talker**, **Boy PC Reader**, **System Access**, **Window-Eyes**
 - **Automatic Fallback Speech Engines:** **Windows OneCore** and **Microsoft SAPI 5** when no dedicated screen reader is running
 - **Thread-Safe Speech Queue & Smart Backend Probing:** Coalesces same-frame queued announcements using language-aware sentence joining so startup/transition/popup speech (such as the Demo welcome notice) is never cut off, and never calls `prism_backend_stop` on scene loads when a dedicated screen reader is already active.
@@ -293,7 +293,7 @@ Starting in **`v1.1.0`**, all canonical localization files use a clean, human-ed
 | `buffer_clear` | *(none)* | Clear all Gameplay Message Buffer categories and reset cursors |
 | `open_letter` | `<first\|back\|letter\|ending\|ending_live>` | Open a Demo letter popup (`letter` requires `Game - Main` scene!). `ending` skips the opening animation; `ending_live` plays it as in the game, so the letter appears after about 9 seconds |
 | `open_savereset` | *(none)* | Open Settings and trigger the 2-step Reset Save confirmation modal |
-| `open_menu` | `<main\|settings\|credits\|inventory\|map\|map_signpost\|quests\|pause\|pause_settings\|upgrades\|shop\|farmcow\|delivery\|night\|interaction\|dialogue\|dialogue_multi\|dialogue_chain>` | Open the specified menu, panel, or popup directly |
+| `open_menu` | `<main\|settings\|credits\|inventory\|map\|map_signpost\|quests\|pause\|pause_settings\|upgrades\|shop\|farmcow\|delivery\|night\|interaction\|dialogue\|dialogue_multi\|dialogue_chain>` | Open the specified menu, panel, or popup directly (`farmcow` works only until Milki has been fed that day, as in the game) |
 | `close_menus` | *(none)* | Close active menus/overlays safely |
 | `spawn_road_animal` | *(none)* | Spawn a random passing road animal while traveling |
 | `spawn_road_event` | *(none)* | Spawn a random road interactable event while on a road path |

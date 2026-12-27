@@ -658,14 +658,14 @@ namespace MilkiDeliveryAccess.Installer
         private void OnMainFormShown(object? sender, EventArgs e)
         {
             SyncSpeechLanguage();
-            // Re-probe Prism once the top-level window is visible so Windows Narrator (UIA) attaches cleanly
+            // Re-probe Prism once the top-level window is visible, because UIA needs it,
             // without interrupting an already-active dedicated screen reader backend.
             _speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
 
             // Do NOT fire interrupt: true speech on Shown when a dedicated screen reader is active;
             // NVDA/JAWS/Narrator natively read the window title and initial focused Game Folder textbox.
             // Speak non-interrupting status only for TTS fallback (OneCore / SAPI) users.
-            if (!_speech.IsScreenReaderBackend && !string.IsNullOrWhiteSpace(_initialStatusSummary))
+            if (!_speech.IsScreenReaderRunning && !string.IsNullOrWhiteSpace(_initialStatusSummary))
             {
                 string spoken = _ui.JoinSentences(_ui.WindowTitle, _initialStatusSummary);
                 _speech.Output(spoken, interrupt: false);
@@ -783,7 +783,7 @@ namespace MilkiDeliveryAccess.Installer
                         movedFocus = ActiveControl == _txtWhatsNew || _txtWhatsNew.Focused;
                     }
 
-                    bool speakNotice = shouldFocusWhatsNew && (!movedFocus || !_speech.IsScreenReaderBackend);
+                    bool speakNotice = shouldFocusWhatsNew && (!movedFocus || !_speech.IsScreenReaderRunning);
                     SetStatus(statusMsg, speak: speakNotice, interrupt: false);
                 }
             }

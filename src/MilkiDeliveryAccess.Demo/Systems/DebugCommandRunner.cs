@@ -638,6 +638,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     UIManager.OpenShop();
                     return "ok: opened Shop";
                 case "farmcow":
+                    if (PlayerData.CowWasFedToday) return "error: Milki was fed today; the game opens the cow nook again tomorrow";
                     UIManager.OpenFarmCow();
                     return "ok: opened FarmCow";
                 case "delivery":

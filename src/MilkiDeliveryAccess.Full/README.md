@@ -5,7 +5,7 @@ This directory reserves the edition project for the full Steam release of ***Mil
 ## Shared Core Architecture
 
 All engine-agnostic accessibility systems live in [`src/MilkiDeliveryAccess.Core`](../MilkiDeliveryAccess.Core/):
-- **Prism v0.18.4 Native Interop & Thread-Safe Speech Queue** (`prism.dll` P/Invoke wrapper, `SpeechQueue` with `Queued` / `Interrupt` / `High` priorities, burst coalescing, Narrator UIA probing, non-interrupting `RefreshBackend(onlyIfUnavailableOrFallback: true)`, backend recovery)
+- **Prism v0.18.4 Native Interop & Thread-Safe Speech Queue** (`prism.dll` P/Invoke wrapper, `SpeechQueue` with `Queued` / `Interrupt` / `High` priorities, burst coalescing, UIA probing, non-interrupting `RefreshBackend(onlyIfUnavailableOrFallback: true)`, backend recovery)
 - **Localization Engine** (English + Thai + extensible canonical plain-text `.txt` format via `LocaleTextFormat` with read-only legacy `.json` fallback, missing-key fallback, token formatting, dynamic game text pattern matching)
 - **Rich-Text Cleaner & Language-Aware Punctuation** (`TextSanitizer` — TMP/uGUI tag stripping, `UsesAsciiPeriod`, `NormalizeForSpeech`, `JoinSentences` with zero accidental `..` in English and space-joined Thai output)
 - **Help, Key-Binding & Sound-Cue Browser Logic** (`ScreenId`, `HelpRegistry`, `ReferenceBrowserModel` with Group-Heading tree navigation, `WrapNavigation`, and silent cue preview toggle)

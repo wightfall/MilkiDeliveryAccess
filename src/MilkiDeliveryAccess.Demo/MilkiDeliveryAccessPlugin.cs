@@ -459,7 +459,7 @@ namespace MilkiDeliveryAccess.Demo
             _appliedAutoClickPref = false;
             _lastScreen = ScreenId.Unknown;
 
-            // Probe for a dedicated screen reader (e.g. Windows Narrator UIA) as early as possible
+            // Probe for a dedicated screen reader as early as possible
             // before scene Start() / TEMP_LettersManager speaks on a fallback engine.
             Speech?.RefreshBackend(onlyIfUnavailableOrFallback: true);
 
@@ -484,7 +484,7 @@ namespace MilkiDeliveryAccess.Demo
             }
 
             _announcedWelcome = true;
-            // Upgrade fallback engine before queuing welcome so NVDA/Narrator speaks mod.loaded FIRST,
+            // Upgrade fallback engine before queuing welcome so the screen reader speaks mod.loaded FIRST,
             // ahead of either the Demo welcome notice (when enabled) or Main Menu (when Demo notice is disabled).
             Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
             Speech.Enqueue(Loc.T("mod.loaded"), SpeechPriority.Queued);
@@ -501,11 +501,11 @@ namespace MilkiDeliveryAccess.Demo
 
         private IEnumerator RefreshAfterSceneLoad()
         {
-            // Wait two frames so the Unity window & scene managers are live (enables Windows Narrator UIA)
+            // Wait two frames so the Unity window & scene managers are live (UIA needs the window)
             yield return null;
             yield return null;
 
-            // CRITICAL FIX: Never stop/recreate an already-working dedicated screen reader (like NVDA/JAWS/Narrator)!
+            // CRITICAL FIX: Never stop/recreate an already-working dedicated screen reader (like NVDA/JAWS)!
             // Only probe if backend is unavailable or on a fallback engine (OneCore/SAPI).
             Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
 

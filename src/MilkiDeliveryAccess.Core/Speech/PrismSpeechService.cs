@@ -1,13 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Threading;
 using MilkiDeliveryAccess.Core.Text;
 
 namespace MilkiDeliveryAccess.Core.Speech
 {
     /// <summary>
     /// Thread-safe managed wrapper around Prism v0.18.4 (prism.dll) backed by <see cref="SpeechQueue"/>.
-    /// Handles automatic screen reader selection, Windows Narrator (UIA) explicit probing,
+    /// Handles automatic screen reader selection, explicit probing of the general Windows route (UIA),
     /// OneCore/SAPI fallback, runtime recovery on screen reader restart, language-aware speech queuing,
     /// and utterance history. Gracefully degrades to a no-op when prism.dll is absent (e.g. headless CI).
     /// </summary>
@@ -93,6 +94,17 @@ namespace MilkiDeliveryAccess.Core.Speech
                 lock (_sync)
                 {
                     return IsScreenReaderBackendLocked();
+                }
+            }
+        }
+
+        public bool IsScreenReaderRunning
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return IsScreenReaderBackendLocked() || IsNarratorRunning() || IsAnyScreenReaderListeningLocked();
                 }
             }
         }
@@ -210,15 +222,11 @@ namespace MilkiDeliveryAccess.Core.Speech
                 {
                     if (IsGeneralScreenReaderRouteLocked())
                     {
-                        if (TryMoveFromUiaToDirectScreenReaderLocked() || IsActiveBackendSupportedNowLocked())
+                        if (!TryMoveFromUiaToDirectScreenReaderLocked())
                         {
-                            return true;
+                            LeaveUiaIfNobodyListensLocked();
                         }
-
-                        // The screen reader was closed, so nobody listens on UIA any more: go back to the Windows voice.
-                        _log?.Invoke("PrismSpeechService: no screen reader listens on UIA any more; choosing the voice again.");
-                        FreeBackendLocked();
-                        return AcquireBestBackendLocked();
+                        return _backend != IntPtr.Zero;
                     }
 
                     if (IsScreenReaderBackendLocked())
@@ -303,6 +311,7 @@ namespace MilkiDeliveryAccess.Core.Speech
             lock (_sync)
             {
                 RecordHistoryLocked(cleaned);
+                LeaveUiaIfNobodyListensLocked();
 
                 if (_disposed || _backend == IntPtr.Zero)
                 {
@@ -411,6 +420,7 @@ namespace MilkiDeliveryAccess.Core.Speech
             lock (_sync)
             {
                 RecordHistoryLocked(cleaned);
+                LeaveUiaIfNobodyListensLocked();
 
                 if (_disposed || _backend == IntPtr.Zero)
                 {
@@ -505,8 +515,8 @@ namespace MilkiDeliveryAccess.Core.Speech
                 }
             }
 
-            // 2. Explicitly probe UIA for Windows Narrator (prism_registry_create_best skips UIA).
-            IntPtr uia = TryCreateAndInitExplicitLocked(PrismNative.BackendUia, requireRuntimeSupported: true);
+            // 2. Explicitly probe UIA (prism_registry_create_best skips it).
+            IntPtr uia = TryCreateUiaLocked();
             if (uia != IntPtr.Zero)
             {
                 if (best != IntPtr.Zero)
@@ -584,6 +594,43 @@ namespace MilkiDeliveryAccess.Core.Speech
 
             PrismNative.prism_backend_free(candidate);
             return IntPtr.Zero;
+        }
+
+        private IntPtr TryCreateUiaLocked()
+        {
+            if (!UiaRoute.IsReadOnThisWindows()) return IntPtr.Zero;
+
+            IntPtr uia = TryCreateAndInitExplicitLocked(PrismNative.BackendUia, requireRuntimeSupported: true);
+            if (uia != IntPtr.Zero) UiaRoute.ShowMessageWindow();
+            return uia;
+        }
+
+        /// <summary>Narrator does not report itself to Windows as a screen reader, but it holds this mutex.</summary>
+        private static bool IsNarratorRunning()
+        {
+            try
+            {
+                if (!Mutex.TryOpenExisting("NarratorRunning", out Mutex? narrator)) return false;
+                narrator.Dispose();
+                return true;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return true;
+            }
+        }
+
+        /// <summary>Prism reports UIA as supported while Windows knows of a screen reader and someone listens.</summary>
+        private bool IsAnyScreenReaderListeningLocked()
+        {
+            if (_context == IntPtr.Zero || !PrismNative.prism_registry_exists(_context, PrismNative.BackendUia)) return false;
+
+            IntPtr uia = PrismNative.prism_registry_create(_context, PrismNative.BackendUia);
+            if (uia == IntPtr.Zero) return false;
+
+            var features = (PrismBackendFeature)PrismNative.prism_backend_get_features(uia);
+            PrismNative.prism_backend_free(uia);
+            return (features & PrismBackendFeature.IsSupportedAtRuntime) != 0;
         }
 
         private void SetActiveBackendLocked(IntPtr backend, PrismBackendFeature features)
@@ -665,8 +712,8 @@ namespace MilkiDeliveryAccess.Core.Speech
         }
 
         /// <summary>
-        /// True while speech goes through UIA, the general route used for Windows Narrator. Windows already reports a
-        /// screen reader while NVDA or JAWS is still starting, so UIA may only be a stop on the way to them.
+        /// True while speech goes through UIA, the general route. Windows already reports a screen reader while NVDA or
+        /// JAWS is still starting, so UIA may only be a stop on the way to them.
         /// </summary>
         public bool IsGeneralScreenReaderRoute
         {
@@ -682,6 +729,19 @@ namespace MilkiDeliveryAccess.Core.Speech
         private bool IsGeneralScreenReaderRouteLocked()
         {
             return _backend != IntPtr.Zero && string.Equals(_activeBackendName, "UIA", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// UIA takes a message without an error even when nobody listens, for example after the screen reader was closed.
+        /// So look before each message, and use the Windows voice again when nobody does.
+        /// </summary>
+        private void LeaveUiaIfNobodyListensLocked()
+        {
+            if (!IsGeneralScreenReaderRouteLocked() || IsActiveBackendSupportedNowLocked()) return;
+
+            _log?.Invoke("PrismSpeechService: no screen reader listens on UIA any more; choosing the voice again.");
+            FreeBackendLocked();
+            AcquireBestBackendLocked();
         }
 
         private bool TryMoveFromUiaToDirectScreenReaderLocked()
@@ -757,7 +817,7 @@ namespace MilkiDeliveryAccess.Core.Speech
                 PrismNative.prism_backend_free(candidate);
             }
 
-            IntPtr uia = TryCreateAndInitExplicitLocked(PrismNative.BackendUia, requireRuntimeSupported: true);
+            IntPtr uia = TryCreateUiaLocked();
             if (uia != IntPtr.Zero)
             {
                 var uiaFeatures = (PrismBackendFeature)PrismNative.prism_backend_get_features(uia);

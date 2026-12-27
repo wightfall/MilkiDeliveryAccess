@@ -597,6 +597,7 @@ namespace MilkiDeliveryAccess.Tests
             public string ActiveBackendName { get; set; } = "NVDA";
             public bool IsAvailable { get; set; }
             public bool IsScreenReaderBackend { get; set; } = true;
+            public bool IsScreenReaderRunning => IsScreenReaderBackend;
             public bool ScreenReaderAvailableForUpgrade { get; set; }
             public string? LastSpokenText => _history.Count > 0 ? _history[_history.Count - 1] : null;
             public List<string> BrailleLog { get; } = new List<string>();
