@@ -141,6 +141,9 @@ namespace MilkiDeliveryAccess.Installer
         public string NotAModPackage => Bi(
             "This zip is not a Milki Delivery Access package, so nothing was changed. Choose the file whose name starts with MilkiDeliveryAccess-Demo.",
             "ไฟล์ซิปนี้ไม่ใช่ชุดติดตั้ง Milki Delivery Access จึงไม่มีการเปลี่ยนแปลงใดๆ กรุณาเลือกไฟล์ที่ชื่อขึ้นต้นด้วย MilkiDeliveryAccess-Demo");
+        public string ConnectionFailed => Bi(
+            "GitHub could not be reached or the connection was lost. Check your internet connection and try again.",
+            "เชื่อมต่อ GitHub ไม่ได้หรือการเชื่อมต่อหลุด กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง");
         public string DownloadStalled => Bi(
             "The download stopped responding. Check your internet connection and try again.",
             "การดาวน์โหลดหยุดตอบสนอง กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง");

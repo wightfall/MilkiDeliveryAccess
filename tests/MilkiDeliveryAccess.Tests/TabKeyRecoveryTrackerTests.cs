@@ -174,6 +174,27 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
+        public void ReleasedAndPressedAgainInOneLongFrame_FiresAgain()
+        {
+            var tracker = new TabKeyRecoveryTracker();
+            Assert.True(tracker.EvaluateTabPress(true, false, true, true, true, FrameDt, out _));
+            for (int i = 0; i < 5; i++)
+            {
+                Assert.False(tracker.EvaluateTabPress(false, false, true, true, true, FrameDt, out _));
+            }
+
+            // The game froze; Unity saw both the release and the new press in this frame.
+            Assert.True(tracker.EvaluateTabPress(true, false, true, true, true, 0.3f, out _, unityTabReleased: true));
+
+            // Still held: neither the hold nor a key repeat counts as another press.
+            for (int i = 0; i < 20; i++)
+            {
+                Assert.False(tracker.EvaluateTabPress(false, false, true, true, true, FrameDt, out _));
+            }
+            Assert.False(tracker.EvaluateTabPress(true, false, true, true, true, FrameDt, out _));
+        }
+
+        [Fact]
         public void AltTabOrManualOverlayClose_SyncPhysicalDownPreventsStrayTabLeak()
         {
             var tracker = new TabKeyRecoveryTracker();

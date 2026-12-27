@@ -27,7 +27,7 @@ Powered by **[PRISM v0.18.4](https://github.com/ethindp/prism)** (`prism.dll` x6
 - **ZoomText**, **Sense Reader**, **ZDSR**, **PC-Talker**, **Boy PC Reader**, **System Access**, **Window-Eyes**
 - **Automatic Fallback Speech Engines:** **Windows OneCore** and **Microsoft SAPI 5** when no dedicated screen reader is running
 - **Thread-Safe Speech Queue & Smart Backend Probing:** Coalesces same-frame queued announcements using language-aware sentence joining so startup/transition/popup speech (such as the Demo welcome notice) is never cut off, and never calls `prism_backend_stop` on scene loads when a dedicated screen reader is already active.
-- Press **`F5`** at any time in-game to manually reconnect if you start or restart your screen reader while playing.
+- Press **`F5`** at any time in-game to reconnect right away if you start or restart your screen reader while playing. The mod also does this by itself within seconds for NVDA and JAWS.
 
 ---
 
@@ -90,7 +90,7 @@ Powered by **[PRISM v0.18.4](https://github.com/ethindp/prism)** (`prism.dll` x6
 | **`Shift+F1`** / Gamepad **`LT + Select`** | Open or close the **Key List & Sound Cues Browser** |
 | **`F2`** / Gamepad **`R3`** | Repeat the last spoken announcement |
 | **`F4`** | Switch language (**English** / **ไทย** / any external locale; also available on controller via `RT + Select` → Language) |
-| **`F5`** | Reconnect screen reader backend (useful after restarting NVDA/Narrator) |
+| **`F5`** | Reconnect the screen reader now (after a restart of NVDA or JAWS the mod also reconnects by itself within seconds) |
 | **`F6`** / Gamepad **`RT + Select`** | Open or close the **Mod Settings** menu |
 | **`F7`** / Gamepad **`X`** *(while stopped at a location)* | Open the **World Scanner** for nearby objects |
 | **`F8`** | Close **Steam Overlay** if open (works even while Steam Overlay captures input), or reset stuck keys and re-announce the current screen |

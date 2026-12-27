@@ -638,9 +638,10 @@ namespace MilkiDeliveryAccess.Demo
                 // If queued speech is about to flush on a fallback engine (e.g. OneCore at startup),
                 // upgrade to UIA/screen reader BEFORE flushing so the utterance is never cut off mid-speech.
                 // Menu speech interrupts and never waits in the queue, so also look again every few seconds while the
-                // mod is speaking. That finds a screen reader that was restarted during the game.
-                if (Speech != null && !Speech.IsScreenReaderBackend
-                    && (Speech.PendingQueueCount > 0
+                // mod is speaking. That finds a screen reader that was restarted during the game. UIA counts as a screen
+                // reader, but NVDA or JAWS may only have been starting when it was chosen.
+                if (Speech != null && (!Speech.IsScreenReaderBackend || Speech.IsGeneralScreenReaderRoute)
+                    && ((Speech.PendingQueueCount > 0 && !Speech.IsScreenReaderBackend)
                         || (Time.unscaledTime >= _nextScreenReaderProbeAt
                             && Speech.GetRecentDispatchedText(ScreenReaderProbeIntervalMs) != null)))
                 {

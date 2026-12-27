@@ -830,6 +830,28 @@ namespace MilkiDeliveryAccess.Tests
     [TestCaseOrderer("MilkiDeliveryAccess.Tests.PriorityOrderer", "MilkiDeliveryAccess.Tests")]
     public sealed class PrismSpeechServiceTests
     {
+        [Theory]
+        [InlineData("UIA", true)]
+        [InlineData("NVDA", false)]
+        [InlineData("JAWS", false)]
+        [InlineData("OneCore", false)]
+        public void IsGeneralScreenReaderRoute_OnlyForUia(string backendName, bool expected)
+        {
+            using var service = new PrismSpeechService();
+            Assert.False(service.IsGeneralScreenReaderRoute);
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(PrismSpeechService).GetField("_backend", flags)!.SetValue(service, new IntPtr(0x5678));
+            typeof(PrismSpeechService).GetField("_activeBackendName", flags)!.SetValue(service, backendName);
+            try
+            {
+                Assert.Equal(expected, service.IsGeneralScreenReaderRoute);
+            }
+            finally
+            {
+                typeof(PrismSpeechService).GetField("_backend", flags)!.SetValue(service, IntPtr.Zero);
+            }
+        }
+
         [Fact]
         [TestPriority(1)]
         public void Initialize_WithMissingDllDirectory_FallsBackGracefullyToSilentMode()
@@ -972,7 +994,7 @@ namespace MilkiDeliveryAccess.Tests
                 bool wasScreenReader = service.IsScreenReaderBackend;
                 Assert.True(service.RefreshBackend(onlyIfUnavailableOrFallback: true));
                 Assert.True(service.IsAvailable);
-                if (wasScreenReader)
+                if (wasScreenReader && nameBefore != "UIA")
                 {
                     Assert.Equal(nameBefore, service.ActiveBackendName);
                 }

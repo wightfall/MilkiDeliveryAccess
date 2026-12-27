@@ -111,6 +111,8 @@ namespace MilkiDeliveryAccess.Core.Input
         /// Evaluates whether a <c>Tab</c> press should fire on the current frame by combining Unity's
         /// press edge with physical OS <c>Tab</c> state (<c>GetAsyncKeyState(VK_TAB)</c>).
         /// </summary>
+        /// <param name="unityTabReleased">True when Unity also saw Tab released on this frame. Leave out releases that
+        /// come from resetting the keyboard.</param>
         public bool EvaluateTabPress(
             bool unityTabPressed,
             bool unityTabStuckHeld,
@@ -118,7 +120,8 @@ namespace MilkiDeliveryAccess.Core.Input
             bool osTabDown,
             bool allowOsRisingFallback,
             float dtSeconds,
-            out bool recoveredViaOsEdge)
+            out bool recoveredViaOsEdge,
+            bool unityTabReleased = false)
         {
             recoveredViaOsEdge = false;
 
@@ -130,6 +133,15 @@ namespace MilkiDeliveryAccess.Core.Input
             if (!osTabStateKnown)
             {
                 return unityTabPressed;
+            }
+
+            if (unityTabPressed && unityTabReleased)
+            {
+                // Let go and pressed again within one long frame, for example while the game froze for a moment. The OS
+                // state looks like one long hold, but this is a new press.
+                _osDownFrames = 0;
+                _osDownSeconds = 0f;
+                _firedViaOsEdgeForCurrentHold = false;
             }
 
             bool isKeyRepeat = _tabFiredForCurrentPhysicalHold

@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using MilkiDeliveryAccess.Core.Input;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 
 namespace MilkiDeliveryAccess.Demo.Input
 {
@@ -79,6 +80,7 @@ namespace MilkiDeliveryAccess.Demo.Input
         private readonly Queue<ControllerDeviceNotice> _pendingDeviceNotices = new Queue<ControllerDeviceNotice>();
         private readonly InputModeTracker _modeTracker;
         private readonly TabKeyRecoveryTracker _tabRecovery = new TabKeyRecoveryTracker();
+        private readonly TabBurstTracker _tabBurst = new TabBurstTracker();
         private Keyboard? _subscribedKeyboard;
         private bool _subscribedDeviceChange;
         private int _swallowNativeTextFrames;
@@ -328,6 +330,7 @@ namespace MilkiDeliveryAccess.Demo.Input
             try
             {
                 InputSystem.onDeviceChange += HandleDeviceChange;
+                InputSystem.onEvent += HandleInputEvent;
                 _subscribedDeviceChange = true;
             }
             catch
@@ -347,6 +350,7 @@ namespace MilkiDeliveryAccess.Demo.Input
             try
             {
                 InputSystem.onDeviceChange -= HandleDeviceChange;
+                InputSystem.onEvent -= HandleInputEvent;
             }
             catch
             {
@@ -758,9 +762,41 @@ namespace MilkiDeliveryAccess.Demo.Input
             }
         }
 
+        private void HandleInputEvent(InputEventPtr eventPtr, InputDevice device)
+        {
+            if (!(device is Keyboard kb) || !(eventPtr.IsA<StateEvent>() || eventPtr.IsA<DeltaStateEvent>()))
+            {
+                return;
+            }
+
+            try
+            {
+                if (!kb.tabKey.ReadValueFromEvent(eventPtr, out float tab))
+                {
+                    return;
+                }
+
+                _tabBurst.OnKeyboardEvent(
+                    tab > 0.5f,
+                    IsDownInEvent(kb.leftShiftKey, eventPtr) || IsDownInEvent(kb.rightShiftKey, eventPtr),
+                    IsDownInEvent(kb.leftCtrlKey, eventPtr) || IsDownInEvent(kb.rightCtrlKey, eventPtr)
+                        || IsDownInEvent(kb.leftAltKey, eventPtr) || IsDownInEvent(kb.rightAltKey, eventPtr));
+            }
+            catch (Exception)
+            {
+                // Tab still works the normal way, so a problem here must not disturb the game's input.
+            }
+        }
+
+        private static bool IsDownInEvent(UnityEngine.InputSystem.Controls.KeyControl key, InputEventPtr eventPtr)
+        {
+            return key.ReadValueFromEvent(eventPtr, out float value) && value > 0.5f;
+        }
+
         public void OnFocusChanged(bool hasFocus)
         {
             Clear();
+            _tabBurst.Discard();
             ResetInputDevicesSafe();
             _recentDeviceResetFrames = 2;
             if (hasFocus)
@@ -894,6 +930,7 @@ namespace MilkiDeliveryAccess.Demo.Input
             if (!Application.isFocused)
             {
                 Clear();
+                _tabBurst.Discard();
                 return;
             }
 
@@ -903,6 +940,7 @@ namespace MilkiDeliveryAccess.Demo.Input
             if (_skipFramesAfterFocusRegain > 0)
             {
                 _skipFramesAfterFocusRegain--;
+                _tabBurst.Discard();
                 ClearButtonsOnly();
                 ClearPendingText();
                 return;
@@ -945,6 +983,7 @@ namespace MilkiDeliveryAccess.Demo.Input
             {
                 bool altOsTabKnown = TryIsOsKeyDown(VkTab, out bool altOsTabDown);
                 _tabRecovery.SyncPhysicalTabState(altOsTabKnown, altOsTabDown);
+                _tabBurst.Discard();
                 ClearButtonsOnly();
                 ClearPendingText();
                 if (anyStuck)
@@ -1067,9 +1106,10 @@ namespace MilkiDeliveryAccess.Demo.Input
             bool unityTabStuckHeld = kb != null && kb.tabKey != null && kb.tabKey.isPressed && !unityTabPressed;
             bool osTabKnown = TryIsOsKeyDown(VkTab, out bool osTabDownNow);
             // Resetting the keyboard after the overlay closed can also look like a release.
-            TabReleased = kb != null && kb.tabKey != null && kb.tabKey.wasReleasedThisFrame
-                && !(osTabKnown && osTabDownNow)
+            bool unityTabReleased = kb != null && kb.tabKey != null && kb.tabKey.wasReleasedThisFrame
+                && !recentDeviceReset
                 && !_tabRecovery.IsInPostOverlayOsSettle;
+            TabReleased = unityTabReleased && !(osTabKnown && osTabDownNow);
             bool tabRaw = _tabRecovery.EvaluateTabPress(
                 unityTabPressed,
                 unityTabStuckHeld,
@@ -1077,7 +1117,8 @@ namespace MilkiDeliveryAccess.Demo.Input
                 osTabDownNow,
                 allowOsRisingFallback: !ctrl && !alt,
                 dtSeconds: dt,
-                out bool recoveredTabViaOsEdge);
+                out bool recoveredTabViaOsEdge,
+                unityTabReleased: unityTabReleased);
 
             bool shiftPressedThisFrame = kb != null
                 && ((kb.leftShiftKey != null && kb.leftShiftKey.wasPressedThisFrame)
@@ -1096,6 +1137,15 @@ namespace MilkiDeliveryAccess.Demo.Input
             {
                 MilkiDeliveryAccessPlugin.LogDebug(
                     $"ModInput: Recovered Tab press via OS edge (shift={shiftForTab}, unityTabHeld={kb != null && kb.tabKey != null && kb.tabKey.isPressed}).");
+            }
+
+            if (!ctrl)
+            {
+                tabRaw = _tabBurst.NextFrame(tabRaw, ref shiftForTab);
+            }
+            else
+            {
+                _tabBurst.Discard();
             }
 
             CtrlTab = tabRaw && ctrl;

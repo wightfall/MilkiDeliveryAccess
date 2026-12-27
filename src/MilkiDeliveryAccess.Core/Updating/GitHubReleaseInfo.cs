@@ -125,6 +125,9 @@ namespace MilkiDeliveryAccess.Core.Updating
         public GitHubReleaseAsset? MatchingAsset { get; }
         public string? ErrorMessage { get; }
 
+        /// <summary>True when GitHub could not be reached or the connection was lost.</summary>
+        public bool ConnectionFailed { get; private set; }
+
         private UpdateCheckResult(
             bool success,
             bool updateAvailable,
@@ -149,5 +152,12 @@ namespace MilkiDeliveryAccess.Core.Updating
 
         public static UpdateCheckResult Fail(SemVer current, string error) =>
             new UpdateCheckResult(false, false, current, null, null, error);
+
+        public static UpdateCheckResult Fail(SemVer current, Exception error)
+        {
+            UpdateCheckResult result = Fail(current, error.Message);
+            result.ConnectionFailed = ConnectionProblem.Is(error);
+            return result;
+        }
     }
 }

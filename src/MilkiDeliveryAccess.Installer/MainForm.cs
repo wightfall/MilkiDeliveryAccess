@@ -1218,7 +1218,7 @@ namespace MilkiDeliveryAccess.Installer
 
                 if (!result.Success)
                 {
-                    _lastUpdateError = FormatApiError(result.ErrorMessage);
+                    _lastUpdateError = result.ConnectionFailed ? _ui.ConnectionFailed : FormatApiError(result.ErrorMessage);
                     _noPublishedRelease = false;
                     finalStatus = _ui.T("installer.status.update_check_failed", _lastUpdateError);
                     speakFinal = true;
@@ -1322,7 +1322,7 @@ namespace MilkiDeliveryAccess.Installer
 
                     if (!check.Success)
                     {
-                        _lastUpdateError = FormatApiError(check.ErrorMessage);
+                        _lastUpdateError = check.ConnectionFailed ? _ui.ConnectionFailed : FormatApiError(check.ErrorMessage);
                         finalStatus = _ui.T("installer.status.update_check_failed", _lastUpdateError);
                         return;
                     }
@@ -1467,7 +1467,7 @@ namespace MilkiDeliveryAccess.Installer
             }
             catch (Exception ex)
             {
-                finalStatus = _ui.T("installer.status.install_failed", ex.Message);
+                finalStatus = _ui.T("installer.status.install_failed", ConnectionProblem.Is(ex) ? _ui.ConnectionFailed : ex.Message);
             }
             finally
             {

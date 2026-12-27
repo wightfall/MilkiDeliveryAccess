@@ -208,6 +208,12 @@ namespace MilkiDeliveryAccess.Core.Speech
 
                 if (onlyIfUnavailableOrFallback && _backend != IntPtr.Zero)
                 {
+                    if (IsGeneralScreenReaderRouteLocked())
+                    {
+                        TryMoveFromUiaToDirectScreenReaderLocked();
+                        return true;
+                    }
+
                     if (IsScreenReaderBackendLocked())
                     {
                         return true;
@@ -453,16 +459,22 @@ namespace MilkiDeliveryAccess.Core.Speech
 
         private PrismError InvokeOutputOrSpeakLocked(byte[] utf8, bool interrupt)
         {
-            if ((_features & PrismBackendFeature.SupportsOutput) != 0)
+            return InvokeOutputOrSpeakLocked(_backend, _features, utf8, interrupt);
+        }
+
+        private static PrismError InvokeOutputOrSpeakLocked(
+            IntPtr backend, PrismBackendFeature features, byte[] utf8, bool interrupt)
+        {
+            if ((features & PrismBackendFeature.SupportsOutput) != 0)
             {
-                PrismError err = PrismNative.prism_backend_output(_backend, utf8, interrupt);
+                PrismError err = PrismNative.prism_backend_output(backend, utf8, interrupt);
                 if (err != PrismError.NotImplemented)
                 {
                     return err;
                 }
             }
 
-            return PrismNative.prism_backend_speak(_backend, utf8, interrupt);
+            return PrismNative.prism_backend_speak(backend, utf8, interrupt);
         }
 
         private bool AcquireBestBackendLocked()
@@ -637,6 +649,60 @@ namespace MilkiDeliveryAccess.Core.Speech
             }
 
             return IsKnownScreenReaderName(_activeBackendName);
+        }
+
+        /// <summary>
+        /// True while speech goes through UIA, the general route used for Windows Narrator. Windows already reports a
+        /// screen reader while NVDA or JAWS is still starting, so UIA may only be a stop on the way to them.
+        /// </summary>
+        public bool IsGeneralScreenReaderRoute
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return IsGeneralScreenReaderRouteLocked();
+                }
+            }
+        }
+
+        private bool IsGeneralScreenReaderRouteLocked()
+        {
+            return _backend != IntPtr.Zero && string.Equals(_activeBackendName, "UIA", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool TryMoveFromUiaToDirectScreenReaderLocked()
+        {
+            foreach (ulong id in new[] { PrismNative.BackendNvda, PrismNative.BackendJaws })
+            {
+                IntPtr direct = TryCreateAndInitExplicitLocked(id, requireRuntimeSupported: true);
+                if (direct == IntPtr.Zero)
+                {
+                    continue;
+                }
+
+                var features = (PrismBackendFeature)PrismNative.prism_backend_get_features(direct);
+                string? inFlight = CaptureInFlightUtteranceLocked();
+                if (!string.IsNullOrEmpty(inFlight))
+                {
+                    // Interrupt, so that text the screen reader may already be reading through UIA is not read twice.
+                    PrismError err = InvokeOutputOrSpeakLocked(
+                        direct, features, PrismNative.ToUtf8NullTerminated(inFlight!), interrupt: true);
+                    if (err != PrismError.Ok)
+                    {
+                        // It answers but cannot speak yet. Stay on UIA and look again in a few seconds.
+                        PrismNative.prism_backend_free(direct);
+                        continue;
+                    }
+                }
+
+                FreeBackendLocked();
+                SetActiveBackendLocked(direct, features);
+                _log?.Invoke($"PrismSpeechService: moved from UIA to '{_activeBackendName}'.");
+                return true;
+            }
+
+            return false;
         }
 
         private static bool IsKnownScreenReaderName(string? backendName)
