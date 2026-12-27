@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -228,7 +229,23 @@ namespace MilkiDeliveryAccess.Demo.Input
         private volatile bool _unityShiftHeld;
         private long _lastUnityShiftTabTimestamp;
         private long _lastTabUpTimestamp;
-        private long _lastDeliveredShiftTabTimestamp;
+        private bool _unityShiftWasHeld;
+
+        // While the overlay opens, neither Unity nor the hook sees the keys for a moment, longer when the game freezes then.
+        // After each Shift+Tab a thread therefore watches the real key state for a short time and notes Tab presses here.
+        private readonly MissedTabTracker _missedTabs = new MissedTabTracker();
+        private readonly ManualResetEventSlim _keyWatchWanted = new ManualResetEventSlim(false);
+        private Thread? _keyWatchThread;
+        private long _keyWatchUntilTimestamp;
+
+        // Only one worker may close the overlay at a time: a second Shift+Tab from another one would open it again.
+        private bool _closeWorkerRunning;
+        private volatile int _overlayLogPollCount;
+        private float _autoDismissFrameTime;
+
+        // Frame time since backward navigation ran, with long frames cut short. The clock is no help here: opening the
+        // overlay can freeze the game for a second.
+        private float _frameTimeSinceShiftTabDelivered = float.MaxValue;
         private long _suppressCancelUntilTimestamp;
         private string? _pendingHookTraceMessage;
 
@@ -349,6 +366,10 @@ namespace MilkiDeliveryAccess.Demo.Input
             float dt = Mathf.Min(Mathf.Max(0f, Time.unscaledDeltaTime), 0.25f);
             bool rawOpened = false;
             bool rawClosed = false;
+            if (_frameTimeSinceShiftTabDelivered < 10f)
+            {
+                _frameTimeSinceShiftTabDelivered += Mathf.Min(dt, 0.033f);
+            }
 
             // Apply any queued debug simulation transition first
             if (_pendingDebugTransition != SteamOverlayTransition.None)
@@ -399,6 +420,7 @@ namespace MilkiDeliveryAccess.Demo.Input
                     {
                         _logPollTimer = 0f;
                         PollSteamOverlayLog(ref rawOpened, ref rawClosed);
+                        _overlayLogPollCount++;
                     }
 
                     if (!_isOverlayOpen)
@@ -439,6 +461,7 @@ namespace MilkiDeliveryAccess.Demo.Input
                 {
                     _autoDismissInProgress = true;
                     _autoDismissStartedTimestamp = nowTs;
+                    _autoDismissFrameTime = 0f;
                     _autoDismissObservedCount++;
                     _consecutiveNoOverlayShiftTabCount = 0;
                     _shiftReleasedSinceLastAutoDismiss = false;
@@ -446,13 +469,14 @@ namespace MilkiDeliveryAccess.Demo.Input
 
                     // If backward navigation was not already delivered for this Shift+Tab press (e.g. RawInput beat Unity),
                     // enqueue 1 pulse so backward navigation still runs right after Steam Overlay finishes closing.
-                    long deliveredTs = Interlocked.Read(ref _lastDeliveredShiftTabTimestamp);
-                    double secSinceDelivered = deliveredTs > 0
-                        ? (double)(nowTs - deliveredTs) / Stopwatch.Frequency
-                        : 999.0;
-                    if (secSinceDelivered > 0.25 && _pendingLowLevelTabs.IsEmpty)
+                    List<bool> missed = _missedTabs.TakeMissed(NowSeconds);
+                    if (_frameTimeSinceShiftTabDelivered > 0.25f && _pendingLowLevelTabs.IsEmpty && !missed.Contains(true))
                     {
                         EnqueueLowLevelTab(isShiftTab: true);
+                    }
+                    foreach (bool withShift in missed)
+                    {
+                        EnqueueLowLevelTab(withShift);
                     }
 
                     double refMs = secSinceShiftTab >= 0 ? secSinceShiftTab * 1000.0 : secSinceShiftHeld * 1000.0;
@@ -497,7 +521,10 @@ namespace MilkiDeliveryAccess.Demo.Input
             else if (_autoDismissInProgress && _isOverlayOpen)
             {
                 double elapsed = (double)(Stopwatch.GetTimestamp() - _autoDismissStartedTimestamp) / Stopwatch.Frequency;
-                if (elapsed >= AutoDismissFallbackAnnounceSeconds)
+
+                // Long frames count only in part: Steam closes the overlay while the game draws frames.
+                _autoDismissFrameTime += Mathf.Min(dt, 0.05f);
+                if (_autoDismissFrameTime >= AutoDismissFallbackAnnounceSeconds)
                 {
                     _autoDismissInProgress = false;
                     openedThisFrame = true;
@@ -508,6 +535,14 @@ namespace MilkiDeliveryAccess.Demo.Input
                     // Fallback if the instant Escape pulse only closed an inner Steam panel or overlay re-opened:
                     // run spaced Escape + Shift+Tab worker retry.
                     TriggerCloseOverlayAsync(preferEscapeFirst: true);
+                }
+            }
+
+            if (_autoDismissInProgress || silentRecoveredThisFrame)
+            {
+                foreach (bool withShift in _missedTabs.TakeMissed(NowSeconds))
+                {
+                    EnqueueLowLevelTab(withShift);
                 }
             }
 
@@ -526,7 +561,7 @@ namespace MilkiDeliveryAccess.Demo.Input
                         if (isShiftTab)
                         {
                             lowLevelShiftTab = true;
-                            Interlocked.Exchange(ref _lastDeliveredShiftTabTimestamp, Stopwatch.GetTimestamp());
+                            _frameTimeSinceShiftTabDelivered = 0f;
                             _logDebug?.Invoke("SteamOverlayMonitor: Delivered queued Shift+Tab backward navigation to mod.");
                         }
                         else
@@ -599,13 +634,93 @@ namespace MilkiDeliveryAccess.Demo.Input
         /// Called when Unity's InputSystem observes <c>Shift+Tab</c> directly so auto-dismiss knows
         /// backward navigation already executed for this press.
         /// </summary>
-        public void NotifyUnityShiftTab()
+        /// <param name="unityTabDown">Whether Unity still says that Tab is down.</param>
+        public void NotifyUnityShiftTab(bool unityTabDown)
         {
             long now = Stopwatch.GetTimestamp();
             Interlocked.Exchange(ref _lastShiftOrTabTimestamp, now);
-            Interlocked.Exchange(ref _lastDeliveredShiftTabTimestamp, now);
+            _frameTimeSinceShiftTabDelivered = 0f;
             Interlocked.Exchange(ref _lastUnityShiftTabTimestamp, now);
+            StartKeyWatch(unityTabDown);
         }
+
+        private static double NowSeconds => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
+
+        /// <summary>
+        /// Call when Unity got a Tab press. Returns false when the mod itself pressed this Tab to close the overlay;
+        /// <paramref name="withShift"/> is true when Shift was really held, even if Unity has forgotten it.
+        /// </summary>
+        public bool AcceptUnityTab(out bool withShift)
+        {
+            withShift = false;
+            return !_keyWatchWanted.IsSet || _missedTabs.AcceptUnityTab(NowSeconds, out withShift);
+        }
+
+        private void StartKeyWatch(bool unityTabDown)
+        {
+            if (!_isSteamOverlayLoaded || !_enableShiftTabNavigation || !PhysicalKeys.TryIsDown(VkTab, out bool tabDown))
+            {
+                return;
+            }
+
+            Interlocked.Exchange(
+                ref _keyWatchUntilTimestamp,
+                Stopwatch.GetTimestamp() + (long)(AutoDismissWindowSeconds * Stopwatch.Frequency));
+            if (_keyWatchWanted.IsSet) return;
+
+            // Down, but Unity does not know it: pressed again since Unity last looked.
+            _missedTabs.Start(tabDown && unityTabDown);
+            if (_keyWatchThread == null)
+            {
+                _keyWatchThread = new Thread(KeyWatchMain) { IsBackground = true, Name = "MDAccess-KeyWatch" };
+                _keyWatchThread.Start();
+            }
+            _keyWatchWanted.Set();
+        }
+
+        private void KeyWatchMain()
+        {
+            try
+            {
+                while (!_disposed)
+                {
+                    _keyWatchWanted.Wait();
+                    if (_disposed) return;
+
+                    long now = Stopwatch.GetTimestamp();
+                    if (now > Interlocked.Read(ref _keyWatchUntilTimestamp) && !_autoDismissInProgress)
+                    {
+                        _keyWatchWanted.Reset();
+                        continue;
+                    }
+
+                    WatchKeysOnce(now);
+                    Thread.Sleep(2);
+                }
+            }
+            catch (Exception ex)
+            {
+                _keyWatchWanted.Reset();
+                Interlocked.Exchange(ref _pendingHookTraceMessage, $"SteamOverlayMonitor: key watch stopped: {ex.Message}");
+            }
+        }
+
+        private void WatchKeysOnce(long now)
+        {
+            if (!PhysicalKeys.TryIsDown(VkTab, out bool tabDown) || !PhysicalKeys.TryIsDown(VkShift, out bool shiftDown))
+            {
+                return;
+            }
+
+            bool mayCount = tabDown && !_swallowNextTabUp && IsGameWindowForeground()
+                && !IsPhysicallyDown(VkControl) && !IsPhysicallyDown(VkMenu);
+            if (_missedTabs.Observe((double)now / Stopwatch.Frequency, tabDown, shiftDown, mayCount))
+            {
+                Interlocked.Exchange(ref _lastTabUpTimestamp, now);
+            }
+        }
+
+        private static bool IsPhysicallyDown(int virtualKey) => PhysicalKeys.TryIsDown(virtualKey, out bool down) && down;
 
         /// <summary>
         /// The hook does not see a key released while the game has focus. While the overlay is opening or open, Unity's
@@ -633,7 +748,13 @@ namespace MilkiDeliveryAccess.Demo.Input
 
         public void NotifyUnityShiftState(bool shiftHeld)
         {
-            _unityShiftHeld = shiftHeld;
+            // Once the overlay has the keyboard, Unity misses the release and keeps saying "held", while the hook sees it.
+            // So only a new press sets the state here.
+            if (!shiftHeld || !_unityShiftWasHeld)
+            {
+                _unityShiftHeld = shiftHeld;
+            }
+            _unityShiftWasHeld = shiftHeld;
             if (shiftHeld)
             {
                 Interlocked.Exchange(ref _lastUnityShiftHeldTimestamp, Stopwatch.GetTimestamp());
@@ -687,6 +808,10 @@ namespace MilkiDeliveryAccess.Demo.Input
             long nowTicks = Stopwatch.GetTimestamp();
             lock (_closeLock)
             {
+                if (_closeWorkerRunning)
+                {
+                    return !preferEscapeFirst;
+                }
                 if (_lastCloseSendTimestamp != 0)
                 {
                     double elapsedSec = (double)(nowTicks - _lastCloseSendTimestamp) / Stopwatch.Frequency;
@@ -696,9 +821,23 @@ namespace MilkiDeliveryAccess.Demo.Input
                     }
                 }
                 _lastCloseSendTimestamp = nowTicks;
+                _closeWorkerRunning = true;
             }
 
-            ThreadPool.QueueUserWorkItem(_ => SendSyntheticCloseWorker(preferEscapeFirst));
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    SendSyntheticCloseWorker(preferEscapeFirst);
+                }
+                finally
+                {
+                    lock (_closeLock)
+                    {
+                        _closeWorkerRunning = false;
+                    }
+                }
+            });
             return true;
         }
 
@@ -908,6 +1047,18 @@ namespace MilkiDeliveryAccess.Demo.Input
 
         private void SendSyntheticShiftTabChord()
         {
+            try
+            {
+                SendSyntheticShiftTabKeys();
+            }
+            finally
+            {
+                _missedTabs.EndOwnTab(NowSeconds);
+            }
+        }
+
+        private void SendSyntheticShiftTabKeys()
+        {
             ushort shiftScan = (ushort)MapVirtualKeyW((uint)VkLShift, MapVkToVsc);
             ushort tabScan = (ushort)MapVirtualKeyW((uint)VkTab, MapVkToVsc);
             bool userHoldingShift = _lShiftDown || _rShiftDown;
@@ -918,7 +1069,8 @@ namespace MilkiDeliveryAccess.Demo.Input
                 Thread.Sleep(25);
             }
 
-            if (_disposed || !IsGameWindowForeground())
+            bool alreadyClosed = _logInitialized && _tracker.MatchedCurrentPid && !_isOverlayOpen;
+            if (_disposed || alreadyClosed || !IsGameWindowForeground())
             {
                 if (!userHoldingShift)
                 {
@@ -927,6 +1079,7 @@ namespace MilkiDeliveryAccess.Demo.Input
                 return;
             }
 
+            _missedTabs.BeginOwnTab();
             SendSingleKey((ushort)VkTab, tabScan, keyUp: false);
             Thread.Sleep(35);
             SendSingleKey((ushort)VkTab, tabScan, keyUp: true);
@@ -940,8 +1093,12 @@ namespace MilkiDeliveryAccess.Demo.Input
 
         private bool WaitForOverlayClose(int maxWaitMs)
         {
+            // Whether the overlay is still open is only known after the game has read Steam's log again, and a frozen game
+            // reads nothing. Another key sent too early could open the overlay again.
             int elapsed = 0;
-            while (!_disposed && elapsed < maxWaitMs)
+            int firstPoll = _overlayLogPollCount;
+            while (!_disposed
+                && (elapsed < maxWaitMs || (_overlayLogPollCount - firstPoll < 3 && elapsed < maxWaitMs + 1000)))
             {
                 if (!_isOverlayOpen)
                 {
@@ -951,6 +1108,12 @@ namespace MilkiDeliveryAccess.Demo.Input
                 elapsed += 5;
             }
             return !_isOverlayOpen;
+        }
+
+        private void EnqueueHookTab(bool isShiftTab)
+        {
+            _missedTabs.NotifyHookTab(NowSeconds);
+            EnqueueLowLevelTab(isShiftTab);
         }
 
         private void EnqueueLowLevelTab(bool isShiftTab)
@@ -1181,6 +1344,7 @@ namespace MilkiDeliveryAccess.Demo.Input
                 ClearLowLevelTabs();
                 UpdateTrackedKeyState(0, false);
                 IsGameWindowForeground();
+                PhysicalKeys.TryIsDown(VkTab, out _);
 
                 IntPtr moduleHandle = GetModuleHandleW(null);
                 hookHandle = SetWindowsHookExW(WhKeyboardLl, _hookProc, moduleHandle, 0);
@@ -1335,7 +1499,7 @@ namespace MilkiDeliveryAccess.Demo.Input
                                         long nowTs = Stopwatch.GetTimestamp();
                                         Interlocked.Exchange(ref _lastConsumedShiftTabTimestamp, nowTs);
                                         Interlocked.Exchange(ref _lastShiftOrTabTimestamp, nowTs);
-                                        EnqueueLowLevelTab(isShiftTab: true);
+                                        EnqueueHookTab(isShiftTab: true);
                                     }
                                     return (IntPtr)1;
                                 }
@@ -1351,7 +1515,7 @@ namespace MilkiDeliveryAccess.Demo.Input
                                     if (!_swallowNextTabUp)
                                     {
                                         _swallowNextTabUp = true;
-                                        EnqueueLowLevelTab(isShiftTab: _unityShiftHeld);
+                                        EnqueueHookTab(isShiftTab: PhysicalKeys.TryIsDown(VkShift, out bool shiftDown) ? shiftDown : _unityShiftHeld);
                                     }
                                     return (IntPtr)1;
                                 }
@@ -1417,6 +1581,9 @@ namespace MilkiDeliveryAccess.Demo.Input
         /// </summary>
         private bool IsHeldShiftTabRepeat()
         {
+            // Windows updates the key state after the hook, so "down" here means that Tab was down before this event.
+            if (PhysicalKeys.TryIsDown(VkTab, out bool alreadyDown)) return alreadyDown;
+
             long pressed = Interlocked.Read(ref _lastUnityShiftTabTimestamp);
             if (pressed == 0) return false;
 
@@ -1644,6 +1811,7 @@ namespace MilkiDeliveryAccess.Demo.Input
                 return;
             }
             _disposed = true;
+            _keyWatchWanted.Set();
 
             try
             {

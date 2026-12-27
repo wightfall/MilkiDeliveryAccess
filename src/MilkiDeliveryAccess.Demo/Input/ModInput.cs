@@ -65,6 +65,13 @@ namespace MilkiDeliveryAccess.Demo.Input
         /// <summary>True once, a moment after F8 closed the overlay, when F8 is no longer held.</summary>
         public bool F8ReleasedAfterOverlayClose { get; private set; }
 
+        public delegate bool TabFilter(out bool withShift);
+
+        /// <summary>Asked for every Tab press from Unity: whether it counts, and whether Shift was really held.</summary>
+        public TabFilter? AcceptUnityTab { get; set; }
+
+        public bool IsUnityTabDown => Keyboard.current != null && Keyboard.current.tabKey.isPressed;
+
         /// <summary>True when the player let go of Tab this frame.</summary>
         public bool TabReleased { get; private set; }
 
@@ -1201,6 +1208,12 @@ namespace MilkiDeliveryAccess.Demo.Input
                 Space = WasPressed(kb, Key.Space, KeyCode.Space)
             });
 
+            if (keys.Tab && AcceptUnityTab != null)
+            {
+                keys.Tab = AcceptUnityTab(out bool withShift);
+                keys.Shift |= withShift;
+            }
+
             CtrlTab = keys.Tab && keys.Ctrl;
             ShiftTab = enableShiftTabNavigation && ((keys.Tab && keys.Shift && !keys.Ctrl) || injectLowLevelShiftTab);
             Tab = (keys.Tab && !keys.Shift && !keys.Ctrl) || (!injectLowLevelShiftTab && injectLowLevelForwardTab);
@@ -1472,6 +1485,14 @@ namespace MilkiDeliveryAccess.Demo.Input
                 // is never misread as Shift+Tab.
                 if (_verifyModifiersAfterFocusRegain || virtualKey == VkShift)
                 {
+                    // Unity gets keys once per frame, so during a long frame Windows is ahead: after a quick Shift+Tab, Shift
+                    // can already be up there while Unity is only now getting the Tab. It is stuck if the next frame agrees.
+                    if (!_verifyModifiersAfterFocusRegain && unverifiedHeldSeconds <= 0f)
+                    {
+                        unverifiedHeldSeconds = Mathf.Max(dt, 0.001f);
+                        return true;
+                    }
+
                     unverifiedHeldSeconds = 0f;
                     anyStuck = true;
                     return false;

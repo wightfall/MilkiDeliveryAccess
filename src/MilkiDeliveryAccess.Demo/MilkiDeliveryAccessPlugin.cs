@@ -841,6 +841,7 @@ namespace MilkiDeliveryAccess.Demo
                 // Ignore if PlayerPrefsController layout changes in a future build
             }
 
+            _input.AcceptUnityTab ??= _steamOverlay.AcceptUnityTab;
             _input.Poll(
                 Settings.EnableShiftTabNavigation,
                 lowLevelShiftTab,
@@ -860,7 +861,7 @@ namespace MilkiDeliveryAccess.Demo
             _steamOverlay.NotifyUnityShiftState(_input.ShiftHeld);
             if (_input.ShiftTab && !lowLevelShiftTab)
             {
-                _steamOverlay.NotifyUnityShiftTab();
+                _steamOverlay.NotifyUnityShiftTab(_input.IsUnityTabDown);
                 if (_steamOverlay.ShouldPreHoldShiftTabSpeech)
                 {
                     _preOverlayHoldActive = true;
