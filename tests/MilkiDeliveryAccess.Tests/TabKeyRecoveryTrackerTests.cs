@@ -195,6 +195,61 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
+        public void ReleasedJustBeforeALongFrame_NextPressFires()
+        {
+            var tracker = new TabKeyRecoveryTracker();
+            bool Frame(bool pressed, bool down, bool released = false) => tracker.EvaluateTabPress(
+                unityTabPressed: pressed, unityTabStuckHeld: false, osTabStateKnown: true, osTabDown: down,
+                allowOsRisingFallback: true, dtSeconds: 0.016f, out _, unityTabReleased: released);
+
+            Assert.True(Frame(pressed: true, down: true));
+            for (int i = 0; i < 8; i++) Assert.False(Frame(pressed: false, down: true));
+
+            // Unity read the release, then the game froze while Tab went down again.
+            Assert.False(Frame(pressed: false, down: true, released: true));
+            Assert.True(Frame(pressed: true, down: true));
+            for (int i = 0; i < 8; i++) Assert.False(Frame(pressed: false, down: true));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void PressRightAfterTheOverlayClosed_CountsOnceWhenWindowsIsLate(bool silentClose)
+        {
+            var tracker = new TabKeyRecoveryTracker();
+            if (silentClose) tracker.NotifyOverlaySilentClosed();
+            else tracker.SyncPhysicalTabState(osTabStateKnown: true, osTabDown: false);
+
+            int fired = 0;
+            for (int frame = 0; frame < 20; frame++)
+            {
+                if (tracker.EvaluateTabPress(
+                    unityTabPressed: frame == 0, unityTabStuckHeld: false, osTabStateKnown: true, osTabDown: frame >= 3,
+                    allowOsRisingFallback: true, dtSeconds: 0.016f, out _))
+                {
+                    fired++;
+                }
+            }
+            Assert.Equal(1, fired);
+        }
+
+        [Theory]
+        [InlineData(true, true)]
+        [InlineData(false, false)]
+        public void FirstPressAfterTheOverlay_CountsWhenTabWasReleasedMeanwhile(bool released, bool expected)
+        {
+            var tracker = new TabKeyRecoveryTracker();
+            bool Frame(bool pressed) => tracker.EvaluateTabPress(
+                unityTabPressed: pressed, unityTabStuckHeld: false, osTabStateKnown: true, osTabDown: true,
+                allowOsRisingFallback: true, dtSeconds: 0.016f, out _);
+
+            Assert.True(Frame(pressed: true));
+            for (int i = 0; i < 8; i++) Frame(pressed: false);
+            tracker.NotifyOverlaySilentClosed(tabReleased: released);
+            Assert.Equal(expected, Frame(pressed: true));
+        }
+
+        [Fact]
         public void AltTabOrManualOverlayClose_SyncPhysicalDownPreventsStrayTabLeak()
         {
             var tracker = new TabKeyRecoveryTracker();

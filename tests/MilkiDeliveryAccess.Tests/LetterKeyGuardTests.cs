@@ -21,6 +21,10 @@ namespace MilkiDeliveryAccess.Tests
         [InlineData('\u0E1A', "", true)]
         [InlineData('\0', "\u0E25", true)]
         [InlineData('\0', "", false)]
+        // A letter typed in the same long frame does not turn ] into a letter key
+        [InlineData(']', "a]", false)]
+        // A keyboard program can type a letter although the layout says otherwise
+        [InlineData('[', "\u0E1A", true)]
         public void TypesLetter_ByLayoutOrTypedText(char layoutChar, string typed, bool expected)
         {
             Assert.Equal(expected, LetterKeyGuard.TypesLetter(layoutChar, typed.ToCharArray()));

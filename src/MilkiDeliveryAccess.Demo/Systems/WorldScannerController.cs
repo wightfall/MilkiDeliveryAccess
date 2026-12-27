@@ -90,6 +90,15 @@ namespace MilkiDeliveryAccess.Demo.Systems
             return true;
         }
 
+        /// <summary>The entries hold finished text, so build them again. The selected one stays selected.</summary>
+        public void OnLanguageChanged(WorldNavigationController worldNav)
+        {
+            if (IsOpen)
+            {
+                _model.UpdateEntries(worldNav.BuildScannerEntries(), sortLeftToRight: true);
+            }
+        }
+
         public void Close(bool announce = false)
         {
             if (!IsOpen) return;

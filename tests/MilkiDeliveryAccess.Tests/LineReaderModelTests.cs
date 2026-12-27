@@ -13,6 +13,24 @@ namespace MilkiDeliveryAccess.Tests
             return loc;
         }
 
+        [Theory]
+        [InlineData(true, 2)]
+        [InlineData(false, 0)]
+        public void SetLines_InAnotherLanguage_CanKeepThePosition(bool keepPosition, int expected)
+        {
+            var reader = new LineReaderModel();
+            reader.SetLines(new[] { "one", "two", "three", "four" });
+            var loc = new LocalizationManager(loadEmbeddedResources: true);
+            reader.MoveNext(loc);
+            reader.MoveNext(loc);
+
+            reader.SetLines(new[] { "a", "b", "c", "d" }, keepPosition: keepPosition);
+            Assert.Equal(expected, reader.CurrentIndex);
+
+            reader.SetLines(new[] { "a" }, keepPosition: keepPosition);
+            Assert.Equal(0, reader.CurrentIndex);
+        }
+
         [Fact]
         public void EmptyReader_ReturnsEmptyWithoutThrowing()
         {

@@ -21,6 +21,7 @@ namespace MilkiDeliveryAccess.Tests
             yield return new object[] { new IOException("Unable to read data", socket), true };
             yield return new object[] { new HttpRequestException("No such host", socket), true };
             yield return new object[] { new HttpRequestException("sending", new IOException("ended early")), true };
+            yield return new object[] { new IOException("unexpected EOF") { Source = "System.Net.Security" }, true };
             yield return new object[] { new TaskCanceledException(), true };
             yield return new object[] { new HttpRequestException("404 (Not Found)"), false };
             yield return new object[] { new IOException("There is not enough space on the disk."), false };
@@ -53,6 +54,7 @@ namespace MilkiDeliveryAccess.Tests
             var result = await new GitHubUpdateChecker(httpClient: offline).CheckForUpdateAsync(SemVer.Parse("1.0.0"), GameEdition.Demo);
             Assert.False(result.Success);
             Assert.True(result.ConnectionFailed);
+            Assert.StartsWith("No such host ", result.ErrorDetails);
 
             using var notFound = new HttpClient(new NotFoundHandler());
             result = await new GitHubUpdateChecker(httpClient: notFound).CheckForUpdateAsync(SemVer.Parse("1.0.0"), GameEdition.Demo);

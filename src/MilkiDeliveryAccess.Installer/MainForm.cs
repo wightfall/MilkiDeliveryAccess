@@ -33,7 +33,8 @@ namespace MilkiDeliveryAccess.Installer
 
         private readonly List<DetectedGameInstall> _detectedInstalls = new List<DetectedGameInstall>();
         private GitHubReleaseInfo? _latestRelease;
-        private string? _lastUpdateError;
+        // Built when it is shown, so it follows the language of the window.
+        private Func<string>? _lastUpdateError;
         private bool _noPublishedRelease;
         private bool _isBusy;
         private CancellationTokenSource? _downloadCts;
@@ -1169,13 +1170,30 @@ namespace MilkiDeliveryAccess.Installer
                 return;
             }
 
-            if (!string.IsNullOrWhiteSpace(_lastUpdateError))
+            if (_lastUpdateError != null)
             {
-                MarkdownRichTextRenderer.RenderPlainMessage(_txtWhatsNew, _ui.T("installer.whats_new.failed", _lastUpdateError!), Font);
+                MarkdownRichTextRenderer.RenderPlainMessage(_txtWhatsNew, _ui.T("installer.whats_new.failed", _lastUpdateError()), Font);
                 return;
             }
 
             MarkdownRichTextRenderer.RenderPlainMessage(_txtWhatsNew, _ui.T("installer.whats_new.not_checked"), Font);
+        }
+
+        /// <summary>
+        /// Returns the text for a failed check. The system's own words go to the Activity Log, because a wrong clock or a
+        /// proxy also counts as a connection problem.
+        /// </summary>
+        private Func<string> DescribeCheckError(UpdateCheckResult result)
+        {
+            if (!result.ConnectionFailed) return () => FormatApiError(result.ErrorMessage);
+
+            LogErrorDetails(result.ErrorDetails);
+            return () => _ui.ConnectionFailed;
+        }
+
+        private void LogErrorDetails(string? details)
+        {
+            if (!string.IsNullOrWhiteSpace(details)) AppendLog(_ui.ErrorDetails(details!));
         }
 
         private string FormatApiError(string? rawError)
@@ -1218,9 +1236,9 @@ namespace MilkiDeliveryAccess.Installer
 
                 if (!result.Success)
                 {
-                    _lastUpdateError = result.ConnectionFailed ? _ui.ConnectionFailed : FormatApiError(result.ErrorMessage);
+                    _lastUpdateError = DescribeCheckError(result);
                     _noPublishedRelease = false;
-                    finalStatus = _ui.T("installer.status.update_check_failed", _lastUpdateError);
+                    finalStatus = _ui.T("installer.status.update_check_failed", _lastUpdateError());
                     speakFinal = true;
                     return;
                 }
@@ -1256,8 +1274,8 @@ namespace MilkiDeliveryAccess.Installer
             }
             catch (OperationCanceledException)
             {
-                _lastUpdateError = _ui.Bi("Request timed out.", "หมดเวลาเชื่อมต่อ");
-                finalStatus = _ui.T("installer.status.update_check_failed", _lastUpdateError);
+                _lastUpdateError = () => _ui.Bi("Request timed out.", "หมดเวลาเชื่อมต่อ");
+                finalStatus = _ui.T("installer.status.update_check_failed", _lastUpdateError());
                 speakFinal = true;
             }
             finally
@@ -1322,8 +1340,8 @@ namespace MilkiDeliveryAccess.Installer
 
                     if (!check.Success)
                     {
-                        _lastUpdateError = check.ConnectionFailed ? _ui.ConnectionFailed : FormatApiError(check.ErrorMessage);
-                        finalStatus = _ui.T("installer.status.update_check_failed", _lastUpdateError);
+                        _lastUpdateError = DescribeCheckError(check);
+                        finalStatus = _ui.T("installer.status.update_check_failed", _lastUpdateError());
                         return;
                     }
                     _lastUpdateError = null;
@@ -1467,7 +1485,9 @@ namespace MilkiDeliveryAccess.Installer
             }
             catch (Exception ex)
             {
-                finalStatus = _ui.T("installer.status.install_failed", ConnectionProblem.Is(ex) ? _ui.ConnectionFailed : ex.Message);
+                bool connectionFailed = ConnectionProblem.Is(ex);
+                if (connectionFailed && !IsDisposed) LogErrorDetails(ConnectionProblem.Describe(ex));
+                finalStatus = _ui.T("installer.status.install_failed", connectionFailed ? _ui.ConnectionFailed : ex.Message);
             }
             finally
             {

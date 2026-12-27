@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -22,13 +23,24 @@ namespace MilkiDeliveryAccess.Core.Updating
                 }
 
                 // Thrown when the server closes the connection too early. Other IO errors, such as a full disk, are not.
-                if (e is IOException && e.Source == "System.Net.Http")
+                if (e is IOException && (e.Source == "System.Net.Http" || e.Source == "System.Net.Security"))
                 {
                     return true;
                 }
             }
 
             return false;
+        }
+
+        /// <summary>The error with its causes in the system's own words, for the log.</summary>
+        public static string Describe(Exception error)
+        {
+            var messages = new List<string>();
+            for (Exception? e = error; e != null; e = e.InnerException)
+            {
+                if (!messages.Contains(e.Message)) messages.Add(e.Message);
+            }
+            return string.Join(" ", messages);
         }
     }
 }

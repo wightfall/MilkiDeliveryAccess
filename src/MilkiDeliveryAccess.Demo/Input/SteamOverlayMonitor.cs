@@ -169,6 +169,9 @@ namespace MilkiDeliveryAccess.Demo.Input
         private static extern uint MapVirtualKeyW(uint uCode, uint uMapType);
 
         private readonly int _currentProcessId;
+        private readonly DateTime _gameStartedUtc = DateTime.MinValue.AddDays(1);
+        private float _overlayProcessTimer;
+        private bool _overlayProcessSeen;
         private readonly SteamOverlayTracker _tracker;
         private readonly Action<string>? _log;
         private readonly Action<string>? _logDebug;
@@ -193,6 +196,7 @@ namespace MilkiDeliveryAccess.Demo.Input
         private long _lastLogOffset;
         private float _moduleCheckTimer;
         private float _logPollTimer;
+        private const float OverlayProcessCheckSeconds = 3f;
 
         // Hook-thread-tracked physical modifier & key state (updated globally on all real WH_KEYBOARD_LL events,
         // completely immune to GameOverlayRenderer64.dll's hooked GetAsyncKeyState).
@@ -250,6 +254,10 @@ namespace MilkiDeliveryAccess.Demo.Input
         public bool IsLowLevelHookInstalled => _hookInstalled;
         public bool MatchedCurrentPid => _tracker.MatchedCurrentPid;
         public bool IsShiftPhysicallyHeld => _lShiftDown || _rShiftDown;
+
+        /// <summary>True when Tab was let go before the overlay closed. Set on the frame on which it closed.</summary>
+        public bool TabReleasedWhileOpen { get; private set; }
+
         public bool IsAutoDismissActive => _autoDismissInProgress || _sendingAutoDismissClose;
         public bool ShouldPreHoldShiftTabSpeech =>
             _isSteamOverlayLoaded
@@ -284,7 +292,18 @@ namespace MilkiDeliveryAccess.Demo.Input
         {
             _log = log;
             _logDebug = logDebug ?? log;
-            _currentProcessId = Process.GetCurrentProcess().Id;
+            using (Process game = Process.GetCurrentProcess())
+            {
+                _currentProcessId = game.Id;
+                try
+                {
+                    _gameStartedUtc = game.StartTime.ToUniversalTime();
+                }
+                catch (Exception)
+                {
+                    // Then the newest matching log is used, whatever its age.
+                }
+            }
             _tracker = new SteamOverlayTracker(_currentProcessId);
             _hookProc = HookCallback;
 
@@ -381,6 +400,19 @@ namespace MilkiDeliveryAccess.Demo.Input
                         _logPollTimer = 0f;
                         PollSteamOverlayLog(ref rawOpened, ref rawClosed);
                     }
+
+                    if (!_isOverlayOpen)
+                    {
+                        _overlayProcessTimer = 0f;
+                        _overlayProcessSeen = false;
+                    }
+                    else if (_readWholeLog && !rawOpened && IsOverlayProcessGone(dt))
+                    {
+                        _log?.Invoke("SteamOverlayMonitor: Steam's overlay process ended while the overlay was open; treating it as closed.");
+                        _tracker.Reset(preserveMatchedPid: true);
+                        _isOverlayOpen = false;
+                        rawClosed = true;
+                    }
                 }
             }
 
@@ -442,6 +474,11 @@ namespace MilkiDeliveryAccess.Demo.Input
             }
             else if (rawClosed)
             {
+                long lastShiftTab = Math.Max(
+                    Interlocked.Read(ref _lastUnityShiftTabTimestamp),
+                    Interlocked.Read(ref _lastConsumedShiftTabTimestamp));
+                TabReleasedWhileOpen = !_tabPhysicalDown && Interlocked.Read(ref _lastTabUpTimestamp) > lastShiftTab;
+
                 // Clear hook-tracked modifier/swallow flags when overlay closes so a Shift or Tab key-up
                 // that happens after Steam Overlay closes can never leave HookCallback state stale.
                 ResetHookTrackedState();
@@ -579,6 +616,18 @@ namespace MilkiDeliveryAccess.Demo.Input
             if (!_isOverlayOpen && !_autoDismissInProgress)
             {
                 Interlocked.Exchange(ref _lastTabUpTimestamp, Stopwatch.GetTimestamp());
+            }
+        }
+
+        /// <summary>
+        /// Shift was let go on the frame on which the overlay may be noticed. Without this a quick Tab after that would
+        /// still count as Shift+Tab.
+        /// </summary>
+        public void NotifyUnityShiftReleased()
+        {
+            if (!_isOverlayOpen && !_autoDismissInProgress)
+            {
+                _unityShiftHeld = false;
             }
         }
 
@@ -975,6 +1024,37 @@ namespace MilkiDeliveryAccess.Demo.Input
         }
 
         /// <summary>
+        /// The game's own overlay log may not say so when Steam's overlay process ends while the overlay is open. The mod
+        /// would then ignore its keys for good, so look every few seconds whether that process still runs.
+        /// </summary>
+        private bool IsOverlayProcessGone(float dt)
+        {
+            _overlayProcessTimer += dt;
+            if (_overlayProcessTimer < OverlayProcessCheckSeconds) return false;
+            _overlayProcessTimer = 0f;
+
+            try
+            {
+                foreach (string name in new[] { "gameoverlayui64", "gameoverlayui" })
+                {
+                    Process[] found = Process.GetProcessesByName(name);
+                    foreach (Process process in found) process.Dispose();
+                    if (found.Length > 0)
+                    {
+                        _overlayProcessSeen = true;
+                        return false;
+                    }
+                }
+                return _overlayProcessSeen;
+            }
+            catch (Exception ex)
+            {
+                _logDebug?.Invoke($"SteamOverlayMonitor: cannot look for the overlay process: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
         /// Finds the <c>gameoverlay_renderer*.txt</c> log that Steam writes for this process alone, or <c>null</c> on
         /// Steam versions without one; then the log shared by all games is used.
         /// </summary>
@@ -984,6 +1064,8 @@ namespace MilkiDeliveryAccess.Demo.Input
             {
                 if (!Directory.Exists(logsDir)) return null;
 
+                string? newest = null;
+                DateTime newestWritten = _gameStartedUtc.AddSeconds(-10);
                 foreach (string file in Directory.GetFiles(logsDir, "gameoverlay_renderer*.txt"))
                 {
                     if (file.EndsWith(".previous.txt", StringComparison.OrdinalIgnoreCase)) continue;
@@ -995,7 +1077,13 @@ namespace MilkiDeliveryAccess.Demo.Input
                         string firstLine = SteamOverlayTracker.DecodeAsciiSafe(_readBuffer, read).Split('\n')[0];
                         if (SteamOverlayTracker.TryParseRendererPid(firstLine, out int pid) && pid == _currentProcessId)
                         {
-                            return file;
+                            // Windows uses process numbers again, so an old log can name the same one.
+                            DateTime written = File.GetLastWriteTimeUtc(file);
+                            if (written >= newestWritten)
+                            {
+                                newest = file;
+                                newestWritten = written;
+                            }
                         }
                     }
                     catch (Exception ex)
@@ -1004,6 +1092,7 @@ namespace MilkiDeliveryAccess.Demo.Input
                         _logDebug?.Invoke($"SteamOverlayMonitor: cannot read {Path.GetFileName(file)}: {ex.Message}");
                     }
                 }
+                return newest;
             }
             catch (Exception ex)
             {

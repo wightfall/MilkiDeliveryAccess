@@ -190,7 +190,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (_dialogueLines.HasLines && _buildDialogueLines != null)
             {
-                SetDialogueLines(_buildDialogueLines);
+                SyncLineReader(_dialogueLines);
+                _dialogueLines.SetLines(_buildDialogueLines(), _loc.CurrentLanguage, keepPosition: true);
             }
 
             // Letters are set up once per panel. The buttons follow the language by themselves; the text does not.
@@ -1624,15 +1625,16 @@ namespace MilkiDeliveryAccess.Demo.Systems
             ConfigureLetterNav(readerSourceLines, buttons, keepFocus: false);
 
             string announcement = _loc.JoinSentences(paragraphs.ToArray());
-            _speech.Enqueue(announcement, useQueuedPriority ? SpeechPriority.Queued : SpeechPriority.Interrupt);
-            if (_letterNav.IsOnButton)
-            {
-                string buttonSpeech = _letterNav.FormatCurrentAnnouncement(_loc);
-                if (!string.IsNullOrEmpty(buttonSpeech))
+            MilkiDeliveryAccessPlugin.Instance?.SpeakOpening(
+                ScreenId.DemoLetters,
+                () =>
                 {
-                    _speech.Enqueue(buttonSpeech, SpeechPriority.Queued);
-                }
-            }
+                    if (activePanel == null || !activePanel.activeInHierarchy) return string.Empty;
+                    CollectLetterText(activePanel, out _, out var current);
+                    if (_letterNav.IsOnButton) current.Add(_letterNav.FormatCurrentAnnouncement(_loc));
+                    return _loc.JoinSentences(current.ToArray());
+                },
+                useQueuedPriority ? SpeechPriority.Queued : SpeechPriority.Interrupt);
 
             if (SceneTransitionManager.CurrentScene == SceneTransitionManager.SCENE_GAME_MAIN)
             {
@@ -1712,11 +1714,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             if (IsWaitingForEndingLetter(mgr, activePanel))
             {
-                if (_endingWaitStartedAt < 0f || input.Cancel || input.Confirm)
+                if (_endingWaitSeconds < 0f || input.Cancel || input.Confirm)
                 {
-                    if (_endingWaitStartedAt < 0f) _endingWaitStartedAt = Time.unscaledTime;
                     _speech.Enqueue(_loc.T("mod.ending_starting"), input.Cancel || input.Confirm ? SpeechPriority.Interrupt : SpeechPriority.Queued);
                 }
+                _endingWaitSeconds = Mathf.Max(0f, _endingWaitSeconds) + Mathf.Min(Time.unscaledDeltaTime, 0.25f);
                 return;
             }
 
@@ -1778,13 +1780,14 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (_lastAnnouncedLetterPanel == activePanel
                 || activePanel != GameReflection.GetField<GameObject>(GameReflection.Letters_Ending, mgr))
             {
-                _endingWaitStartedAt = -1f;
+                _endingWaitSeconds = -1f;
                 return false;
             }
-            return _endingWaitStartedAt < 0f || Time.unscaledTime - _endingWaitStartedAt < 20f;
+            return _endingWaitSeconds < 20f;
         }
 
-        private float _endingWaitStartedAt = -1f;
+        // Counted per frame here, so time spent in a mod menu or another window, which can stop the ending, is left out.
+        private float _endingWaitSeconds = -1f;
 
         private static GameObject? GetActiveLetterSubpanel(TEMP_LettersManager mgr)
         {

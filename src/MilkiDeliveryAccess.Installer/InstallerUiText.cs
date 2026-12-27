@@ -144,6 +144,7 @@ namespace MilkiDeliveryAccess.Installer
         public string ConnectionFailed => Bi(
             "GitHub could not be reached or the connection was lost. Check your internet connection and try again.",
             "เชื่อมต่อ GitHub ไม่ได้หรือการเชื่อมต่อหลุด กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง");
+        public string ErrorDetails(string details) => Bi("Technical details: ", "รายละเอียดทางเทคนิค: ") + details;
         public string DownloadStalled => Bi(
             "The download stopped responding. Check your internet connection and try again.",
             "การดาวน์โหลดหยุดตอบสนอง กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง");

@@ -128,6 +128,9 @@ namespace MilkiDeliveryAccess.Core.Updating
         /// <summary>True when GitHub could not be reached or the connection was lost.</summary>
         public bool ConnectionFailed { get; private set; }
 
+        /// <summary>The error with its causes in the system's own words, or <c>null</c> when there is nothing to add.</summary>
+        public string? ErrorDetails { get; private set; }
+
         private UpdateCheckResult(
             bool success,
             bool updateAvailable,
@@ -157,6 +160,7 @@ namespace MilkiDeliveryAccess.Core.Updating
         {
             UpdateCheckResult result = Fail(current, error.Message);
             result.ConnectionFailed = ConnectionProblem.Is(error);
+            result.ErrorDetails = ConnectionProblem.Describe(error);
             return result;
         }
     }

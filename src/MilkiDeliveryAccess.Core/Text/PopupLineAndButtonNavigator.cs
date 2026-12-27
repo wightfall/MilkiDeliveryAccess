@@ -730,6 +730,13 @@ namespace MilkiDeliveryAccess.Core.Text
                 return string.Empty;
             }
 
+            if (parts.Count > 1 && parts[0] == btn.Label)
+            {
+                // A label can be a whole sentence, such as "Sleep until tomorrow."; more words follow it here.
+                string trimmed = btn.Label.TrimEnd(' ', '.');
+                if (trimmed.Length > 0) parts[0] = trimmed;
+            }
+
             return TextSanitizer.NormalizeForSpeech(string.Join(", ", parts), loc.CurrentLanguage);
         }
 

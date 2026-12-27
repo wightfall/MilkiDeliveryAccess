@@ -352,13 +352,13 @@ namespace MilkiDeliveryAccess.Core.Updating
 
                 foreach (string file in Directory.GetFiles(dir))
                 {
-                    names.Add(Path.GetFileName(file));
+                    if (!IsSystemFile(file)) names.Add(Path.GetFileName(file));
                 }
                 foreach (string folder in Directory.GetDirectories(dir))
                 {
                     string name = Path.GetFileName(folder);
                     if (string.Equals(name, PluginFolderName, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Length > 0)
+                    if (Array.Exists(Directory.GetFiles(folder, "*", SearchOption.AllDirectories), f => !IsSystemFile(f)))
                     {
                         names.Add(name);
                     }
@@ -366,6 +366,15 @@ namespace MilkiDeliveryAccess.Core.Updating
             }
 
             return names;
+        }
+
+        /// <summary>True for files that Windows or macOS put into folders by themselves.</summary>
+        private static bool IsSystemFile(string file)
+        {
+            string name = Path.GetFileName(file);
+            return string.Equals(name, "desktop.ini", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "Thumbs.db", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, ".DS_Store", StringComparison.OrdinalIgnoreCase);
         }
 
         public static InstallOperationResult InstallFromZip(
@@ -554,6 +563,11 @@ namespace MilkiDeliveryAccess.Core.Updating
                         {
                             continue;
                         }
+                        if (isPluginFile)
+                        {
+                            // Removed with the plugin folder below, which leaves folders alone that are only links.
+                            continue;
+                        }
 
                         string fullPath = Path.GetFullPath(Path.Combine(gameDir, relPath));
                         if (fullPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(fullPath))
@@ -583,20 +597,8 @@ namespace MilkiDeliveryAccess.Core.Updating
                 bool keptPlayerLocales = false;
                 if (Directory.Exists(pluginDir))
                 {
-                    foreach (string f in Directory.GetFiles(pluginDir, "*", SearchOption.AllDirectories))
-                    {
-                        if (!removeUserConfig && IsPlayerLocaleFile(pluginDir, f))
-                        {
-                            keptPlayerLocales = true;
-                            continue;
-                        }
-                        File.Delete(f);
-                        removed++;
-                    }
-                    if (!keptPlayerLocales)
-                    {
-                        Directory.Delete(pluginDir, recursive: true);
-                    }
+                    removed += DeleteTree(pluginDir, removeUserConfig ? null : f => IsPlayerLocaleFile(pluginDir, f));
+                    keptPlayerLocales = Directory.Exists(pluginDir);
                 }
 
                 if (removeBepInEx)
@@ -617,8 +619,7 @@ namespace MilkiDeliveryAccess.Core.Updating
                     {
                         if (removeUserConfig)
                         {
-                            removed += CountFilesSafe(bepDir);
-                            Directory.Delete(bepDir, recursive: true);
+                            removed += DeleteTree(bepDir);
                         }
                         else
                         {
@@ -629,8 +630,7 @@ namespace MilkiDeliveryAccess.Core.Updating
                                 string subPath = Path.Combine(bepDir, sub);
                                 if (Directory.Exists(subPath))
                                 {
-                                    removed += CountFilesSafe(subPath);
-                                    Directory.Delete(subPath, recursive: true);
+                                    removed += DeleteTree(subPath);
                                 }
                             }
                             string logFile = Path.Combine(bepDir, "LogOutput.log");
@@ -733,15 +733,46 @@ namespace MilkiDeliveryAccess.Core.Updating
                    (string.Equals(ext, ".txt", StringComparison.OrdinalIgnoreCase) || string.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase));
         }
 
-        private static int CountFilesSafe(string directory)
+        /// <summary>
+        /// Deletes a folder with everything in it and returns the number of deleted files. A folder that is only a link to
+        /// another place (a junction, for example one a translator made for <c>locales</c>) is removed as a link: the files
+        /// it points to belong to the player.
+        /// </summary>
+        /// <param name="keep">Files to leave in place, together with the folders that hold them.</param>
+        private static int DeleteTree(string dir, Predicate<string>? keep = null)
+        {
+            if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+            {
+                if (keep == null || !HoldsFile(dir, keep)) Directory.Delete(dir);
+                return 0;
+            }
+
+            int removed = 0;
+            foreach (string file in Directory.GetFiles(dir))
+            {
+                if (keep != null && keep(file)) continue;
+                File.Delete(file);
+                removed++;
+            }
+            foreach (string folder in Directory.GetDirectories(dir))
+            {
+                removed += DeleteTree(folder, keep);
+            }
+
+            if (Directory.GetFileSystemEntries(dir).Length == 0) Directory.Delete(dir);
+            return removed;
+        }
+
+        private static bool HoldsFile(string linkedDir, Predicate<string> match)
         {
             try
             {
-                return Directory.GetFiles(directory, "*", SearchOption.AllDirectories).Length;
+                return Array.Exists(Directory.GetFiles(linkedDir), match);
             }
-            catch
+            catch (IOException)
             {
-                return 0;
+                // The place the link points to no longer exists.
+                return false;
             }
         }
 

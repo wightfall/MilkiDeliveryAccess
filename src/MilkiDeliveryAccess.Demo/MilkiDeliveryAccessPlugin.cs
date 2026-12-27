@@ -130,6 +130,25 @@ namespace MilkiDeliveryAccess.Demo
             _missedOpeningScreen = screen;
         }
 
+        private const int MaxMissedBubbles = 4;
+        private readonly List<Func<string>> _missedBubbles = new List<Func<string>>();
+
+        /// <summary>
+        /// Speaks a tutorial or shop bubble. These appear next to a screen instead of being one, so when the player is
+        /// away they are kept apart from <see cref="SpeakOpening"/> and spoken after it.
+        /// </summary>
+        /// <param name="buildMessage">Returns an empty text when the bubble is no longer there.</param>
+        internal void SpeakBubble(Func<string> buildMessage, SpeechPriority priority)
+        {
+            if (CanSpeakGameEvent())
+            {
+                Speech.Enqueue(buildMessage(), priority);
+                return;
+            }
+            if (_missedBubbles.Count == MaxMissedBubbles) _missedBubbles.RemoveAt(0);
+            _missedBubbles.Add(buildMessage);
+        }
+
         private bool IsMissedOpeningFor(ScreenId screen)
         {
             return _missedOpening != null && screen == _missedOpeningScreen;
@@ -137,7 +156,7 @@ namespace MilkiDeliveryAccess.Demo
 
         private void SpeakMissedOpening(ScreenId current)
         {
-            if (_missedOpening == null
+            if ((_missedOpening == null && _missedBubbles.Count == 0)
                 || IsAnyModOverlayOpen
                 || Time.unscaledTime < _missedOpeningReadyAt
                 || current == ScreenId.Unknown
@@ -148,12 +167,20 @@ namespace MilkiDeliveryAccess.Demo
                 return;
             }
 
-            Func<string> buildMessage = _missedOpening;
+            Func<string>? buildMessage = _missedOpening;
             bool stillOpen = IsMissedOpeningFor(current);
             _missedOpening = null;
-            if (stillOpen)
+            if (stillOpen && buildMessage != null)
             {
                 Speech.Enqueue(buildMessage(), SpeechPriority.Queued);
+            }
+
+            var bubbles = _missedBubbles.ToArray();
+            _missedBubbles.Clear();
+            foreach (Func<string> buildBubble in bubbles)
+            {
+                string text = buildBubble();
+                if (text.Length > 0) Speech.Enqueue(text, SpeechPriority.Queued);
             }
         }
 
@@ -298,6 +325,7 @@ namespace MilkiDeliveryAccess.Demo
             }
             FocusManager?.OnLanguageChanged();
             _fsi?.OnLanguageChanged();
+            if (_worldNav != null) _worldScanner?.OnLanguageChanged(_worldNav);
             LogDebug($"LanguageChanged -> '{newCode}'");
         }
 
@@ -666,6 +694,10 @@ namespace MilkiDeliveryAccess.Demo
         {
             // Monitor Steam Overlay state and low-level Shift+Tab / F8 hook before focus gate
             // because Steam Overlay keeps Application.isFocused == true while stealing Unity keyboard input.
+            _input.ReadReleasesBeforeOverlay(out bool tabReleasedNow, out bool shiftReleasedNow);
+            if (tabReleasedNow) _steamOverlay.NotifyUnityTabReleased();
+            if (shiftReleasedNow) _steamOverlay.NotifyUnityShiftReleased();
+
             _steamOverlay.Update(
                 Settings.EnableShiftTabNavigation,
                 out bool steamOverlayOpened,
@@ -737,7 +769,7 @@ namespace MilkiDeliveryAccess.Demo
             }
             else if (steamOverlaySilentRecovered)
             {
-                _input.OnSilentOverlayDismissed();
+                _input.OnSilentOverlayDismissed(_steamOverlay.TabReleasedWhileOpen);
                 if (EventSystem.current != null)
                 {
                     EventSystem.current.sendNavigationEvents = false;
@@ -1057,7 +1089,7 @@ namespace MilkiDeliveryAccess.Demo
 
             // Always reset type-ahead buffers AND discard opening-hotkey text bleed
             // whenever the active screen changes (e.g. pressing I, M, Q, G, or E).
-            _input?.DiscardTypedText(swallowNextNativeFrame: true);
+            _input?.DiscardTypedText(swallowNextNativeFrame: true, screenChanged: true);
             FocusManager?.ResetFirstLetter();
             _menuCtrl?.ResetFirstLetter();
 

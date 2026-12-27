@@ -24,6 +24,15 @@ namespace MilkiDeliveryAccess.Core.Input
 
             if (typedThisFrame != null)
             {
+                // The key typed its own character, so a letter in the same frame came from another key.
+                for (int i = 0; i < typedThisFrame.Count; i++)
+                {
+                    if (layoutChar != 0 && typedThisFrame[i] == (char)(layoutChar & 0xFFFF))
+                    {
+                        return false;
+                    }
+                }
+
                 for (int i = 0; i < typedThisFrame.Count; i++)
                 {
                     if (FirstLetterNavigator.IsNavigableCharacter(typedThisFrame[i], allowCombiningMarks: true))

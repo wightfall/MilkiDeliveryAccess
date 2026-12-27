@@ -30,6 +30,9 @@ namespace MilkiDeliveryAccess.Core.Input
         private const int RepeatMinDownFrames = 3;
         private const float RepeatMinDownSeconds = 0.06f;
 
+        // How long Windows may say "up" for a key that Unity already reported as pressed, after the overlay closed.
+        private const float OsRiseWaitSeconds = 0.1f;
+
         private readonly int _osConfirmFrames;
         private bool _osTabPrevDown;
         private bool _tabFiredForCurrentPhysicalHold;
@@ -38,6 +41,7 @@ namespace MilkiDeliveryAccess.Core.Input
         private float _postOverlayOsSettleRemaining;
         private int _osDownFrames;
         private float _osDownSeconds;
+        private float _awaitingOsRise;
 
         public TabKeyRecoveryTracker(int osConfirmFrames = DefaultOsConfirmFrames)
         {
@@ -57,6 +61,7 @@ namespace MilkiDeliveryAccess.Core.Input
             _postOverlayOsSettleRemaining = 0f;
             _osDownFrames = 0;
             _osDownSeconds = 0f;
+            _awaitingOsRise = 0f;
         }
 
         /// <summary>
@@ -67,8 +72,16 @@ namespace MilkiDeliveryAccess.Core.Input
         /// on an already-held press can never trigger a phantom second <c>Shift+Tab</c>.
         /// Genuine Unity <c>wasPressedThisFrame</c> presses still fire with 0 ms delay during settle.
         /// </summary>
-        public void NotifyOverlaySilentClosed(float settleSeconds = DefaultPostOverlayOsSettleSeconds)
+        /// <param name="tabReleased">True when Tab was let go while the overlay was open. A press after that is a new one,
+        /// not the key repeat of the hold from before.</param>
+        public void NotifyOverlaySilentClosed(float settleSeconds = DefaultPostOverlayOsSettleSeconds, bool tabReleased = false)
         {
+            if (tabReleased)
+            {
+                _osDownFrames = 0;
+                _osDownSeconds = 0f;
+            }
+
             _tabFiredForCurrentPhysicalHold = true;
             _firedViaOsEdgeForCurrentHold = false;
             _osTabConsecutiveDownFrames = 0;
@@ -135,13 +148,31 @@ namespace MilkiDeliveryAccess.Core.Input
                 return unityTabPressed;
             }
 
-            if (unityTabPressed && unityTabReleased)
+            if (_awaitingOsRise > 0f)
             {
-                // Let go and pressed again within one long frame, for example while the game froze for a moment. The OS
-                // state looks like one long hold, but this is a new press.
+                _awaitingOsRise -= Math.Max(0f, dtSeconds);
+                if (unityTabReleased)
+                {
+                    _awaitingOsRise = 0f;
+                }
+                else if (osTabDown && !unityTabPressed)
+                {
+                    // Windows only now reports the press that already counted.
+                    _awaitingOsRise = 0f;
+                    _tabFiredForCurrentPhysicalHold = true;
+                }
+            }
+
+            if (unityTabReleased)
+            {
+                // The OS state can still say "down" when Tab was let go and pressed again within one long frame, for
+                // example while the game froze for a moment. Unity may report that new press now or on the next frame.
                 _osDownFrames = 0;
                 _osDownSeconds = 0f;
-                _firedViaOsEdgeForCurrentHold = false;
+                if (unityTabPressed)
+                {
+                    _firedViaOsEdgeForCurrentHold = false;
+                }
             }
 
             bool isKeyRepeat = _tabFiredForCurrentPhysicalHold
@@ -173,6 +204,7 @@ namespace MilkiDeliveryAccess.Core.Input
                 _tabFiredForCurrentPhysicalHold = osTabDown;
                 _firedViaOsEdgeForCurrentHold = false;
                 _osTabConsecutiveDownFrames = osTabDown ? _osConfirmFrames : 0;
+                _awaitingOsRise = osTabDown || unityTabReleased ? 0f : OsRiseWaitSeconds;
                 return true;
             }
 

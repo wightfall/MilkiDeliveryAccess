@@ -14,6 +14,16 @@ namespace MilkiDeliveryAccess.Tests
             return loc;
         }
 
+        [Theory]
+        [InlineData(true, "Sleep until tomorrow, button")]
+        [InlineData(false, "Sleep until tomorrow.")]
+        public void ButtonLabelThatIsASentence_HasNoFullStopInTheMiddle(bool announceRoles, string expected)
+        {
+            var nav = new PopupLineAndButtonNavigator(announceRoles: announceRoles);
+            nav.Configure(new[] { "Day 1" }, new[] { new PopupButtonItem("Sleep until tomorrow.", isInteractable: true) }, "en", initialButtonIndex: 0);
+            Assert.Equal(expected, nav.FormatCurrentAnnouncement(CreateLoc("en")));
+        }
+
         [Fact]
         public void InteractionPopup_InitialFocusOnButton0_DownToNevermindActivatesButton1NotButton0_EnterOnTextLineRepeatsOnly()
         {
@@ -304,7 +314,7 @@ namespace MilkiDeliveryAccess.Tests
             Assert.DoesNotContain("1 of 2", btn0, StringComparison.Ordinal);
 
             var btn1 = navEn.MoveNext(en);
-            Assert.Equal("Nevermind., button", btn1.Announcement);
+            Assert.Equal("Nevermind, button", btn1.Announcement);
             Assert.DoesNotContain("2 of 2", btn1.Announcement, StringComparison.Ordinal);
 
             var line1 = navEn.First(en);

@@ -125,9 +125,11 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 {
                     plugin.SpeakOpening(ScreenId.Dialogue, BuildMessage, priority);
                 }
-                else if (plugin.CanSpeakGameEvent())
+                else
                 {
-                    plugin.Speech.Enqueue(msg, priority);
+                    plugin.SpeakBubble(
+                        () => __instance != null && __instance.gameObject.activeInHierarchy ? BuildMessage() : string.Empty,
+                        priority);
                 }
             }
             catch (Exception ex)

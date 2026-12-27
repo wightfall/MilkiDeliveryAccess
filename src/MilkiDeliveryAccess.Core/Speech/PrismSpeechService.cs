@@ -210,8 +210,15 @@ namespace MilkiDeliveryAccess.Core.Speech
                 {
                     if (IsGeneralScreenReaderRouteLocked())
                     {
-                        TryMoveFromUiaToDirectScreenReaderLocked();
-                        return true;
+                        if (TryMoveFromUiaToDirectScreenReaderLocked() || IsActiveBackendSupportedNowLocked())
+                        {
+                            return true;
+                        }
+
+                        // The screen reader was closed, so nobody listens on UIA any more: go back to the Windows voice.
+                        _log?.Invoke("PrismSpeechService: no screen reader listens on UIA any more; choosing the voice again.");
+                        FreeBackendLocked();
+                        return AcquireBestBackendLocked();
                     }
 
                     if (IsScreenReaderBackendLocked())
@@ -634,6 +641,12 @@ namespace MilkiDeliveryAccess.Core.Speech
             {
                 _history.RemoveFirst();
             }
+        }
+
+        private bool IsActiveBackendSupportedNowLocked()
+        {
+            var features = (PrismBackendFeature)PrismNative.prism_backend_get_features(_backend);
+            return (features & PrismBackendFeature.IsSupportedAtRuntime) != 0;
         }
 
         private bool IsScreenReaderBackendLocked()

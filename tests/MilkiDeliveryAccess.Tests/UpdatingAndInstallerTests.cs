@@ -753,6 +753,50 @@ namespace MilkiDeliveryAccess.Tests
             }
         }
 
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        public void Uninstall_LinkedLocalesFolder_LeavesThePlayersFilesAlone(bool removeBepInEx, bool removeUserConfig)
+        {
+            if (!OperatingSystem.IsWindows()) return;
+
+            string tempRoot = Path.Combine(Path.GetTempPath(), "mdaccess-link-" + Guid.NewGuid().ToString("N"));
+            string link = string.Empty;
+            try
+            {
+                string gameDir = Path.Combine(tempRoot, "Milki Delivery Demo");
+                CreateFakeGameInstall(gameDir, withBepInEx: true, appId: ModInfo.DemoSteamAppId);
+                string own = Path.Combine(tempRoot, "MyTranslation");
+                Directory.CreateDirectory(Path.Combine(own, "notes"));
+                string[] files = { "mod_en.txt", "mod_fr.txt", "letter.docx", Path.Combine("notes", "todo.txt") };
+                foreach (string name in files) File.WriteAllText(Path.Combine(own, name), "a = b");
+
+                string plugin = Path.Combine(gameDir, "BepInEx", "plugins", "MilkiDeliveryAccess");
+                Directory.CreateDirectory(plugin);
+                File.WriteAllText(Path.Combine(plugin, "MilkiDeliveryAccess.Demo.dll"), "x");
+                link = Path.Combine(plugin, "locales");
+                using (var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    "cmd.exe", $"/c mklink /J \"{link}\" \"{own}\"") { CreateNoWindow = true, UseShellExecute = false }))
+                {
+                    mklink!.WaitForExit();
+                }
+                Assert.True(File.Exists(Path.Combine(link, "mod_fr.txt")));
+
+                var result = ModInstallerEngine.Uninstall(gameDir, removeBepInEx, removeUserConfig);
+
+                Assert.True(result.Success, result.ErrorMessage);
+                foreach (string name in files) Assert.True(File.Exists(Path.Combine(own, name)), name);
+                Assert.False(File.Exists(Path.Combine(plugin, "MilkiDeliveryAccess.Demo.dll")));
+                Assert.Equal(!removeUserConfig, Directory.Exists(link));
+            }
+            finally
+            {
+                if (link.Length > 0 && Directory.Exists(link)) Directory.Delete(link);
+                if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+
         [Fact]
         public void Uninstall_WithOnlyThisModAndEmptyFolders_RemovesLoader()
         {
@@ -763,6 +807,7 @@ namespace MilkiDeliveryAccess.Tests
                 CreateFakeGameInstall(gameDir, withBepInEx: true, appId: ModInfo.DemoSteamAppId);
                 Directory.CreateDirectory(Path.Combine(gameDir, "BepInEx", "patchers"));
                 Directory.CreateDirectory(Path.Combine(gameDir, "BepInEx", "plugins", "EmptyLeftover"));
+                File.WriteAllText(Path.Combine(gameDir, "BepInEx", "plugins", "desktop.ini"), "x");
 
                 var result = ModInstallerEngine.Uninstall(gameDir, removeBepInEx: true, removeUserConfig: false);
 
