@@ -27,7 +27,7 @@ Powered by **[PRISM v0.18.4](https://github.com/ethindp/prism)** (`prism.dll` x6
 - **ZoomText**, **Sense Reader**, **ZDSR**, **PC-Talker**, **Boy PC Reader**, **System Access**, **Window-Eyes**
 - **Automatic Fallback Speech Engines:** **Windows OneCore** and **Microsoft SAPI 5** when no dedicated screen reader is running
 - **Thread-Safe Speech Queue & Smart Backend Probing:** Coalesces same-frame queued announcements using language-aware sentence joining so startup/transition/popup speech (such as the Demo welcome notice) is never cut off, and never calls `prism_backend_stop` on scene loads when a dedicated screen reader is already active.
-- Press **`F5`** at any time in-game to reconnect right away if you start or restart your screen reader while playing. The mod also does this by itself within seconds for NVDA and JAWS.
+- Press **`F5`** at any time in-game to reconnect right away if you start or restart your screen reader while playing. The mod also does this by itself within seconds for NVDA and JAWS. While NVDA is closed or still starting, the Windows voice speaks for it.
 
 ---
 
@@ -57,7 +57,7 @@ Powered by **[PRISM v0.18.4](https://github.com/ethindp/prism)** (`prism.dll` x6
 - **Full Coverage Polish:** Announces the Day 2+ bike travel fast-forward tutorial bubble, quest rewards (`Reward: ...`), accurate Quests Book pagination (`Page X of N` with boundary tick), empty-quest crash guard on `QuestsUI.Refresh`, night-unusable interactable indicator (`Unavailable at night`), accurate Map travel duration (`1 hour` / `2 hours`), exhaustion pass-out notice and Milki cow happiness on Night Summary, persistent in-game `AutoEnableAutoClickAnimals` / `IsBigCursor` settings across scene loads, path-unblocked announcements, and HUD unread quest / new item badges.
 - **Opt-In Debug Test Commands (`EnableDebugCommands`):** Off by default; enable in `F6` Mod Settings or config for file-driven (`debug_commands.txt` -> `debug_command_result.txt`) and `F9` / `Shift+F9` verification of hard-to-reach screens, letters, day states, road events, and cue audits.
 - **Context-Sensitive Help (`F1`):** Speaks exact, localized controls (including `Home`/`End` across all 16 menu screens and Gameplay Message Buffer shortcuts) across all **26** `ScreenId` states (22 game/loading/transition screens + `HelpBrowser`, `ModSettings`, `WorldScanner`, `Unknown`).
-- **Bilingual English & Thai Plain-Text `.txt` Localization (`F4`):** Includes **765** mod & installer UI strings (`mod_en.txt` / `mod_th.txt`, including full `.gamepad` adaptive help and prompt variants) and a complete **944 / 944** natural Thai translation of *Milki Delivery Demo*'s English game text (`game_th.txt`), with language-aware punctuation (zero accidental `..` in English; space-joined with zero stray ASCII `.` in Thai and other non-ASCII-period scripts).
+- **Bilingual English & Thai Plain-Text `.txt` Localization (`F4`):** Includes **766** mod & installer UI strings (`mod_en.txt` / `mod_th.txt`, including full `.gamepad` adaptive help and prompt variants) and a complete **944 / 944** natural Thai translation of *Milki Delivery Demo*'s English game text (`game_th.txt`), with language-aware punctuation (zero accidental `..` in English; space-joined with zero stray ASCII `.` in Thai and other non-ASCII-period scripts).
 - **Single-File Standalone Windows Installer & GitHub Updater:** Distributed as a lightweight ~**2 MB** single-file **`MilkiDeliveryAccess-Installer-v1.4.2-win-x64.exe`** on GitHub Releases (framework-dependent `.NET 6+ Windows Desktop Runtime` with automatic `<RollForward>Major</RollForward>` to .NET 6/8/9/10; embeds `prism.dll` extracted once to `%LOCALAPPDATA%\MilkiDeliveryAccess\native\prism-0.18.4\` and EN/TH locales — no `.zip` extraction required!). Bilingual (EN/TH) WinForms app with clean screen-reader focus (uses `QuietRichTextBox` to suppress `.NET 6+` `RichTextBox.OnGotFocus` UIA `MostRecent` speech cutoffs on NVDA/JAWS/Narrator, crisp deterministic `Tab`/`Shift+Tab` order, zero duplicate Release Notes buttons), GitHub-style **Markdown-formatted Release Notes** with a keyboard-accessible **Detected Links** list, automatic Steam library & registry detection, **SHA-256 package checksum verification**, running-game protection, two-pass Zip Slip validation, local `.zip` install, safe config-preserving uninstall, automatic fresh-install `BepInEx.cfg` disk-logging setup, and `F1` help.
 
 ---
@@ -216,8 +216,8 @@ Press **`F7`** while stopped at a location to open the World Scanner and hear a 
 
 Starting in **`v1.1.0`**, all canonical localization files use a clean, human-editable **plain-text `.txt`** format stored in `BepInEx\plugins\MilkiDeliveryAccess\locales\` (and embedded in `MilkiDeliveryAccess.Core` for built-in EN/TH):
 
-- `locales/mod_en.txt` — **765** mod & installer UI strings (English, including `.gamepad` adaptive prompt variants)
-- `locales/mod_th.txt` — **765** mod & installer UI strings (Thai, including `.gamepad` adaptive prompt variants)
+- `locales/mod_en.txt` — **766** mod & installer UI strings (English, including `.gamepad` adaptive prompt variants)
+- `locales/mod_th.txt` — **766** mod & installer UI strings (Thai, including `.gamepad` adaptive prompt variants)
 - `locales/game_th.txt` — **944** *Milki Delivery Demo* game text translations (Thai)
 
 ### Format & Escaping Rules
@@ -413,7 +413,7 @@ MilkiDeliveryAccess/
 │   └── MilkiDeliveryAccess.Installer/  # net6.0-windows — Single-file accessible WinForms Installer (embedded prism.dll, QuietRichTextBox), What's New & GitHub-Styled Release Notes Updater
 ├── tests/
 │   └── MilkiDeliveryAccess.Tests/      # net6.0 — Comprehensive xUnit test suite
-├── locales/                            # mod_en.txt, mod_th.txt (765 keys), game_th.txt (944 keys)
+├── locales/                            # mod_en.txt, mod_th.txt (766 keys), game_th.txt (944 keys)
 ├── tools/                              # extract_game_strings.py (--out-txt), deploy_local.ps1, package_release.ps1
 └── .github/workflows/                  # ci.yml (.txt validator + builds + tests) & release.yml
 ```

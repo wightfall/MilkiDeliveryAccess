@@ -1038,6 +1038,55 @@ namespace MilkiDeliveryAccess.Tests
             Assert.False(service.Stop());
         }
 
+        [Fact]
+        [TestPriority(4)]
+        public void LiveNativePrismDll_ScreenReaderThatRefusesToSpeak_IsNotUsed()
+        {
+            string? prismDllPath = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && IntPtr.Size == 8 ? FindVendorPrismDll() : null;
+            using var service = new PrismSpeechService();
+            if (prismDllPath == null || !service.Initialize(Path.GetDirectoryName(prismDllPath)!))
+            {
+                return;
+            }
+
+            const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic;
+            object? Call(string method, params object?[] arguments) =>
+                typeof(PrismSpeechService).GetMethod(method, Flags)!.Invoke(service, arguments);
+            var context = (IntPtr)typeof(PrismSpeechService).GetField("_context", Flags)!.GetValue(service)!;
+
+            // The look for a screen reader must neither choose a Windows voice nor the general route.
+            object?[] found = { null, null };
+            var candidate = (IntPtr)Call("TryCreateScreenReaderLocked", found)!;
+            bool screenReaderRuns = candidate != IntPtr.Zero;
+            if (screenReaderRuns)
+            {
+                Assert.True(((PrismBackendFeature)found[0]!).HasFlag(PrismBackendFeature.IsScreenReader));
+                Assert.NotEqual("UIA", PrismNative.PtrToUtf8String(PrismNative.prism_backend_name(candidate)));
+                PrismNative.prism_backend_free(candidate);
+            }
+
+            // Never connected, so it refuses everything, like NVDA in the seconds in which it starts.
+            IntPtr refusing = PrismNative.prism_registry_create(context, PrismNative.BackendNvda);
+            Assert.NotEqual(IntPtr.Zero, refusing);
+            Assert.False((bool)Call("IsReadyToSpeak", refusing)!);
+
+            // A message for it must not stay with it. The build server may have no sound, so do not ask for speech there.
+            Call("FreeBackendLocked");
+            Call("SetActiveBackendLocked", refusing, PrismBackendFeature.IsScreenReader);
+            bool spoken = service.Output("Test of a screen reader that is still starting.");
+            Assert.Equal(screenReaderRuns, service.IsScreenReaderBackend);
+            Assert.True(spoken || !screenReaderRuns);
+            service.Stop();
+
+            // On the Windows voice the look changes the voice only when there is a screen reader.
+            if ((bool)Call("TryUseWindowsVoiceLocked")!)
+            {
+                Assert.False(service.IsScreenReaderBackend);
+                Assert.True(service.RefreshBackend(onlyIfUnavailableOrFallback: true));
+                Assert.Equal(screenReaderRuns, service.IsScreenReaderBackend);
+            }
+        }
+
         private static string? FindVendorPrismDll()
         {
             string? dir = AppContext.BaseDirectory;

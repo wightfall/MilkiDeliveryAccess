@@ -94,9 +94,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (input.ReconnectF5)
             {
                 bool ok = _speech.RefreshBackend(onlyIfUnavailableOrFallback: false);
-                string msg = ok
-                    ? _loc.T("mod.backend_refreshed", _speech.ActiveBackendName)
-                    : _loc.T("mod.backend_unavailable");
+                string msg = !ok
+                    ? _loc.T("mod.backend_unavailable")
+                    : _loc.T(
+                        _speech.IsScreenReaderBackend ? "mod.backend_refreshed" : "mod.backend_windows_voice",
+                        _speech.ActiveBackendName);
                 _speech.Enqueue(msg, SpeechPriority.High);
                 return IsOpen;
             }

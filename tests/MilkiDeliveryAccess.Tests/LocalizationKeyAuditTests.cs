@@ -12,7 +12,7 @@ namespace MilkiDeliveryAccess.Tests
 {
     public sealed class LocalizationKeyAuditTests
     {
-        private const int ExpectedModKeyCount = 765;
+        private const int ExpectedModKeyCount = 766;
         private const int ExpectedGameThKeyCount = 944;
 
         // Matches static string literals passed as the complete first argument to .T("..."), T("..."), .L("..."), or L("...").

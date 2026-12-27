@@ -245,8 +245,7 @@ namespace MilkiDeliveryAccess.Core.Speech
                     return true;
                 }
 
-                FreeBackendLocked();
-                return AcquireBestBackendLocked();
+                return ReacquireBackendLocked();
             }
         }
 
@@ -310,33 +309,7 @@ namespace MilkiDeliveryAccess.Core.Speech
 
             lock (_sync)
             {
-                RecordHistoryLocked(cleaned);
-                LeaveUiaIfNobodyListensLocked();
-
-                if (_disposed || _backend == IntPtr.Zero)
-                {
-                    return false;
-                }
-
-                byte[] utf8 = PrismNative.ToUtf8NullTerminated(cleaned);
-                PrismError err = PrismNative.prism_backend_speak(_backend, utf8, interrupt);
-
-                if (ShouldRecoverLocked(err))
-                {
-                    FreeBackendLocked();
-                    if (AcquireBestBackendLocked())
-                    {
-                        err = PrismNative.prism_backend_speak(_backend, utf8, interrupt);
-                    }
-                }
-
-                if (err == PrismError.Ok)
-                {
-                    _lastNativeEmittedText = cleaned;
-                    _lastNativeEmitTimestampMs = CurrentClockMs();
-                }
-
-                return err == PrismError.Ok;
+                return SendLocked(cleaned, interrupt, withBraille: false);
             }
         }
 
@@ -419,35 +392,59 @@ namespace MilkiDeliveryAccess.Core.Speech
         {
             lock (_sync)
             {
-                RecordHistoryLocked(cleaned);
-                LeaveUiaIfNobodyListensLocked();
-
-                if (_disposed || _backend == IntPtr.Zero)
-                {
-                    return false;
-                }
-
-                byte[] utf8 = PrismNative.ToUtf8NullTerminated(cleaned);
-                PrismError err = InvokeOutputOrSpeakLocked(utf8, interrupt);
-
-                if (ShouldRecoverLocked(err))
-                {
-                    _log?.Invoke($"PrismSpeechService: backend error {err}; re-acquiring backend.");
-                    FreeBackendLocked();
-                    if (AcquireBestBackendLocked())
-                    {
-                        err = InvokeOutputOrSpeakLocked(utf8, interrupt);
-                    }
-                }
-
-                if (err == PrismError.Ok)
-                {
-                    _lastNativeEmittedText = cleaned;
-                    _lastNativeEmitTimestampMs = CurrentClockMs();
-                }
-
-                return err == PrismError.Ok;
+                return SendLocked(cleaned, interrupt, withBraille: true);
             }
+        }
+
+        private bool SendLocked(string cleaned, bool interrupt, bool withBraille)
+        {
+            RecordHistoryLocked(cleaned);
+            LeaveUiaIfNobodyListensLocked();
+
+            if (_disposed || _backend == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            byte[] utf8 = PrismNative.ToUtf8NullTerminated(cleaned);
+            PrismError Send() => withBraille
+                ? InvokeOutputOrSpeakLocked(_backend, _features, utf8, interrupt)
+                : PrismNative.prism_backend_speak(_backend, utf8, interrupt);
+
+            PrismError err = Send();
+            if (ShouldRecoverLocked(err))
+            {
+                _log?.Invoke($"PrismSpeechService: backend error {err}; re-acquiring backend.");
+                if (ReacquireBackendLocked())
+                {
+                    err = Send();
+                }
+            }
+
+            if (err != PrismError.Ok && IsNvda(_backend) && TryUseWindowsVoiceLocked())
+            {
+                _log?.Invoke($"PrismSpeechService: NVDA does not take messages now ({err}); using '{_activeBackendName}' until it does.");
+                err = Send();
+            }
+
+            if (err != PrismError.Ok)
+            {
+                return false;
+            }
+
+            _lastNativeEmittedText = cleaned;
+            _lastNativeEmitTimestampMs = CurrentClockMs();
+            return true;
+        }
+
+        /// <summary>
+        /// An error from NVDA means that it did not take the message: it refuses while it starts and while it closes.
+        /// That is not known of other screen readers, they may have spoken in spite of an error.
+        /// </summary>
+        private static bool IsNvda(IntPtr backend)
+        {
+            return backend != IntPtr.Zero
+                && string.Equals(PrismNative.PtrToUtf8String(PrismNative.prism_backend_name(backend)), "NVDA", StringComparison.Ordinal);
         }
 
         private bool StopNativeOnly()
@@ -465,18 +462,12 @@ namespace MilkiDeliveryAccess.Core.Speech
                 PrismError err = PrismNative.prism_backend_stop(_backend);
                 if (ShouldRecoverLocked(err))
                 {
-                    FreeBackendLocked();
-                    AcquireBestBackendLocked();
+                    ReacquireBackendLocked();
                     return false;
                 }
 
                 return err == PrismError.Ok || err == PrismError.NotImplemented || err == PrismError.NotSpeaking;
             }
-        }
-
-        private PrismError InvokeOutputOrSpeakLocked(byte[] utf8, bool interrupt)
-        {
-            return InvokeOutputOrSpeakLocked(_backend, _features, utf8, interrupt);
         }
 
         private static PrismError InvokeOutputOrSpeakLocked(
@@ -543,17 +534,8 @@ namespace MilkiDeliveryAccess.Core.Speech
             }
 
             // 4. Explicit fallback to OneCore then SAPI.
-            IntPtr oneCore = TryCreateAndInitExplicitLocked(PrismNative.BackendOneCore, requireRuntimeSupported: false);
-            if (oneCore != IntPtr.Zero)
+            if (TryUseWindowsVoiceLocked())
             {
-                SetActiveBackendLocked(oneCore, (PrismBackendFeature)PrismNative.prism_backend_get_features(oneCore));
-                return true;
-            }
-
-            IntPtr sapi = TryCreateAndInitExplicitLocked(PrismNative.BackendSapi, requireRuntimeSupported: false);
-            if (sapi != IntPtr.Zero)
-            {
-                SetActiveBackendLocked(sapi, (PrismBackendFeature)PrismNative.prism_backend_get_features(sapi));
                 return true;
             }
 
@@ -561,6 +543,55 @@ namespace MilkiDeliveryAccess.Core.Speech
             _features = PrismBackendFeature.None;
             _activeBackendName = "None";
             return false;
+        }
+
+        private bool TryUseWindowsVoiceLocked()
+        {
+            foreach (ulong id in new[] { PrismNative.BackendOneCore, PrismNative.BackendSapi })
+            {
+                IntPtr voice = TryCreateAndInitExplicitLocked(id, requireRuntimeSupported: false);
+                if (voice != IntPtr.Zero)
+                {
+                    FreeBackendLocked();
+                    SetActiveBackendLocked(voice, (PrismBackendFeature)PrismNative.prism_backend_get_features(voice));
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Chooses the voice again. Prism reports a screen reader as soon as it answers, but one that is still starting
+        /// cannot speak yet (NVDA for some seconds). Until then the Windows voice speaks, so that no message is lost.
+        /// </summary>
+        private bool ReacquireBackendLocked()
+        {
+            FreeBackendLocked();
+            if (!AcquireBestBackendLocked())
+            {
+                return false;
+            }
+
+            if (IsScreenReaderBackendLocked() && !IsReadyToSpeak(_backend))
+            {
+                string name = _activeBackendName;
+                if (TryUseWindowsVoiceLocked())
+                {
+                    _log?.Invoke($"PrismSpeechService: '{name}' cannot speak yet; using '{_activeBackendName}' until it can.");
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// A screen reader that cannot speak yet also refuses the request to stop. One that can speak ends what it is saying.
+        /// </summary>
+        private static bool IsReadyToSpeak(IntPtr backend)
+        {
+            PrismError err = PrismNative.prism_backend_stop(backend);
+            return err == PrismError.Ok || err == PrismError.NotImplemented || err == PrismError.NotSpeaking;
         }
 
         private IntPtr TryCreateAndInitExplicitLocked(ulong backendId, bool requireRuntimeSupported)
@@ -740,8 +771,7 @@ namespace MilkiDeliveryAccess.Core.Speech
             if (!IsGeneralScreenReaderRouteLocked() || IsActiveBackendSupportedNowLocked()) return;
 
             _log?.Invoke("PrismSpeechService: no screen reader listens on UIA any more; choosing the voice again.");
-            FreeBackendLocked();
-            AcquireBestBackendLocked();
+            ReacquireBackendLocked();
         }
 
         private bool TryMoveFromUiaToDirectScreenReaderLocked()
@@ -803,42 +833,92 @@ namespace MilkiDeliveryAccess.Core.Speech
                 return false;
             }
 
-            IntPtr candidate = PrismNative.prism_registry_create_best(_context);
+            IntPtr candidate = TryCreateScreenReaderLocked(out PrismBackendFeature features, out bool stillStarting);
             if (candidate != IntPtr.Zero)
             {
-                var features = (PrismBackendFeature)PrismNative.prism_backend_get_features(candidate);
-                string name = PrismNative.PtrToUtf8String(PrismNative.prism_backend_name(candidate));
-                if ((features & PrismBackendFeature.IsScreenReader) != 0 || IsKnownScreenReaderName(name))
-                {
-                    SwapAndReplayIfInterruptedLocked(candidate, features, "screen reader");
-                    return true;
-                }
+                return TrySwapAndReplayLocked(candidate, features, "screen reader");
+            }
 
-                PrismNative.prism_backend_free(candidate);
+            if (stillStarting)
+            {
+                // It would not read what comes through UIA either, and nothing would report that.
+                return false;
             }
 
             IntPtr uia = TryCreateUiaLocked();
             if (uia != IntPtr.Zero)
             {
                 var uiaFeatures = (PrismBackendFeature)PrismNative.prism_backend_get_features(uia);
-                SwapAndReplayIfInterruptedLocked(uia, uiaFeatures, "UIA screen reader");
-                return true;
+                return TrySwapAndReplayLocked(uia, uiaFeatures, "UIA screen reader");
             }
 
             return false;
         }
 
-        private void SwapAndReplayIfInterruptedLocked(IntPtr newBackend, PrismBackendFeature newFeatures, string kindLabel)
+        /// <summary>
+        /// The first screen reader, in Prism's own order, that can speak now. Prism's choice of the best voice would find
+        /// it too, but starts a Windows voice each time when there is none, and that holds the game up noticeably.
+        /// </summary>
+        private IntPtr TryCreateScreenReaderLocked(out PrismBackendFeature features, out bool stillStarting)
+        {
+            stillStarting = false;
+            uint count = PrismNative.prism_registry_count(_context).ToUInt32();
+            for (uint i = 0; i < count; i++)
+            {
+                IntPtr candidate = PrismNative.prism_registry_create(
+                    _context, PrismNative.prism_registry_id_at(_context, new UIntPtr(i)));
+                if (candidate == IntPtr.Zero)
+                {
+                    continue;
+                }
+
+                features = (PrismBackendFeature)PrismNative.prism_backend_get_features(candidate);
+                if ((features & PrismBackendFeature.IsScreenReader) != 0
+                    && (features & PrismBackendFeature.IsSupportedAtRuntime) != 0
+                    && (features & PrismBackendFeature.RequiresExplicitSelection) == 0
+                    && PrismNative.prism_backend_initialize(candidate) == PrismError.Ok)
+                {
+                    if (IsReadyToSpeak(candidate))
+                    {
+                        return candidate;
+                    }
+
+                    stillStarting = true;
+                }
+
+                PrismNative.prism_backend_free(candidate);
+            }
+
+            features = PrismBackendFeature.None;
+            return IntPtr.Zero;
+        }
+
+        /// <summary>
+        /// Moves to a screen reader and repeats there what the Windows voice was saying. When NVDA does not take that
+        /// message, the Windows voice goes on.
+        /// </summary>
+        private bool TrySwapAndReplayLocked(IntPtr newBackend, PrismBackendFeature newFeatures, string kindLabel)
         {
             string? inFlight = CaptureInFlightUtteranceLocked();
+            bool replay = !string.IsNullOrEmpty(inFlight);
+            PrismError err = PrismError.Ok;
+            if (replay)
+            {
+                err = InvokeOutputOrSpeakLocked(
+                    newBackend, newFeatures, PrismNative.ToUtf8NullTerminated(inFlight!), interrupt: false);
+                if (err != PrismError.Ok && IsNvda(newBackend))
+                {
+                    PrismNative.prism_backend_free(newBackend);
+                    return false;
+                }
+            }
+
             FreeBackendLocked();
             SetActiveBackendLocked(newBackend, newFeatures);
             _log?.Invoke($"PrismSpeechService: upgraded fallback backend to {kindLabel} '{_activeBackendName}'.");
 
-            if (!string.IsNullOrEmpty(inFlight))
+            if (replay)
             {
-                byte[] utf8 = PrismNative.ToUtf8NullTerminated(inFlight!);
-                PrismError err = InvokeOutputOrSpeakLocked(utf8, interrupt: false);
                 if (err == PrismError.Ok)
                 {
                     _lastNativeEmittedText = inFlight;
@@ -846,6 +926,8 @@ namespace MilkiDeliveryAccess.Core.Speech
                 }
                 _log?.Invoke($"PrismSpeechService: replayed in-flight utterance on upgraded backend '{_activeBackendName}' (result={err}).");
             }
+
+            return true;
         }
 
         private string? CaptureInFlightUtteranceLocked()

@@ -428,6 +428,7 @@ pattern.last_save_never = บันทึกล่าสุด: ยังไม�
 # General Mod Announcements
 mod.loaded = โหลดม็อด Milki Delivery Access เรียบร้อยแล้ว กด F1 ฟังคำแนะนำ กด Shift+F1 ดูปุ่มและเสียงทั้งหมด กด F6 เปิดตั้งค่าม็อด หรือกด F4 สลับภาษา
 mod.backend_refreshed = เชื่อมต่อโปรแกรมอ่านหน้าจอแล้ว: {0}
+mod.backend_windows_voice = ยังไม่ได้เชื่อมต่อโปรแกรมอ่านหน้าจอ กำลังใช้เสียงของ Windows: {0}
 mod.backend_unavailable = ไม่พบโปรแกรมอ่านหน้าจอหรือเสียงสังเคราะห์ที่พร้อมใช้งาน
 mod.repeat_empty = ยังไม่มีข้อความล่าสุดให้ฟังซ้ำ
 mod.first_letter.no_match = ไม่พบรายการที่ขึ้นต้นด้วย {0}
