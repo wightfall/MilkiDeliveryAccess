@@ -108,24 +108,25 @@ namespace MilkiDeliveryAccess.Demo
         /// <summary>How long to wait after the game window gets focus, so the screen reader's own window title does not cut the text off.</summary>
         private const float MissedOpeningFocusDelaySeconds = 0.5f;
 
-        private string? _missedOpening;
+        private Func<string>? _missedOpening;
         private ScreenId _missedOpeningScreen;
         private float _missedOpeningReadyAt;
+        private bool _overlayClosingByF8;
 
         /// <summary>
         /// Speaks the text of a dialogue or popup that just opened. If the player is in another window, the Steam
-        /// Overlay or a mod menu, the text is kept and spoken when they come back and that screen is still open.
+        /// Overlay or a mod menu, it is spoken when they come back and that screen is still open.
         /// </summary>
-        internal void SpeakOpening(ScreenId screen, string? message, SpeechPriority priority = SpeechPriority.Queued)
+        /// <param name="buildMessage">Called when the text is spoken, so it has the language and focus of that moment.</param>
+        internal void SpeakOpening(ScreenId screen, Func<string> buildMessage, SpeechPriority priority = SpeechPriority.Queued)
         {
-            if (string.IsNullOrEmpty(message)) return;
             if (CanSpeakGameEvent())
             {
                 _missedOpening = null;
-                Speech.Enqueue(message!, priority);
+                Speech.Enqueue(buildMessage(), priority);
                 return;
             }
-            _missedOpening = message;
+            _missedOpening = buildMessage;
             _missedOpeningScreen = screen;
         }
 
@@ -147,12 +148,12 @@ namespace MilkiDeliveryAccess.Demo
                 return;
             }
 
-            string message = _missedOpening;
+            Func<string> buildMessage = _missedOpening;
             bool stillOpen = IsMissedOpeningFor(current);
             _missedOpening = null;
             if (stillOpen)
             {
-                Speech.Enqueue(message, SpeechPriority.Queued);
+                Speech.Enqueue(buildMessage(), SpeechPriority.Queued);
             }
         }
 
@@ -705,12 +706,17 @@ namespace MilkiDeliveryAccess.Demo
                 _input.DiscardPendingDeviceNotices();
                 Logger.LogInfo("Steam Overlay opened — paused mod input and beacon.");
                 Speech.Enqueue(Loc.T("mod.steam_overlay.opened"), SpeechPriority.High);
+                _overlayClosingByF8 = false;
             }
             else if (steamOverlayClosed)
             {
                 ReleaseShiftTabSpeechHold(notifyNoOverlayIfPreHold: false);
                 _input.OnFocusChanged(true);
-                _input.OnOverlayClosed();
+                if (_overlayClosingByF8)
+                {
+                    _input.OnOverlayClosedByF8();
+                }
+                _overlayClosingByF8 = false;
                 Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
                 if (EventSystem.current != null)
                 {
@@ -751,6 +757,7 @@ namespace MilkiDeliveryAccess.Demo
                 Logger.LogInfo("Closing Steam Overlay via F8 shortcut.");
                 Speech.Enqueue(Loc.T("mod.steam_overlay.closing"), SpeechPriority.High);
                 _steamOverlay.TriggerCloseOverlayAsync();
+                _overlayClosingByF8 = true;
             }
 
             UpdateShiftTabSpeechHold();
@@ -830,6 +837,10 @@ namespace MilkiDeliveryAccess.Demo
             else if (_preOverlayHoldActive && !_speechHoldForAutoDismiss && _input.HasNonShiftTabInputThisFrame)
             {
                 ReleaseShiftTabSpeechHold(notifyNoOverlayIfPreHold: false);
+            }
+            if (_input.TabReleased)
+            {
+                _steamOverlay.NotifyUnityTabReleased();
             }
 
             // Announce controller plug/unplug events (InputSystem.onDeviceChange) cleanly on the Unity main thread
@@ -1276,15 +1287,15 @@ namespace MilkiDeliveryAccess.Demo
             _input?.DiscardTypedText(swallowNextNativeFrame);
         }
 
-        internal void SetupFarmResults(IReadOnlyList<string> lines, string summaryAnnouncement)
+        internal void SetupFarmResults(IReadOnlyList<string> lines, Func<string> buildSummary)
         {
             if (_fsi != null)
             {
-                _fsi.SetupFarmResults(lines, summaryAnnouncement);
+                _fsi.SetupFarmResults(lines, buildSummary);
             }
             else
             {
-                SpeakOpening(ScreenId.FarmCow, summaryAnnouncement);
+                SpeakOpening(ScreenId.FarmCow, buildSummary);
             }
         }
 

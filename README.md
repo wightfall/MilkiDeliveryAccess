@@ -137,6 +137,7 @@ Powered by **[PRISM v0.18.4](https://github.com/ethindp/prism)** (`prism.dll` x6
 | **`Page Up` / `Page Down`** | Turn pages in Inventory or Quests *(keyboard only)*, or *(also Gamepad `LB` / `RB`)* jump directly to **Group Headings** in `Shift+F1` (`LT+Select`) and `F6` (`RT+Select`) Mod Settings |
 | **`Home` / `End`** | Jump directly to the first or last item/control/heading across **all** menus, modals, lists, overlays, and stopped world targets |
 | **`Ctrl+P`** *(or `P` when not matching a row)* / Gamepad **`Y`** *(in Cow Nook)* | Pet Milki to boost happiness |
+| **`Left` / `Right`** or **`+` / `-`** *(on a food slot in Cow Nook)* | Change the food quantity. On keyboard layouts where `=` and `-` type letters, such as Thai, use **`Ctrl+=`** / **`Ctrl+-`** |
 | **`Delete` or `Ctrl+X`** *(or bare `X` when `FirstLetterNavigation` is Off)* / Gamepad **`X`** *(in Inventory)* | Discard the selected discardable item |
 | **`Ctrl+H`** / **`Y`** *(Inventory, Shop, Upgrades)* · **`Ctrl+C`** / **`Y`** *(Quests)* · **`Ctrl+B`** / **`Y`** *(Scanner)* | Announce upgrade stats (or wallet in Shop/Upgrades) / read villager friendship meters / toggle audio beacon without colliding with first-letter typing *(bare `H`/`C`/`B` still work when `FirstLetterNavigation` is Off)* |
 | **`Escape`** / Gamepad East (**`B`**) *(or **`Start`** on Pause)* | Close current menu, modal, overlay, receipt, or demo letter |
@@ -291,7 +292,7 @@ Starting in **`v1.1.0`**, all canonical localization files use a clean, human-ed
 | `buffer_clear` | *(none)* | Clear all Gameplay Message Buffer categories and reset cursors |
 | `open_letter` | `<first\|back\|letter\|ending>` | Open a Demo letter popup (`letter` requires `Game - Main` scene!) |
 | `open_savereset` | *(none)* | Open Settings and trigger the 2-step Reset Save confirmation modal |
-| `open_menu` | `<main\|settings\|credits\|inventory\|map\|map_signpost\|quests\|pause\|pause_settings\|upgrades\|shop\|farmcow\|delivery\|night\|interaction\|dialogue\|dialogue_multi>` | Open the specified menu, panel, or popup directly |
+| `open_menu` | `<main\|settings\|credits\|inventory\|map\|map_signpost\|quests\|pause\|pause_settings\|upgrades\|shop\|farmcow\|delivery\|night\|interaction\|dialogue\|dialogue_multi\|dialogue_chain>` | Open the specified menu, panel, or popup directly |
 | `close_menus` | *(none)* | Close active menus/overlays safely |
 | `spawn_road_animal` | *(none)* | Spawn a random passing road animal while traveling |
 | `spawn_road_event` | *(none)* | Spawn a random road interactable event while on a road path |

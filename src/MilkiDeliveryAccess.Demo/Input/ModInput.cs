@@ -60,10 +60,13 @@ namespace MilkiDeliveryAccess.Demo.Input
         /// <summary>True when Unity saw an F8 press this frame, also one that <see cref="CloseOverlayF8"/> leaves out.</summary>
         public bool UnityReceivedF8 { get; private set; }
 
+        /// <summary>True when the player let go of Tab this frame.</summary>
+        public bool TabReleased { get; private set; }
+
         /// <summary>
-        /// Call when Steam Overlay closed: if F8 closed it and is still held, its key repeats must not count as new presses.
+        /// Call when F8 closed Steam Overlay: while it is still held, its key repeats must not count as new presses.
         /// </summary>
-        public void OnOverlayClosed() => _ignoreF8Seconds = 0.6f;
+        public void OnOverlayClosedByF8() => _ignoreF8Seconds = 0.6f;
 
         private readonly Queue<Action<ModInput>> _syntheticQueue = new Queue<Action<ModInput>>();
         private readonly object _textLock = new object();
@@ -1055,6 +1058,10 @@ namespace MilkiDeliveryAccess.Demo.Input
             bool unityTabPressed = WasPressed(kb, Key.Tab, KeyCode.Tab);
             bool unityTabStuckHeld = kb != null && kb.tabKey != null && kb.tabKey.isPressed && !unityTabPressed;
             bool osTabKnown = TryIsOsKeyDown(VkTab, out bool osTabDownNow);
+            // Resetting the keyboard after the overlay closed can also look like a release.
+            TabReleased = kb != null && kb.tabKey != null && kb.tabKey.wasReleasedThisFrame
+                && !(osTabKnown && osTabDownNow)
+                && !_tabRecovery.IsInPostOverlayOsSettle;
             bool tabRaw = _tabRecovery.EvaluateTabPress(
                 unityTabPressed,
                 unityTabStuckHeld,
@@ -1175,7 +1182,10 @@ namespace MilkiDeliveryAccess.Demo.Input
             {
                 Comma = Period = false;
                 KeyB = KeyH = KeyT = KeyG = KeyI = KeyM = KeyQ = KeyN = KeyP = KeyC = KeyR = KeyE = KeyX = false;
-                KeyDelete = Key1 = Key2 = Key3 = KeyPlus = KeyMinus = false;
+                KeyDelete = Key1 = Key2 = Key3 = false;
+                // With Ctrl these work on every keyboard layout, like Ctrl+[ and Ctrl+].
+                KeyPlus = WasPressed(kb, Key.Equals, KeyCode.Equals) || WasPressed(kb, Key.NumpadPlus, KeyCode.KeypadPlus);
+                KeyMinus = WasPressed(kb, Key.Minus, KeyCode.Minus) || WasPressed(kb, Key.NumpadMinus, KeyCode.KeypadMinus);
                 CtrlKeyB = WasPressed(kb, Key.B, KeyCode.B);
                 CtrlKeyC = WasPressed(kb, Key.C, KeyCode.C);
                 CtrlKeyH = WasPressed(kb, Key.H, KeyCode.H);

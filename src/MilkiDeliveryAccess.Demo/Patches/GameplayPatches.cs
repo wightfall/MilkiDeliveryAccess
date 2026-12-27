@@ -128,6 +128,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "ProgressData_UnblockPath", "ProgressData", "UnblockPath", self, postfixMethodName: nameof(ProgressData_UnblockPath_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "HUDMenuButtons_Refresh", "HUDMenuButtons", "Refresh", self, postfixMethodName: nameof(HUDMenuButtons_Refresh_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "FullScreenAnimationsManager_LaunchLoveGain", "FullScreenAnimationsManager", "LaunchLoveGain", self, postfixMethodName: nameof(FullScreenAnimationsManager_LaunchLoveGain_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "MenuPanelSettings_OnToggleAutoClickAnimals", "MenuPanelSettings", "OnToggleAutoClickAnimals", self, postfixMethodName: nameof(MenuPanelSettings_OnToggleAutoClickAnimals_Postfix));
         }
 
         private static void SaveManager_SyncSettingsSaveData_Postfix()
@@ -832,6 +833,19 @@ namespace MilkiDeliveryAccess.Demo.Patches
             catch (Exception ex)
             {
                 ResilientPatcher.LogPatchError("HUDMenuButtons.Refresh", ex);
+            }
+        }
+
+        /// <summary>A mouse click on the toggle goes straight to the game, so the choice is remembered here.</summary>
+        private static void MenuPanelSettings_OnToggleAutoClickAnimals_Postfix(bool value)
+        {
+            try
+            {
+                MilkiDeliveryAccessPlugin.Instance?.RememberAutoClickChoice(value);
+            }
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("MenuPanelSettings.OnToggleAutoClickAnimals", ex);
             }
         }
 

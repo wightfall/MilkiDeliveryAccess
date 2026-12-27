@@ -113,7 +113,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _farmResultsNav.Clear();
         }
 
-        public void SetupFarmResults(IReadOnlyList<string> lines, string summaryAnnouncement)
+        public void SetupFarmResults(IReadOnlyList<string> lines, Func<string> buildSummary)
         {
             var results = (Singleton<UIManager>.HasInstance && UIManager.FarmCow != null)
                 ? GameReflection.GetField<FarmPanelResults>(GameReflection.FarmCowUI_Results, UIManager.FarmCow)
@@ -127,7 +127,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             MilkiDeliveryAccessPlugin.Instance?.SpeakOpening(
                 ScreenId.FarmCow,
-                _loc.JoinSentences(summaryAnnouncement, _farmResultsNav.FormatCurrentAnnouncement(_loc)));
+                () => _loc.JoinSentences(buildSummary(), _farmResultsNav.FormatCurrentAnnouncement(_loc)));
         }
 
         public void OnLanguageChanged()
@@ -139,12 +139,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 ? GameReflection.GetField<FarmPanelResults>(GameReflection.FarmCowUI_Results, UIManager.FarmCow)
                 : null;
             var liveButtons = GetFarmResultsButtons(results);
-            int focusedButton = _farmResultsNav.FocusedButtonIndex;
             _farmResultsNav.Configure(
                 DialogueAndPopupPatches.BuildFarmResultLines(_loc, out _),
                 BuildFarmResultsButtonItems(liveButtons),
                 _loc.CurrentLanguage,
-                initialButtonIndex: focusedButton >= 0 ? focusedButton : 0);
+                keepFocus: true);
             SyncFarmResultsEventSystem(liveButtons);
         }
 

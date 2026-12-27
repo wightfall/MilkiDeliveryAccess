@@ -221,7 +221,7 @@ namespace MilkiDeliveryAccess.Demo.Input
         private long _lastShiftOrTabTimestamp;
         private long _lastUnityShiftHeldTimestamp;
         private long _lastUnityShiftTabTimestamp;
-        private long _lastHookTabUpTimestamp;
+        private long _lastTabUpTimestamp;
         private long _lastDeliveredShiftTabTimestamp;
         private long _suppressCancelUntilTimestamp;
         private string? _pendingHookTraceMessage;
@@ -557,6 +557,18 @@ namespace MilkiDeliveryAccess.Demo.Input
             Interlocked.Exchange(ref _lastShiftOrTabTimestamp, now);
             Interlocked.Exchange(ref _lastDeliveredShiftTabTimestamp, now);
             Interlocked.Exchange(ref _lastUnityShiftTabTimestamp, now);
+        }
+
+        /// <summary>
+        /// The hook does not see a key released while the game has focus. While the overlay is opening or open, Unity's
+        /// key state is not reliable, so a release counts only before that.
+        /// </summary>
+        public void NotifyUnityTabReleased()
+        {
+            if (!_isOverlayOpen && !_autoDismissInProgress)
+            {
+                Interlocked.Exchange(ref _lastTabUpTimestamp, Stopwatch.GetTimestamp());
+            }
         }
 
         public void NotifyUnityShiftState(bool shiftHeld)
@@ -964,12 +976,20 @@ namespace MilkiDeliveryAccess.Demo.Input
                 {
                     if (file.EndsWith(".previous.txt", StringComparison.OrdinalIgnoreCase)) continue;
 
-                    using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                    int read = fs.Read(_readBuffer, 0, 512);
-                    string firstLine = SteamOverlayTracker.DecodeAsciiSafe(_readBuffer, read).Split('\n')[0];
-                    if (SteamOverlayTracker.TryParseRendererPid(firstLine, out int pid) && pid == _currentProcessId)
+                    try
                     {
-                        return file;
+                        using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                        int read = fs.Read(_readBuffer, 0, 512);
+                        string firstLine = SteamOverlayTracker.DecodeAsciiSafe(_readBuffer, read).Split('\n')[0];
+                        if (SteamOverlayTracker.TryParseRendererPid(firstLine, out int pid) && pid == _currentProcessId)
+                        {
+                            return file;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // Another game's log may be locked; ours can still be in the list.
+                        _logDebug?.Invoke($"SteamOverlayMonitor: cannot read {Path.GetFileName(file)}: {ex.Message}");
                     }
                 }
             }
@@ -1301,7 +1321,7 @@ namespace MilkiDeliveryAccess.Demo.Input
 
             return SteamOverlayTracker.IsHeldShiftTabRepeat(
                 (double)(Stopwatch.GetTimestamp() - pressed) / Stopwatch.Frequency,
-                tabReleasedSincePress: Interlocked.Read(ref _lastHookTabUpTimestamp) > pressed);
+                tabReleasedSincePress: Interlocked.Read(ref _lastTabUpTimestamp) > pressed);
         }
 
         private void UpdateTrackedKeyState(int vk, bool isDown)
@@ -1331,7 +1351,7 @@ namespace MilkiDeliveryAccess.Demo.Input
                 case VkInsert: _insertDown = isDown; break;
                 case VkTab:
                     _tabPhysicalDown = isDown;
-                    if (!isDown) Interlocked.Exchange(ref _lastHookTabUpTimestamp, Stopwatch.GetTimestamp());
+                    if (!isDown) Interlocked.Exchange(ref _lastTabUpTimestamp, Stopwatch.GetTimestamp());
                     break;
                 case VkF8: _f8PhysicalDown = isDown; break;
             }

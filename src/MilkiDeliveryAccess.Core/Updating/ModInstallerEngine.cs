@@ -718,8 +718,9 @@ namespace MilkiDeliveryAccess.Core.Updating
         /// <summary>True for a language file that the player added to the mod's <c>locales</c> folder.</summary>
         private static bool IsPlayerLocaleFile(string pluginDir, string file)
         {
-            string localesDir = Path.Combine(pluginDir, "locales");
-            if (!string.Equals(Path.GetDirectoryName(file), localesDir, StringComparison.OrdinalIgnoreCase)) return false;
+            // The player may have typed the game folder with forward slashes.
+            string localesDir = Path.GetFullPath(Path.Combine(pluginDir, "locales"));
+            if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(file)), localesDir, StringComparison.OrdinalIgnoreCase)) return false;
 
             string name = Path.GetFileNameWithoutExtension(file);
             foreach (string shipped in new[] { "mod_en", "mod_th", "game_th" })

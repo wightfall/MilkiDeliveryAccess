@@ -853,7 +853,8 @@ namespace MilkiDeliveryAccess.Tests
         [InlineData(true, false, true)]
         [InlineData(false, true, false)]
         [InlineData(true, true, false)]
-        public void Uninstall_KeepsLanguageFilesThePlayerAdded_WhenKeepingSettings(bool removeBepInEx, bool removeUserConfig, bool kept)
+        [InlineData(false, false, true, true)]
+        public void Uninstall_KeepsLanguageFilesThePlayerAdded_WhenKeepingSettings(bool removeBepInEx, bool removeUserConfig, bool kept, bool forwardSlashes = false)
         {
             string tempRoot = Path.Combine(Path.GetTempPath(), "mdaccess-locales-" + Guid.NewGuid().ToString("N"));
             try
@@ -867,7 +868,8 @@ namespace MilkiDeliveryAccess.Tests
                     File.WriteAllText(Path.Combine(locales, name), "a = b");
                 }
 
-                Assert.True(ModInstallerEngine.Uninstall(gameDir, removeBepInEx, removeUserConfig).Success);
+                string typedDir = forwardSlashes ? gameDir.Replace('\\', '/') : gameDir;
+                Assert.True(ModInstallerEngine.Uninstall(typedDir, removeBepInEx, removeUserConfig).Success);
 
                 Assert.Equal(kept, File.Exists(Path.Combine(locales, "mod_ja.txt")));
                 Assert.False(File.Exists(Path.Combine(locales, "mod_en.txt")));

@@ -408,5 +408,39 @@ namespace MilkiDeliveryAccess.Tests
             Assert.True(topEdge.HitBoundary);
             Assert.Equal(0, topEdge.TextLineIndex);
         }
+
+        [Fact]
+        public void Configure_KeepFocus_StaysOnTheSameLineOrButton()
+        {
+            var en = new LocalizationManager(loadEmbeddedResources: true);
+            var nav = new PopupLineAndButtonNavigator();
+            var buttons = new[] { new PopupButtonItem("Go"), new PopupButtonItem("Stay") };
+            nav.Configure(new[] { "One.", "Two.", "Three." }, buttons);
+
+            // Nothing chosen yet: same as a normal opening.
+            Assert.Equal(0, nav.FocusedButtonIndex);
+
+            nav.CycleNextButton(en);
+            nav.Configure(new[] { "A.", "B.", "C." }, buttons, keepFocus: true);
+            Assert.Equal(1, nav.FocusedButtonIndex);
+
+            nav.First(en);
+            nav.MoveNext(en);
+            nav.Configure(new[] { "D.", "E.", "F." }, buttons, keepFocus: true);
+            Assert.Equal(1, nav.FocusedTextLineIndex);
+            Assert.Equal(PopupActivateKind.RepeatLine, nav.Activate(en).Kind);
+
+            // The other language may have fewer lines.
+            nav.Configure(new[] { "Only." }, buttons, keepFocus: true);
+            Assert.Equal(0, nav.FocusedTextLineIndex);
+
+            nav.Clear();
+            nav.Configure(new[] { "New." }, buttons, keepFocus: true);
+            Assert.Equal(0, nav.FocusedButtonIndex);
+
+            nav.First(en);
+            nav.Configure(new[] { "Next popup." }, buttons);
+            Assert.Equal(0, nav.FocusedButtonIndex);
+        }
     }
 }
