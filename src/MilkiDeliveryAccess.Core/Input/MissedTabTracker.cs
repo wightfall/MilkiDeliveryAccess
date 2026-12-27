@@ -74,9 +74,17 @@ namespace MilkiDeliveryAccess.Core.Input
                 _tabDown = tabDown;
 
                 // When the game is busy, Windows may not wait for the hook and lets a press through that the hook also took.
-                if (pressed && mayCount && now - _lastHookTab >= AfterHookSeconds && _notes.Count < MaxNotes)
+                if (pressed && mayCount && now - _lastHookTab >= AfterHookSeconds)
                 {
-                    _notes.Enqueue(new Note(now, shiftDown));
+                    if (Math.Abs(now - _unmatchedUnityTab) < SamePressSeconds)
+                    {
+                        // Unity was a moment ahead and the press counted already. A note would be taken for the next press.
+                        _unmatchedUnityTab = double.NegativeInfinity;
+                    }
+                    else if (_notes.Count < MaxNotes)
+                    {
+                        _notes.Enqueue(new Note(now, shiftDown));
+                    }
                 }
                 return released;
             }

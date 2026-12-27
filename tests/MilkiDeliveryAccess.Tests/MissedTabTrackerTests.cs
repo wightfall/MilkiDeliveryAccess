@@ -56,6 +56,32 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
+        public void ThreadLaterThanUnity_DoesNotTurnTheNextTabIntoShiftTab()
+        {
+            var tracker = Started();
+            Assert.True(tracker.AcceptUnityTab(1.000, out _));
+            tracker.Observe(1.002, true, shiftDown: true, mayCount: true);
+            tracker.Observe(1.060, false, false, true);
+
+            tracker.Observe(1.200, true, shiftDown: false, mayCount: true);
+            Assert.True(tracker.AcceptUnityTab(1.205, out bool withShift));
+            Assert.False(withShift);
+        }
+
+        [Fact]
+        public void ThreadLaterThanUnity_AddsNoStepWhenTheOverlayOpensOnTheNextPress()
+        {
+            var tracker = Started();
+            Assert.True(tracker.AcceptUnityTab(1.000, out _));
+            tracker.Observe(1.002, true, shiftDown: false, mayCount: true);
+            tracker.Observe(1.060, false, false, true);
+
+            tracker.Observe(1.200, true, shiftDown: true, mayCount: true);
+            Assert.True(tracker.AcceptUnityTab(1.205, out _));
+            Assert.Empty(tracker.TakeMissed(1.3));
+        }
+
+        [Fact]
         public void UnityTabWithForgottenShift_GetsTheRealShift()
         {
             var tracker = Started();
