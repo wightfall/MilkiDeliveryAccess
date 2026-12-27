@@ -114,6 +114,8 @@ key.menu_close.label = Escape
 key.menu_close.desc = Close the current menu, popup, or demo letter.
 key.cow_pet.label = Ctrl+P or P (in Cow Nook)
 key.cow_pet.desc = Pet Milki to boost her happiness (bare P also works when no row starts with P).
+key.cow_food.label = Left and Right, or + and - (on a food slot in Cow Nook)
+key.cow_food.desc = Change the food quantity after choosing a food with Enter. If + and - type letters on your keyboard, hold Ctrl with them.
 key.dialogue_advance.label = Space or Enter (in Dialogue)
 key.dialogue_advance.desc = Finish typing or advance to the next dialogue line.
 
@@ -736,6 +738,8 @@ key.menu_pages.desc.gamepad = Jump directly to group headings in Help Browser an
 key.menu_close.label.gamepad = B (Button East)
 key.cow_pet.label.gamepad = Y (in Cow Nook)
 key.cow_pet.desc.gamepad = Pet Milki to boost her happiness (or select the Pet row and press A).
+key.cow_food.label.gamepad = D-Pad Left and Right (on a food slot in Cow Nook)
+key.cow_food.desc.gamepad = Change the food quantity after choosing a food with A.
 key.dialogue_advance.label.gamepad = A (in Dialogue)
 
 # v1.4.1 line-by-line audit fixes & accessibility refinements

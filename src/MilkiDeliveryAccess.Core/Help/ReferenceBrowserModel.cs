@@ -645,6 +645,7 @@ namespace MilkiDeliveryAccess.Core.Help
                         new ReferenceEntry("key.menu_pages", "key.menu_pages.label", "key.menu_pages.desc"),
                         new ReferenceEntry("key.menu_close", "key.menu_close.label", "key.menu_close.desc"),
                         new ReferenceEntry("key.cow_pet", "key.cow_pet.label", "key.cow_pet.desc"),
+                        new ReferenceEntry("key.cow_food", "key.cow_food.label", "key.cow_food.desc"),
                         new ReferenceEntry("key.dialogue_advance", "key.dialogue_advance.label", "key.dialogue_advance.desc")
                     })
             };

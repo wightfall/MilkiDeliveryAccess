@@ -114,6 +114,8 @@ key.menu_close.label = Escape
 key.menu_close.desc = ปิดเมนู หน้าต่างป๊อปอัป หรือจดหมายเดโม
 key.cow_pet.label = Ctrl+P หรือ P (ในคอกวัว)
 key.cow_pet.desc = ลูบหัวมิลกี้เพื่อเพิ่มความสุข (ปุ่ม P เดี่ยวใช้ได้เช่นกันเมื่อไม่มีรายการขึ้นต้นด้วย P)
+key.cow_food.label = ซ้ายขวา หรือ + และ - (บนช่องอาหารในคอกวัว)
+key.cow_food.desc = ปรับจำนวนอาหารหลังเลือกอาหารด้วย Enter ถ้าปุ่ม + และ - พิมพ์เป็นตัวอักษร ให้กด Ctrl ค้างไว้ด้วย
 key.dialogue_advance.label = Space หรือ Enter (ในบทสนทนา)
 key.dialogue_advance.desc = แสดงข้อความให้ครบหรือเลื่อนไปประโยคถัดไป
 
@@ -736,6 +738,8 @@ key.menu_pages.desc.gamepad = ข้ามไปยังหัวข้อห�
 key.menu_close.label.gamepad = B (ปุ่มขวา)
 key.cow_pet.label.gamepad = Y (ในคอกวัว)
 key.cow_pet.desc.gamepad = ลูบหัวมิลกี้เพื่อเพิ่มความสุข (หรือเลื่อนไปแถวลูบหัวแล้วกด A)
+key.cow_food.label.gamepad = D-Pad ซ้ายขวา (บนช่องอาหารในคอกวัว)
+key.cow_food.desc.gamepad = ปรับจำนวนอาหารหลังเลือกอาหารด้วย A
 key.dialogue_advance.label.gamepad = A (ในบทสนทนา)
 
 # v1.4.1 line-by-line audit fixes & accessibility refinements

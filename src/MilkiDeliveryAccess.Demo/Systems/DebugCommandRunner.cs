@@ -230,7 +230,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 {
                     case "help":
                         return "Commands: help, status, patch_health, audit_cues, play_cue <name>, dump_map, speech_history [n], buffer_seed, buffer_dump, buffer_clear, " +
-                               "open_letter <first|back|letter|ending>, open_savereset, " +
+                               "open_letter <first|back|letter|ending|ending_live>, open_savereset, " +
                                "open_menu <main|settings|credits|inventory|map|map_signpost|quests|pause|pause_settings|upgrades|shop|farmcow|delivery|night|interaction|dialogue|dialogue_multi|dialogue_chain>, " +
                                "close_menus, spawn_road_animal, spawn_road_event, spawn_road_dog, trigger_daystate <morning|day|sunset|night>, " +
                                "give_resources <money> <milk> <energy> [hay], teleport <ELocationId>, travel <ELocationId>, " +
