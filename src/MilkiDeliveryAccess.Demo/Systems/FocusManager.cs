@@ -401,6 +401,20 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             SyncSettings();
 
+            // The language may have changed in the mod menu that just closed.
+            switch (screen)
+            {
+                case ScreenId.InteractionPopup:
+                    EnsureInteractionFocus();
+                    break;
+                case ScreenId.DeliveryReceipt:
+                    EnsureDeliveryFocus();
+                    break;
+                case ScreenId.NightSummary:
+                    EnsureNightPanelFocus();
+                    break;
+            }
+
             if (TrySyncPopupNavigatorFocus(screen, out var popupNav, out _))
             {
                 if (announce && popupNav != null)
@@ -2155,6 +2169,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 var b = active.GetComponentInChildren<Button>();
                 if (b != null && b.gameObject.activeInHierarchy)
                 {
+                    // The button itself only says "Sweet!". Use the name that the summary starts with.
+                    _labelOverrides[b.gameObject.GetInstanceID()] = "Sleep until tomorrow.";
                     result.Add(b);
                 }
             }

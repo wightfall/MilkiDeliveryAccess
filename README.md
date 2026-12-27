@@ -124,7 +124,7 @@ Powered by **[PRISM v0.18.4](https://github.com/ethindp/prism)** (`prism.dll` x6
 | **`3`** / Gamepad **`RB`** | Set travel speed to **Fast** *(Controller `RB` steps speed up: Paused → Normal → Fast)* |
 | **`C`** / Gamepad South (**`A`**) | Catch a passing road animal for +1 coin *(not needed while auto click on animals is on, which is the default)* |
 | **`H` or `R`** / Gamepad **`Y`** | Announce destination, travel speed, energy, money, time of day, and milk bottles |
-| **`T`** / Gamepad **`LT + Y`** | Announce full day, time, current location, energy, money, and milk summary while traveling |
+| **`T`** / Gamepad **`LT + Y`** | Announce the day, time, where you are riding to, energy, money, and milk while traveling |
 
 ### Menus, Tabs & Popups
 | Key / Input | Action |

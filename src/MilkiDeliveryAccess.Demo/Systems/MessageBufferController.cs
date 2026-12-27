@@ -22,6 +22,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private readonly ModSettingsData _settings;
         private readonly MessageBufferModel _model;
 
+        // A held stick repeats its input, and would cut the message off each time.
+        private const float DisabledMessageRepeatSeconds = 2f;
+        private float _disabledMessageAllowedAt;
+
         public MessageBufferModel Model => _model;
 
         public MessageBufferController(
@@ -87,7 +91,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 {
                     return false;
                 }
-                _speech.Enqueue(_loc.T("buffer.disabled"), SpeechPriority.Interrupt);
+                if (UnityEngine.Time.unscaledTime >= _disabledMessageAllowedAt)
+                {
+                    _speech.Enqueue(_loc.T("buffer.disabled"), SpeechPriority.Interrupt);
+                }
+                _disabledMessageAllowedAt = UnityEngine.Time.unscaledTime + DisabledMessageRepeatSeconds;
                 return true;
             }
 

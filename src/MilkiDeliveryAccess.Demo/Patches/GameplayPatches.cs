@@ -432,10 +432,13 @@ namespace MilkiDeliveryAccess.Demo.Patches
 
                 if (__state > 0 && PlayerData.Energy <= 0)
                 {
-                    if (plugin.Settings.AnnounceVisualCues && plugin.CanSpeakGameEvent())
+                    if (plugin.Settings.AnnounceVisualCues)
                     {
                         string slowMsg = plugin.Loc.T("mod.visual.low_energy_slow");
-                        plugin.Speech.Enqueue(slowMsg, SpeechPriority.Queued);
+                        if (plugin.CanSpeakGameEvent())
+                        {
+                            plugin.Speech.Enqueue(slowMsg, SpeechPriority.Queued);
+                        }
                         plugin.RecordGameplayMessage(BufferCategory.TimeAndStatus, slowMsg);
                     }
                     else
@@ -591,10 +594,13 @@ namespace MilkiDeliveryAccess.Demo.Patches
                     // Defer so Quest.CompleteQuest speaks "Quest completed" BEFORE "Quest reward received".
                     _pendingQuestRewards[__instance] = summary;
                 }
-                else if (plugin.CanSpeakGameEvent())
+                else
                 {
                     string rewardMsg = plugin.Loc.T("mod.quest.reward_received", summary);
-                    plugin.Speech.Enqueue(rewardMsg, SpeechPriority.Queued);
+                    if (plugin.CanSpeakGameEvent())
+                    {
+                        plugin.Speech.Enqueue(rewardMsg, SpeechPriority.Queued);
+                    }
                     plugin.RecordGameplayMessage(BufferCategory.Quests, rewardMsg);
                 }
             }
@@ -614,7 +620,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 }
 
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || !plugin.Settings.AnnounceResourceChanges || !plugin.CanSpeakGameEvent())
+                if (plugin == null || !plugin.Settings.AnnounceResourceChanges)
                 {
                     return;
                 }
@@ -670,7 +676,10 @@ namespace MilkiDeliveryAccess.Demo.Patches
 
                 if (!string.IsNullOrEmpty(msg))
                 {
-                    plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                    if (plugin.CanSpeakGameEvent())
+                    {
+                        plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                    }
                     plugin.RecordGameplayMessage(category, msg);
                 }
             }
@@ -720,14 +729,17 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 if (SceneTransitionManager.CurrentScene != SceneTransitionManager.SCENE_GAME_MAIN) return;
 
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || !plugin.Settings.AnnounceVisualCues || !plugin.CanSpeakGameEvent())
+                if (plugin == null || !plugin.Settings.AnnounceVisualCues)
                 {
                     return;
                 }
 
-                plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing);
                 string msg = plugin.Loc.T("mod.visual.tent_unlocked");
-                plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                if (plugin.CanSpeakGameEvent())
+                {
+                    plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing);
+                    plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                }
                 plugin.RecordGameplayMessage(BufferCategory.Quests, msg);
             }
             catch (Exception ex)
@@ -811,22 +823,24 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 }
 
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || !_hasEnteredGameplay || !plugin.Settings.AnnounceVisualCues || !plugin.CanSpeakGameEvent())
+                if (plugin == null || !_hasEnteredGameplay || !plugin.Settings.AnnounceVisualCues)
                 {
                     return;
                 }
 
+                bool canSpeak = plugin.CanSpeakGameEvent();
+
                 if (questBadgeAppeared && _suppressQuestBadgeDepth == 0)
                 {
                     string qMsg = plugin.Loc.T("mod.visual.new_quest_badge");
-                    plugin.Speech.Enqueue(qMsg, SpeechPriority.Queued);
+                    if (canSpeak) plugin.Speech.Enqueue(qMsg, SpeechPriority.Queued);
                     plugin.RecordGameplayMessage(BufferCategory.Quests, qMsg);
                 }
 
                 if (itemBadgeAppeared)
                 {
                     string iMsg = plugin.Loc.T("mod.visual.new_item_badge");
-                    plugin.Speech.Enqueue(iMsg, SpeechPriority.Queued);
+                    if (canSpeak) plugin.Speech.Enqueue(iMsg, SpeechPriority.Queued);
                     plugin.RecordGameplayMessage(BufferCategory.Deliveries, iMsg);
                 }
             }

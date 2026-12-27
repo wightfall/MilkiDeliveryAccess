@@ -60,6 +60,9 @@ namespace MilkiDeliveryAccess.Demo.Input
         /// <summary>True when Unity saw an F8 press this frame, also one that <see cref="CloseOverlayF8"/> leaves out.</summary>
         public bool UnityReceivedF8 { get; private set; }
 
+        /// <summary>True once, a moment after F8 closed the overlay, when F8 is no longer held.</summary>
+        public bool F8ReleasedAfterOverlayClose { get; private set; }
+
         /// <summary>True when the player let go of Tab this frame.</summary>
         public bool TabReleased { get; private set; }
 
@@ -1036,7 +1039,12 @@ namespace MilkiDeliveryAccess.Demo.Input
             WorldScannerF7 = !ctrl && WasPressed(kb, Key.F7, KeyCode.F7);
             bool osF8Known = TryIsOsKeyDown(VkF8, out bool osF8Down);
             UnityReceivedF8 = WasPressed(kb, Key.F8, KeyCode.F8);
-            if (_ignoreF8Seconds > 0f) _ignoreF8Seconds -= dt;
+            F8ReleasedAfterOverlayClose = false;
+            if (_ignoreF8Seconds > 0f)
+            {
+                _ignoreF8Seconds -= dt;
+                F8ReleasedAfterOverlayClose = _ignoreF8Seconds <= 0f && osF8Known && !osF8Down;
+            }
             CloseOverlayF8 = _f8Latch.Accept(!ctrl && !shift && UnityReceivedF8, osF8Known, osF8Down, ignore: _ignoreF8Seconds > 0f);
             bool f9 = WasPressed(kb, Key.F9, KeyCode.F9);
             ShiftF9 = f9 && shift && !ctrl;

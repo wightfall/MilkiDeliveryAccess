@@ -820,6 +820,10 @@ namespace MilkiDeliveryAccess.Demo
             {
                 _steamOverlay.NotifyUnityObservedF8();
             }
+            if (_input.F8ReleasedAfterOverlayClose)
+            {
+                _steamOverlay.NotifyF8ReleasedAfterClose();
+            }
             _steamOverlay.NotifyUnityShiftState(_input.ShiftHeld);
             if (_input.ShiftTab && !lowLevelShiftTab)
             {

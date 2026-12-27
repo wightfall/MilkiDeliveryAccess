@@ -950,6 +950,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     _loc,
                     forceVisitedName: true);
             }
+            // On the road there is no current location, so say where the trip goes.
+            if (TripManager.State == ETripState.Traveling && TripManager.EndLocationId != ELocationId.None)
+            {
+                return _loc.T("mod.visual.riding_to", GetLocationName(TripManager.EndLocationId));
+            }
             return GetLocationName(TripManager.CurrentLocationId);
         }
 

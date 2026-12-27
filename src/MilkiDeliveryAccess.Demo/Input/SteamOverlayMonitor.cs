@@ -220,6 +220,8 @@ namespace MilkiDeliveryAccess.Demo.Input
         private long _lastConsumedShiftTabTimestamp;
         private long _lastShiftOrTabTimestamp;
         private long _lastUnityShiftHeldTimestamp;
+        // Shift as Unity last saw it before the overlay opened. The hook never sees that key go down, only its release.
+        private volatile bool _unityShiftHeld;
         private long _lastUnityShiftTabTimestamp;
         private long _lastTabUpTimestamp;
         private long _lastDeliveredShiftTabTimestamp;
@@ -548,6 +550,15 @@ namespace MilkiDeliveryAccess.Demo.Input
         }
 
         /// <summary>
+        /// F8 closed the overlay and was released after that, which the hook does not see. Without this the next F8
+        /// would look like a key that is still held.
+        /// </summary>
+        public void NotifyF8ReleasedAfterClose()
+        {
+            _f8PhysicalDown = false;
+        }
+
+        /// <summary>
         /// Called when Unity's InputSystem observes <c>Shift+Tab</c> directly so auto-dismiss knows
         /// backward navigation already executed for this press.
         /// </summary>
@@ -573,6 +584,7 @@ namespace MilkiDeliveryAccess.Demo.Input
 
         public void NotifyUnityShiftState(bool shiftHeld)
         {
+            _unityShiftHeld = shiftHeld;
             if (shiftHeld)
             {
                 Interlocked.Exchange(ref _lastUnityShiftHeldTimestamp, Stopwatch.GetTimestamp());
@@ -1246,11 +1258,11 @@ namespace MilkiDeliveryAccess.Demo.Input
 
                                 if (consumeForwardTab)
                                 {
-                                    // Catch rapid plain Tab tapped while auto-dismiss is closing the overlay so it is never lost.
+                                    // Catch a rapid Tab (or Tab again with Shift still held) tapped while auto-dismiss is closing the overlay so it is never lost.
                                     if (!_swallowNextTabUp)
                                     {
                                         _swallowNextTabUp = true;
-                                        EnqueueLowLevelTab(isShiftTab: false);
+                                        EnqueueLowLevelTab(isShiftTab: _unityShiftHeld);
                                     }
                                     return (IntPtr)1;
                                 }
@@ -1326,6 +1338,11 @@ namespace MilkiDeliveryAccess.Demo.Input
 
         private void UpdateTrackedKeyState(int vk, bool isDown)
         {
+            if (!isDown && (vk == VkLShift || vk == VkRShift || vk == VkShift))
+            {
+                _unityShiftHeld = false;
+            }
+
             switch (vk)
             {
                 case VkLShift: _lShiftDown = isDown; break;
