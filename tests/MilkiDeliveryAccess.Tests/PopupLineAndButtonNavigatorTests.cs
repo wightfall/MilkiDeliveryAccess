@@ -58,7 +58,7 @@ namespace MilkiDeliveryAccess.Tests
             Assert.True(downToCancel.Moved);
             Assert.True(downToCancel.IsOnButton);
             Assert.Equal(1, downToCancel.ButtonIndex);
-            Assert.Contains("Nevermind.", downToCancel.Announcement);
+            Assert.Contains("Nevermind, button", downToCancel.Announcement);
             Assert.Contains("2 of 2", downToCancel.Announcement);
 
             // CRITICAL BUG 1 REGRESSION CHECK: Pressing Enter on Nevermind returns ActivateButton(1), NEVER 0!
