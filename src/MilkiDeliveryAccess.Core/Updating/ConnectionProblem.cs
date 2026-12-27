@@ -38,7 +38,9 @@ namespace MilkiDeliveryAccess.Core.Updating
             var messages = new List<string>();
             for (Exception? e = error; e != null; e = e.InnerException)
             {
-                if (!messages.Contains(e.Message)) messages.Add(e.Message);
+                // .NET often repeats the inner message with an address behind it.
+                string inner = e.Message.TrimEnd('.', ' ');
+                if (!messages.Exists(m => m.IndexOf(inner, StringComparison.Ordinal) >= 0)) messages.Add(e.Message);
             }
             return string.Join(" ", messages);
         }

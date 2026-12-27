@@ -48,6 +48,15 @@ namespace MilkiDeliveryAccess.Tests
         }
 
         [Fact]
+        public void Describe_LeavesOutWhatWasAlreadySaid()
+        {
+            var error = new HttpRequestException(
+                "Connection refused. (127.0.0.1:9)",
+                new Exception("Connection refused.", new Exception("Other cause.")));
+            Assert.Equal("Connection refused. (127.0.0.1:9) Other cause.", ConnectionProblem.Describe(error));
+        }
+
+        [Fact]
         public async Task UpdateCheck_SaysWhenTheConnectionFailed()
         {
             using var offline = new HttpClient(new FailingHandler());
