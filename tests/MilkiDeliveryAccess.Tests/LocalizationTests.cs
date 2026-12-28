@@ -305,7 +305,7 @@ namespace MilkiDeliveryAccess.Tests
             }
         }
 
-        // "Rock" is the name of a road type and most likely of an item too, so the game text is the bare word
+        // "Rock" is the name of a road type and of an item, and "Basic" also names tires, so the game text is the bare word
         // and only the road line adds "road" to it.
         [Theory]
         [InlineData("Basic", "ธรรมดา", "ทางธรรมดา")]
