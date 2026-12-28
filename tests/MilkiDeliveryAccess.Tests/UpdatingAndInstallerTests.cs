@@ -740,7 +740,7 @@ namespace MilkiDeliveryAccess.Tests
                 var result = ModInstallerEngine.Uninstall(gameDir, removeBepInEx: true, removeUserConfig: removeUserConfig);
 
                 Assert.True(result.Success, result.ErrorMessage);
-                Assert.Equal(1, result.LoaderKeptForMods.Count);
+                Assert.Single(result.LoaderKeptForMods);
                 Assert.Equal(folder.Length > 0 ? folder : "OtherMod.dll", result.LoaderKeptForMods[0]);
                 Assert.True(File.Exists(otherMod));
                 Assert.True(File.Exists(otherConfig));
@@ -812,7 +812,7 @@ namespace MilkiDeliveryAccess.Tests
                 var result = ModInstallerEngine.Uninstall(gameDir, removeBepInEx: true, removeUserConfig: false);
 
                 Assert.True(result.Success, result.ErrorMessage);
-                Assert.Equal(0, result.LoaderKeptForMods.Count);
+                Assert.Empty(result.LoaderKeptForMods);
                 Assert.False(Directory.Exists(Path.Combine(gameDir, "BepInEx", "core")));
             }
             finally

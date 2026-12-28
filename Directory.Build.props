@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
-    <Version>1.4.2</Version>
-    <AssemblyVersion>1.4.2.0</AssemblyVersion>
+    <Version>1.4.3</Version>
+    <AssemblyVersion>1.4.3.0</AssemblyVersion>
     <!-- The installer reads this number from the mod's DLL, so it must follow a version given with -p:Version=... -->
     <FileVersion>$([System.Text.RegularExpressions.Regex]::Replace($(Version), '[-+].*$', '')).0</FileVersion>
     <Authors>MilkiDeliveryAccess Contributors</Authors>

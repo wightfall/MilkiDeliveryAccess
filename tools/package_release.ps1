@@ -162,6 +162,17 @@ if (-not $SkipDemoMod) {
         }
     }
 
+    # Prism's notice and license texts have to travel with prism.dll (see THIRD-PARTY-NOTICES.md).
+    $PrismLicenseStage = Join-Path $PluginStage "prism-licenses"
+    New-Item -ItemType Directory -Force -Path $PrismLicenseStage | Out-Null
+    foreach ($item in @("NOTICE", "LICENSES")) {
+        $srcItem = Resolve-VendorPath "prism\$item"
+        if (-not $srcItem) {
+            throw "Prism's $item not found under vendor\prism (it is part of prism-windows-x64.zip)"
+        }
+        Copy-Item -LiteralPath $srcItem -Destination $PrismLicenseStage -Recurse -Force
+    }
+
     # Include a non-destructive recommended BepInEx.cfg reference (never overwrites an existing user's BepInEx\config\BepInEx.cfg on update)
     $BepCfgDir = Join-Path $DemoStage "BepInEx\config"
     New-Item -ItemType Directory -Force -Path $BepCfgDir | Out-Null
