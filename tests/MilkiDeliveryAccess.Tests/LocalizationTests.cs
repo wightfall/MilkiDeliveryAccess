@@ -305,6 +305,25 @@ namespace MilkiDeliveryAccess.Tests
             }
         }
 
+        // "Rock" is the name of a road type and most likely of an item too, so the game text is the bare word
+        // and only the road line adds "road" to it.
+        [Theory]
+        [InlineData("Basic", "ธรรมดา", "ทางธรรมดา")]
+        [InlineData("Dirt", "ดิน", "ทางดิน")]
+        [InlineData("Rock", "หิน", "ทางหิน")]
+        [InlineData("Sand", "ทราย", "ทางทราย")]
+        public void ThaiRoadTypeNames_AreBareWords_AndTheRoadLineAddsRoad(string gameText, string bareName, string roadName)
+        {
+            string? localesDir = FindRepoLocalesDirectory();
+            Assert.NotNull(localesDir);
+            var loc = new LocalizationManager();
+            loc.LoadExternalLocales(localesDir!);
+            Assert.True(loc.SetLanguage("th"));
+
+            Assert.Equal(bareName, loc.TranslateGameText(gameText));
+            Assert.Equal(roadName, loc.T("mod.map.road_type", loc.TranslateGameText(gameText)));
+        }
+
         [Fact]
         public void TranslateGameText_ExactNormalizedMultilineColonAndDynamicPatterns_WorkInThai()
         {
