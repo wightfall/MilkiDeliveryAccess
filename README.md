@@ -1,4 +1,4 @@
-# MilkiDeliveryAccess `v1.4.3`
+# MilkiDeliveryAccess `v1.4.4`
 
 [English](README.md) | [ภาษาไทย](README.th.md)
 
@@ -12,7 +12,7 @@
 
 | Edition | Steam AppID | Status | Notes |
 | --- | :---: | --- | --- |
-| **Milki Delivery Demo** | `4694360` | **Supported (`v1.4.3`)** | Tested against Demo `1.0.5` (Unity `6000.0.71f1` Windows x64 Mono). Covers Nodoka Fields, all menus, dialogues, quests, cow care, shop, upgrades, map, travel, and demo letters. |
+| **Milki Delivery Demo** | `4694360` | **Supported (`v1.4.4`)** | Tested against Demo `1.0.5` (Unity `6000.0.71f1` Windows x64 Mono). Covers Nodoka Fields, all menus, dialogues, quests, cow care, shop, upgrades, map, travel, and demo letters. |
 | **Milki Delivery (Full)** | `4259360` | **Planned** | Shared core architecture (`MilkiDeliveryAccess.Core`) and edition detection in the Installer are prepared for a future `MilkiDeliveryAccess.Full` plugin (including future Steamworks/achievement support if present). |
 
 ---
@@ -31,7 +31,7 @@ Powered by **[PRISM v0.18.4](https://github.com/ethindp/prism)** (`prism.dll` x6
 
 ---
 
-## Key Features (`v1.4.3`)
+## Key Features (`v1.4.4`)
 
 - **Steam Overlay Detection, `F8` Close Shortcut, Instant `Shift+Tab` Auto-Dismiss & Anti-Cutoff Speech (`v1.4.2`):** Detects Steam Overlay open/close in real time (`SteamOverlayMonitor`), speaks localized open/close announcements, lets you press **`F8`** to close Steam Overlay even while it captures Unity input, and — when **`EnableShiftTabNavigation`** is turned **On** — fires an instant atomic `Escape` pulse to auto-dismiss Steam Overlay (while blocking `Escape` from leaking into game menus), queues rapid follow-up `Shift+Tab`/`Tab` taps during close, heals stuck keys without phantom double-fires (`TabKeyRecoveryTracker`), and briefly holds/replays navigation speech across the dismiss pulse so screen readers never cut off utterances mid-sentence. Also adds the **`ShowStartupDemoNotice`** toggle in `F6` Mod Settings, stops Demo letter speech immediately on `Enter`/`Escape` dismiss, speaks `mod.loaded` first on startup, and restores `X of N` position readouts on Main Menu and EventSystem-focused screens.
 
@@ -58,15 +58,15 @@ Powered by **[PRISM v0.18.4](https://github.com/ethindp/prism)** (`prism.dll` x6
 - **Opt-In Debug Test Commands (`EnableDebugCommands`):** Off by default; enable in `F6` Mod Settings or config for file-driven (`debug_commands.txt` -> `debug_command_result.txt`) and `F9` / `Shift+F9` verification of hard-to-reach screens, letters, day states, road events, and cue audits.
 - **Context-Sensitive Help (`F1`):** Speaks exact, localized controls (including `Home`/`End` across all 16 menu screens and Gameplay Message Buffer shortcuts) across all **26** `ScreenId` states (22 game/loading/transition screens + `HelpBrowser`, `ModSettings`, `WorldScanner`, `Unknown`).
 - **Bilingual English & Thai Plain-Text `.txt` Localization (`F4`):** Includes **766** mod & installer UI strings (`mod_en.txt` / `mod_th.txt`, including full `.gamepad` adaptive help and prompt variants) and a complete **944 / 944** natural Thai translation of *Milki Delivery Demo*'s English game text (`game_th.txt`), with language-aware punctuation (zero accidental `..` in English; space-joined with zero stray ASCII `.` in Thai and other non-ASCII-period scripts).
-- **Single-File Standalone Windows Installer & GitHub Updater:** Distributed as a lightweight ~**2 MB** single-file **`MilkiDeliveryAccess-Installer-v1.4.3-win-x64.exe`** on GitHub Releases (framework-dependent `.NET 6+ Windows Desktop Runtime` with automatic `<RollForward>Major</RollForward>` to .NET 6/8/9/10; embeds `prism.dll` extracted once to `%LOCALAPPDATA%\MilkiDeliveryAccess\native\prism-0.18.4\` and EN/TH locales — no `.zip` extraction required!). Bilingual (EN/TH) WinForms app with clean screen-reader focus (uses `QuietRichTextBox` to suppress `.NET 6+` `RichTextBox.OnGotFocus` UIA `MostRecent` speech cutoffs on NVDA/JAWS/Narrator, crisp deterministic `Tab`/`Shift+Tab` order, zero duplicate Release Notes buttons), GitHub-style **Markdown-formatted Release Notes** with a keyboard-accessible **Detected Links** list, automatic Steam library & registry detection, **SHA-256 package checksum verification**, running-game protection, two-pass Zip Slip validation, local `.zip` install, safe config-preserving uninstall, automatic fresh-install `BepInEx.cfg` disk-logging setup, and `F1` help.
+- **Single-File Standalone Windows Installer & GitHub Updater:** Distributed as a lightweight ~**2 MB** single-file **`MilkiDeliveryAccess-Installer-v1.4.4-win-x64.exe`** on GitHub Releases (framework-dependent `.NET 6+ Windows Desktop Runtime` with automatic `<RollForward>Major</RollForward>` to .NET 6/8/9/10; embeds `prism.dll` extracted once to `%LOCALAPPDATA%\MilkiDeliveryAccess\native\prism-0.18.4\` and EN/TH locales — no `.zip` extraction required!). Bilingual (EN/TH) WinForms app with clean screen-reader focus (uses `QuietRichTextBox` to suppress `.NET 6+` `RichTextBox.OnGotFocus` UIA `MostRecent` speech cutoffs on NVDA/JAWS/Narrator, crisp deterministic `Tab`/`Shift+Tab` order, zero duplicate Release Notes buttons), GitHub-style **Markdown-formatted Release Notes** with a keyboard-accessible **Detected Links** list, automatic Steam library & registry detection, **SHA-256 package checksum verification**, running-game protection, two-pass Zip Slip validation, local `.zip` install, safe config-preserving uninstall, automatic fresh-install `BepInEx.cfg` disk-logging setup, and `F1` help.
 
 ---
 
 ## Installation
 
 ### Option 1: Accessible Windows Installer (Recommended — Single `.exe`)
-1. Download **`MilkiDeliveryAccess-Installer-v1.4.3-win-x64.exe`** directly from [GitHub Releases](https://github.com/wightfall/MilkiDeliveryAccess/releases) — no `.zip` extraction required! Distributed as a lightweight ~**2 MB** framework-dependent single-file `.exe` (`--self-contained false`, `<RollForward>Major</RollForward>`) with embedded `prism.dll` and EN/TH locales — requires **`.NET 6+ Windows Desktop Runtime`** (automatically rolls forward to .NET 6, 8, 9, or 10 if already installed).
-2. Run **`MilkiDeliveryAccess-Installer-v1.4.3-win-x64.exe`** *(optional flags: `--check-updates`, `--no-update-check`)*.
+1. Download **`MilkiDeliveryAccess-Installer-v1.4.4-win-x64.exe`** directly from [GitHub Releases](https://github.com/wightfall/MilkiDeliveryAccess/releases) — no `.zip` extraction required! Distributed as a lightweight ~**2 MB** framework-dependent single-file `.exe` (`--self-contained false`, `<RollForward>Major</RollForward>`) with embedded `prism.dll` and EN/TH locales — requires **`.NET 6+ Windows Desktop Runtime`** (automatically rolls forward to .NET 6, 8, 9, or 10 if already installed).
+2. Run **`MilkiDeliveryAccess-Installer-v1.4.4-win-x64.exe`** *(optional flags: `--check-updates`, `--no-update-check`)*.
 3. On startup, the installer pre-detects your Steam *Milki Delivery Demo* installation and places focus straight in the **Game Folder** textbox with zero speech cutoff or double-reading (press **`Alt+B`** to browse for a custom/DRM-free folder). When a newer GitHub release is detected, focus moves automatically into the **What's New & Update Status** panel so screen reader users immediately hear the clean, formatted highlights.
 4. Press **`Alt+V`** (**View Full Release Notes**, inside *What's New & Update Status*) for GitHub-style styled release notes with zero raw Markdown symbols plus a keyboard-accessible **Detected Links** list (**Enter** or double-click to open, **`Alt+C`** to copy).
 5. Press **`Alt+I`** (**Install / Update Mod**) to download and install the latest release from GitHub, or **`Alt+Z`** (**Install from Local Zip...**) for offline packages.
@@ -75,7 +75,7 @@ Powered by **[PRISM v0.18.4](https://github.com/ethindp/prism)** (`prism.dll` x6
 6. Press **`Alt+G`** (**Launch Game**) to play! Press **`F1`** inside the installer for all installer shortcuts, or **`Alt+L`** to switch between English and Thai.
 
 ### Option 2: Manual Installation
-1. Download `MilkiDeliveryAccess-Demo-v1.4.3-win-x64.zip` from [GitHub Releases](https://github.com/wightfall/MilkiDeliveryAccess/releases).
+1. Download `MilkiDeliveryAccess-Demo-v1.4.4-win-x64.zip` from [GitHub Releases](https://github.com/wightfall/MilkiDeliveryAccess/releases).
 2. Extract the archive directly into your *Milki Delivery Demo* root folder (the folder containing `MilkiDelivery.exe`), so that `winhttp.dll`, `doorstop_config.ini`, and `BepInEx\plugins\MilkiDeliveryAccess\` sit beside `MilkiDelivery.exe`.
    - *(Optional for diagnostics)* Copy `BepInEx\config\BepInEx.cfg.recommended` to `BepInEx\config\BepInEx.cfg` if you do not already have a `BepInEx.cfg` (or set `WriteUnityLog = true` under `[Logging.Disk]`).
 3. Launch the game. You will hear *"Milki Delivery Access loaded..."* queued cleanly without cutting off the Demo welcome notice.
@@ -243,7 +243,7 @@ Starting in **`v1.1.0`**, all canonical localization files use a clean, human-ed
 4. Press **`F4`** in-game (or choose it in **`F6` Mod Settings → Language** or the Installer's **`Alt+L`** dropdown) — no recompiling required!
 5. **Legacy `.json` Fallback:** If a community translation still uses `mod_<lang>.json` or `game_<lang>.json` and no matching `.txt` exists for that language code, `LocalizationManager` loads the `.json` file read-only automatically. When both exist, `.txt` always takes precedence.
 
-> **Language-Aware Punctuation:** `TextSanitizer.UsesAsciiPeriod(langCode)` automatically disables ASCII `.` sentence terminators for languages that do not use them (`th`, `lo`, `km`, `my`, `ja`, `zh`, `dz`, `bo`, `ti`, and Indic/Ethiopic scripts), joining sentences with spaces so Thai and CJK/Indic TTS voices never read stray periods aloud while keeping decimals (`12.5`), versions (`v1.4.3`), filenames (`MilkiDelivery.exe`), and Thai `น.` intact.
+> **Language-Aware Punctuation:** `TextSanitizer.UsesAsciiPeriod(langCode)` automatically disables ASCII `.` sentence terminators for languages that do not use them (`th`, `lo`, `km`, `my`, `ja`, `zh`, `dz`, `bo`, `ti`, and Indic/Ethiopic scripts), joining sentences with spaces so Thai and CJK/Indic TTS voices never read stray periods aloud while keeping decimals (`12.5`), versions (`v1.4.4`), filenames (`MilkiDelivery.exe`), and Thai `น.` intact.
 
 ---
 
