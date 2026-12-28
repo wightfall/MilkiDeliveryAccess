@@ -185,6 +185,9 @@ namespace MilkiDeliveryAccess.Demo.Reflection
         internal static readonly FieldInfo? MapUI_SelectedDestinationId = SafeField("MapUI", "_selectedDestinationId");
         internal static readonly FieldInfo? Map_Points = SafeField("Map", "_points");
         internal static readonly FieldInfo? Map_Paths = SafeField("Map", "_paths");
+        internal static readonly FieldInfo? Quest_ObjectivesTexts = SafeField("Quest", "_questObjectivesTexts");
+        internal static readonly FieldInfo? Character_ActionPrompt = SafeField("Character", "_actionPrompt");
+        internal static readonly FieldInfo? Character_IsDefaultDialogueDone = SafeField("Character", "_isDefaultDialogueDone");
         internal static readonly FieldInfo? MapDesc_ConnectionButton = SafeField("MapDescriptionPanel", "_connectionButton");
         internal static readonly FieldInfo? MapDesc_SlowWarning = SafeField("MapDescriptionPanel", "_slowWarning");
 

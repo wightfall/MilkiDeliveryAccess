@@ -36,6 +36,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private readonly Dictionary<int, string> _labelOverrides = new Dictionary<int, string>();
         private readonly FirstLetterNavigator _firstLetter = new FirstLetterNavigator();
         private readonly LineReaderModel _dialogueLines = new LineReaderModel();
+        private Func<List<string>>? _buildDialogueLines;
         private readonly PopupLineAndButtonNavigator _letterNav = new PopupLineAndButtonNavigator();
         private readonly PopupLineAndButtonNavigator _interactionNav = new PopupLineAndButtonNavigator();
         private readonly PopupLineAndButtonNavigator _deliveryNav = new PopupLineAndButtonNavigator();
@@ -53,6 +54,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private bool _dialogueLineNavStarted;
         private int _creditsIndex;
         private int _settingsIndex;
+        private ScreenId _lastScreen;
 
         public bool SuppressNextFocusAnnouncement { get; set; }
         public bool SuppressNextPauseHeader { get; set; }
@@ -85,10 +87,11 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _letterNav.Clear();
         }
 
-        public void SetDialogueLines(IEnumerable<string> lines)
+        public void SetDialogueLines(Func<List<string>> buildLines)
         {
+            _buildDialogueLines = buildLines;
             SyncLineReader(_dialogueLines);
-            _dialogueLines.SetLines(lines, _loc.CurrentLanguage);
+            _dialogueLines.SetLines(buildLines(), _loc.CurrentLanguage);
             _dialogueLineNavStarted = false;
         }
 
@@ -184,6 +187,19 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _interactionConfigured = false;
             _deliveryConfigured = false;
             _nightConfigured = false;
+
+            if (_dialogueLines.HasLines && _buildDialogueLines != null)
+            {
+                SyncLineReader(_dialogueLines);
+                _dialogueLines.SetLines(_buildDialogueLines(), _loc.CurrentLanguage, keepPosition: true);
+            }
+
+            // Letters are set up once per panel. The buttons follow the language by themselves; the text does not.
+            if (_letterNav.HasContent && _lastAnnouncedLetterPanel != null && _lastAnnouncedLetterPanel.activeInHierarchy)
+            {
+                CollectLetterText(_lastAnnouncedLetterPanel, out var lines, out _);
+                ConfigureLetterNav(lines, GetDemoLetterButtons(_lastAnnouncedLetterPanel), keepFocus: true);
+            }
         }
 
         public void OnSceneReset()
@@ -220,7 +236,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _lastSelected = null;
             _lastValidSelectable = null;
             _creditsIndex = 0;
-            _settingsIndex = 0;
+            // Closing Save Reset returns to the row it was opened from.
+            if (screen != ScreenId.SaveResetModal && _lastScreen != ScreenId.SaveResetModal)
+            {
+                _settingsIndex = 0;
+            }
+            _lastScreen = screen;
             _saveResetPendingFocus = false;
             _dialogueLineNavStarted = false;
             _firstLetter.Reset();
@@ -314,6 +335,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     // Advance (Enter/Space/Gamepad South) is handled natively by InputsManager.OnUISubmit -> UIManager.OnSubmit()
                     // (do NOT duplicate ProgressDialogueWithInput here or gamepad skips lines).
                     // Up/Down/Home/End read dialogue line by line, or cleanly repeat a single-line dialogue!
+                    // The game's own Submit action does not include Numpad Enter, so that one key is passed on here.
+                    if (input.NumpadEnter && Singleton<UIManager>.HasInstance && UIManager.Dialogue != null)
+                    {
+                        UIManager.Dialogue.ProgressDialogueWithInput();
+                        break;
+                    }
                     TryHandleLineReading(input, _dialogueLines);
                     break;
             }
@@ -374,6 +401,20 @@ namespace MilkiDeliveryAccess.Demo.Systems
             }
 
             SyncSettings();
+
+            // The language may have changed in the mod menu that just closed.
+            switch (screen)
+            {
+                case ScreenId.InteractionPopup:
+                    EnsureInteractionFocus();
+                    break;
+                case ScreenId.DeliveryReceipt:
+                    EnsureDeliveryFocus();
+                    break;
+                case ScreenId.NightSummary:
+                    EnsureNightPanelFocus();
+                    break;
+            }
 
             if (TrySyncPopupNavigatorFocus(screen, out var popupNav, out _))
             {
@@ -893,8 +934,9 @@ namespace MilkiDeliveryAccess.Demo.Systems
         {
             var panel = GetActiveSettingsPanel();
             if (panel == null) return;
-            _settingsIndex = 0;
-            AnnounceSettingsRow(panel, GetSettingsRows(panel), priorityOverride: SpeechPriority.Queued);
+            var rows = GetSettingsRows(panel);
+            _settingsIndex = Mathf.Clamp(_settingsIndex, 0, Mathf.Max(0, rows.Count - 1));
+            AnnounceSettingsRow(panel, rows, priorityOverride: SpeechPriority.Queued);
         }
 
         private void HandleSettingsScreen(ModInput input)
@@ -1108,6 +1150,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         _audio.RunWithCueFallback(() => panel.OnToggleAutoClickAnimals(next), ModAudioCue.UiActivate);
                         var tgl = GameReflection.GetField<Toggle>(GameReflection.SettingsPanel_ToggleAutoClick, panel);
                         tgl?.SetIsOnWithoutNotify(next);
+                        MilkiDeliveryAccessPlugin.Instance?.RememberAutoClickChoice(next);
                         AnnounceSettingsRow(panel, rows, SpeechPriority.Interrupt);
                     }
                     break;
@@ -1568,8 +1611,46 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 return;
             }
 
-            var paragraphs = new List<string>();
-            var readerSourceLines = new List<string>();
+            CollectLetterText(activePanel, out var readerSourceLines, out var paragraphs);
+            var buttons = GetDemoLetterButtons(activePanel);
+
+            // Never lock _lastAnnouncedLetterPanel while child content is still inactive (e.g. Panel - Ending's
+            // EndLetter Animator keeps child 'Letter' inactive until t=9.0s). HandleDemoLettersScreen retries once active.
+            if (paragraphs.Count == 0)
+            {
+                return;
+            }
+
+            _lastAnnouncedLetterPanel = activePanel;
+            ConfigureLetterNav(readerSourceLines, buttons, keepFocus: false);
+
+            string announcement = _loc.JoinSentences(paragraphs.ToArray());
+            MilkiDeliveryAccessPlugin.Instance?.SpeakOpening(
+                ScreenId.DemoLetters,
+                () =>
+                {
+                    if (activePanel == null || !activePanel.activeInHierarchy) return string.Empty;
+                    CollectLetterText(activePanel, out _, out var current);
+                    if (_letterNav.IsOnButton) current.Add(_letterNav.FormatCurrentAnnouncement(_loc));
+                    return _loc.JoinSentences(current.ToArray());
+                },
+                useQueuedPriority ? SpeechPriority.Queued : SpeechPriority.Interrupt);
+
+            if (SceneTransitionManager.CurrentScene == SceneTransitionManager.SCENE_GAME_MAIN)
+            {
+                var letterPanel = GameReflection.GetField<GameObject>(GameReflection.Letters_Letter, mgr);
+                if (activePanel == letterPanel)
+                {
+                    MilkiDeliveryAccessPlugin.Instance?.RecordGameplayMessage(BufferCategory.Dialogue, announcement);
+                }
+            }
+            MilkiDeliveryAccessPlugin.LogDebug($"DemoLetter announced ('{activePanel.name}', lines={_letterNav.TextLineCount}, buttons={_letterNav.ButtonCount}): {announcement}");
+        }
+
+        private void CollectLetterText(GameObject activePanel, out List<string> readerSourceLines, out List<string> paragraphs)
+        {
+            paragraphs = new List<string>();
+            readerSourceLines = new List<string>();
             var tmps = activePanel.GetComponentsInChildren<TMP_Text>(includeInactive: false);
             var seen = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < tmps.Length; i++)
@@ -1587,48 +1668,20 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     }
                 }
             }
+        }
 
-            var buttons = GetDemoLetterButtons(activePanel);
-
-            // Never lock _lastAnnouncedLetterPanel while child content is still inactive (e.g. Panel - Ending's
-            // EndLetter Animator keeps child 'Letter' inactive until t=9.0s). HandleDemoLettersScreen retries once active.
-            if (paragraphs.Count == 0)
-            {
-                return;
-            }
-
-            _lastAnnouncedLetterPanel = activePanel;
+        private void ConfigureLetterNav(List<string> lines, List<Button> buttons, bool keepFocus)
+        {
             var buttonItems = BuildPopupButtonItems(buttons, fallbackLabel: _loc.T("installer.btn.close"));
             SyncPopupNavigator(_letterNav);
             _letterNav.Configure(
-                readerSourceLines,
+                lines,
                 buttonItems,
                 _loc.CurrentLanguage,
-                initialButtonIndex: 0,
                 splitInlineBullets: true,
-                splitSingleLineSentences: true);
+                splitSingleLineSentences: true,
+                keepFocus: keepFocus);
             SyncEventSystemFromNavigator(_letterNav, buttons);
-
-            string announcement = _loc.JoinSentences(paragraphs.ToArray());
-            _speech.Enqueue(announcement, useQueuedPriority ? SpeechPriority.Queued : SpeechPriority.Interrupt);
-            if (_letterNav.IsOnButton)
-            {
-                string buttonSpeech = _letterNav.FormatCurrentAnnouncement(_loc);
-                if (!string.IsNullOrEmpty(buttonSpeech))
-                {
-                    _speech.Enqueue(buttonSpeech, SpeechPriority.Queued);
-                }
-            }
-
-            if (SceneTransitionManager.CurrentScene == SceneTransitionManager.SCENE_GAME_MAIN)
-            {
-                var letterPanel = GameReflection.GetField<GameObject>(GameReflection.Letters_Letter, mgr);
-                if (activePanel == letterPanel)
-                {
-                    MilkiDeliveryAccessPlugin.Instance?.RecordGameplayMessage(BufferCategory.Dialogue, announcement);
-                }
-            }
-            MilkiDeliveryAccessPlugin.LogDebug($"DemoLetter announced ('{activePanel.name}', lines={_letterNav.TextLineCount}, buttons={_letterNav.ButtonCount}): {announcement}");
         }
 
         private List<Button> GetDemoLetterButtons(GameObject activePanel)
@@ -1659,6 +1712,16 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 AnnounceAndFocusDemoLetter(useQueuedPriority: true);
             }
 
+            if (IsWaitingForEndingLetter(mgr, activePanel))
+            {
+                if (_endingWaitSeconds < 0f || input.Cancel || input.Confirm)
+                {
+                    _speech.Enqueue(_loc.T("mod.ending_starting"), input.Cancel || input.Confirm ? SpeechPriority.Interrupt : SpeechPriority.Queued);
+                }
+                _endingWaitSeconds = Mathf.Max(0f, _endingWaitSeconds) + Mathf.Min(Time.unscaledDeltaTime, 0.25f);
+                return;
+            }
+
             if (input.Cancel)
             {
                 _firstLetter.Reset();
@@ -1669,8 +1732,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
             var buttons = GetDemoLetterButtons(activePanel);
 
-            // Preserve Panel - Ending 9.0s Animator reveal guard: while Letter body & buttons are still inactive,
-            // do NOT allow accidental Enter to dismiss prematurely (Escape still skips early above).
+            // While a letter's body and buttons are still inactive, do not let Enter dismiss it.
             if (_lastAnnouncedLetterPanel != activePanel && buttons.Count == 0)
             {
                 return;
@@ -1708,6 +1770,24 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 },
                 allowFirstLetter: true);
         }
+
+        /// <summary>
+        /// The ending shows its letter about 9 seconds after it opens. Leaving before that would skip the letter, so
+        /// Escape waits for it. It works again after 20 seconds in case the letter never appears.
+        /// </summary>
+        private bool IsWaitingForEndingLetter(TEMP_LettersManager mgr, GameObject activePanel)
+        {
+            if (_lastAnnouncedLetterPanel == activePanel
+                || activePanel != GameReflection.GetField<GameObject>(GameReflection.Letters_Ending, mgr))
+            {
+                _endingWaitSeconds = -1f;
+                return false;
+            }
+            return _endingWaitSeconds < 20f;
+        }
+
+        // Counted per frame here, so time spent in a mod menu or another window, which can stop the ending, is left out.
+        private float _endingWaitSeconds = -1f;
 
         private static GameObject? GetActiveLetterSubpanel(TEMP_LettersManager mgr)
         {
@@ -1816,14 +1896,16 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         // ---- InteractionUI ----
 
-        public void SetupInteractionPopup(string rawPrompt, bool announceOpen = true)
+        /// <param name="gamePrompt">The question in the game's own language, not translated.</param>
+        public void SetupInteractionPopup(string gamePrompt, bool announceOpen = true)
         {
             if (!Singleton<UIManager>.HasInstance || UIManager.Interaction == null) return;
 
             var buttons = GetInteractionButtons();
             var buttonItems = BuildPopupButtonItems(buttons, fallbackLabel: _loc.TranslateGameText("Continue"));
-            var promptLines = !string.IsNullOrWhiteSpace(rawPrompt)
-                ? new[] { rawPrompt }
+            string prompt = _loc.TranslateGameText(gamePrompt);
+            var promptLines = !string.IsNullOrWhiteSpace(prompt)
+                ? new[] { prompt }
                 : Array.Empty<string>();
 
             SyncPopupNavigator(_interactionNav);
@@ -1833,21 +1915,23 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 _loc.CurrentLanguage,
                 initialButtonIndex: 0,
                 splitInlineBullets: false,
-                splitSingleLineSentences: false);
+                splitSingleLineSentences: false,
+                keepFocus: !announceOpen);
             _interactionConfigured = true;
             SyncEventSystemFromNavigator(_interactionNav, buttons);
 
             if (announceOpen)
             {
-                string promptSpeech = (_settings.EffectiveAnnounceGameDescriptions || buttonItems.Count == 0)
-                    ? rawPrompt
-                    : string.Empty;
-                string focusSpeech = _interactionNav.FormatCurrentAnnouncement(_loc);
-                string msg = _loc.JoinSentences(promptSpeech, focusSpeech);
-                if (!string.IsNullOrEmpty(msg))
-                {
-                    _speech.Enqueue(msg, SpeechPriority.Queued);
-                }
+                MilkiDeliveryAccessPlugin.Instance?.SpeakOpening(
+                    ScreenId.InteractionPopup,
+                    () =>
+                    {
+                        EnsureInteractionFocus();
+                        string promptSpeech = (_settings.EffectiveAnnounceGameDescriptions || _interactionNav.ButtonCount == 0)
+                            ? _loc.TranslateGameText(gamePrompt)
+                            : string.Empty;
+                        return _loc.JoinSentences(promptSpeech, _interactionNav.FormatCurrentAnnouncement(_loc));
+                    });
             }
         }
 
@@ -1857,8 +1941,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             if (!_interactionConfigured)
             {
                 var txt = GameReflection.GetField<TMP_Text>(GameReflection.InteractionUI_TextDialogue, UIManager.Interaction);
-                string rawPrompt = txt != null ? _loc.TranslateGameText(txt.text) : string.Empty;
-                SetupInteractionPopup(rawPrompt, announceOpen: false);
+                SetupInteractionPopup(txt != null ? txt.text : string.Empty, announceOpen: false);
             }
             else
             {
@@ -1950,7 +2033,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         // ---- DeliveryUI ----
 
-        public void SetupDeliveryReceipt(IEnumerable<string> lines, string summaryAnnouncement, bool announceOpen = true)
+        public void SetupDeliveryReceipt(IEnumerable<string> lines, Func<string> buildSummary)
         {
             if (!Singleton<UIManager>.HasInstance || UIManager.Delivery == null) return;
 
@@ -1965,18 +2048,13 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _deliveryConfigured = true;
             SyncEventSystemFromNavigator(_deliveryNav, buttons);
 
-            if (announceOpen)
-            {
-                if (!string.IsNullOrEmpty(summaryAnnouncement))
+            MilkiDeliveryAccessPlugin.Instance?.SpeakOpening(
+                ScreenId.DeliveryReceipt,
+                () =>
                 {
-                    _speech.Enqueue(summaryAnnouncement, SpeechPriority.Queued);
-                }
-                string btnSpeech = _deliveryNav.FormatCurrentAnnouncement(_loc);
-                if (!string.IsNullOrEmpty(btnSpeech))
-                {
-                    _speech.Enqueue(btnSpeech, SpeechPriority.Queued);
-                }
-            }
+                    EnsureDeliveryFocus();
+                    return _loc.JoinSentences(buildSummary(), _deliveryNav.FormatCurrentAnnouncement(_loc));
+                });
         }
 
         private List<Button> GetDeliveryButtons()
@@ -2008,7 +2086,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     }
                     : Array.Empty<string>();
                 SyncPopupNavigator(_deliveryNav);
-                _deliveryNav.Configure(lines, buttonItems, _loc.CurrentLanguage, initialButtonIndex: 0);
+                _deliveryNav.Configure(lines, buttonItems, _loc.CurrentLanguage, keepFocus: true);
                 _deliveryConfigured = true;
             }
             else
@@ -2056,7 +2134,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
 
         // ---- NightPanel ----
 
-        public void SetupNightSummary(IEnumerable<string> lines, string summaryAnnouncement, bool announceOpen = true, bool isPassedOut = false)
+        public void SetupNightSummary(IEnumerable<string> lines, Func<string> buildSummary, bool isPassedOut = false)
         {
             _nightPassedOut = isPassedOut;
             var buttons = GetNightSummaryButtons();
@@ -2070,18 +2148,13 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _nightConfigured = true;
             SyncEventSystemFromNavigator(_nightNav, buttons);
 
-            if (announceOpen)
-            {
-                if (!string.IsNullOrEmpty(summaryAnnouncement))
+            MilkiDeliveryAccessPlugin.Instance?.SpeakOpening(
+                ScreenId.NightSummary,
+                () =>
                 {
-                    _speech.Enqueue(summaryAnnouncement, SpeechPriority.Queued);
-                }
-                string btnSpeech = _nightNav.FormatCurrentAnnouncement(_loc);
-                if (!string.IsNullOrEmpty(btnSpeech))
-                {
-                    _speech.Enqueue(btnSpeech, SpeechPriority.Queued);
-                }
-            }
+                    EnsureNightPanelFocus();
+                    return _loc.JoinSentences(buildSummary(), _nightNav.FormatCurrentAnnouncement(_loc));
+                });
         }
 
         private List<Button> GetNightSummaryButtons()
@@ -2099,6 +2172,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 var b = active.GetComponentInChildren<Button>();
                 if (b != null && b.gameObject.activeInHierarchy)
                 {
+                    // The button itself only says "Sweet!". Use the name that the summary starts with.
+                    _labelOverrides[b.gameObject.GetInstanceID()] = "Sleep until tomorrow.";
                     result.Add(b);
                 }
             }
@@ -2114,35 +2189,12 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 var buttonItems = buttons.Count > 0
                     ? BuildPopupButtonItems(buttons, fallbackLabel)
                     : new List<PopupButtonItem> { new PopupButtonItem(fallbackLabel, isInteractable: true) };
-                var lines = new List<string>(7);
-                if (Singleton<PlayerData>.HasInstance)
-                {
-                    string dist = _loc.T("pattern.meters", PlayerData.DailyDistance);
-                    if (_nightPassedOut)
-                    {
-                        lines.Add(_loc.T("mod.night.passed_out"));
-                    }
-                    lines.Add(_loc.T("pattern.day", PlayerData.Day));
-                    lines.Add(_loc.T("mod.line.night_milk", PlayerData.DailyMilk));
-                    if (PlayerData.DailyMilk > 0)
-                    {
-                        lines.Add(_loc.T("mod.line.night_price", PlayerData.DailyMoney / PlayerData.DailyMilk));
-                    }
-                    lines.Add(_loc.T("mod.line.night_earned", PlayerData.DailyMoney));
-                    lines.Add(_loc.T("mod.line.night_total", PlayerData.Money));
-                    lines.Add(_loc.T("mod.line.night_distance", dist));
-                    var plugin = MilkiDeliveryAccessPlugin.Instance;
-                    if (plugin != null)
-                    {
-                        string cowLine = Patches.DialogueAndPopupPatches.BuildNightCowHappinessLine(plugin);
-                        if (!string.IsNullOrEmpty(cowLine))
-                        {
-                            lines.Add(cowLine);
-                        }
-                    }
-                }
+                var plugin = MilkiDeliveryAccessPlugin.Instance;
+                var lines = plugin != null
+                    ? Patches.DialogueAndPopupPatches.BuildNightLines(plugin, _nightPassedOut)
+                    : new List<string>();
                 SyncPopupNavigator(_nightNav);
-                _nightNav.Configure(lines, buttonItems, _loc.CurrentLanguage, initialButtonIndex: 0);
+                _nightNav.Configure(lines, buttonItems, _loc.CurrentLanguage, keepFocus: true);
                 _nightConfigured = true;
             }
             else

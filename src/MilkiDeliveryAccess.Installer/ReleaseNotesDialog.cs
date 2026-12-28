@@ -284,7 +284,7 @@ namespace MilkiDeliveryAccess.Installer
             {
                 // ActiveControl and caret position (0, 0) are already configured before ShowDialog;
                 // avoid redundant Focus()/SelectionStart calls that fire extra UIA events while NVDA speaks the title.
-                if (!_speech.IsScreenReaderBackend)
+                if (!_speech.IsScreenReaderRunning)
                 {
                     string key = hasLinks
                         ? "installer.notes.opened_speech"

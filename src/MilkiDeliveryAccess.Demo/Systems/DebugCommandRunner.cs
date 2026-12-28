@@ -230,8 +230,8 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 {
                     case "help":
                         return "Commands: help, status, patch_health, audit_cues, play_cue <name>, dump_map, speech_history [n], buffer_seed, buffer_dump, buffer_clear, " +
-                               "open_letter <first|back|letter|ending>, open_savereset, " +
-                               "open_menu <main|settings|credits|inventory|map|map_signpost|quests|pause|pause_settings|upgrades|shop|farmcow|delivery|night|interaction|dialogue|dialogue_multi>, " +
+                               "open_letter <first|back|letter|ending|ending_live>, open_savereset, " +
+                               "open_menu <main|settings|credits|inventory|map|map_signpost|quests|pause|pause_settings|upgrades|shop|farmcow|delivery|night|interaction|dialogue|dialogue_multi|dialogue_chain>, " +
                                "close_menus, spawn_road_animal, spawn_road_event, spawn_road_dog, trigger_daystate <morning|day|sunset|night>, " +
                                "give_resources <money> <milk> <energy> [hay], teleport <ELocationId>, travel <ELocationId>, " +
                                "set_setting <id> <value>, ride <left|right|stop> [frames], queue_key <key>, queue_key_text <key> <text>, queue_pad <action>, queue_text <text>, simulate_focus <false|true>, simulate_overlay <open|close>, simulate_device <connect|disconnect> [id] [name], input_mode [keyboard|controller], wait <ms>";
@@ -502,6 +502,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
                 case "back":
                     TEMP_LettersManager.OpenBackToMenu();
                     return "ok: opened back-to-menu letter";
+                case "ending_live":
+                    // As in the game: the letter itself appears after about 9 seconds.
+                    TEMP_LettersManager.OpenEnding();
+                    return "ok: opened ending letter without skipping its animation";
                 case "ending":
                 {
                     TEMP_LettersManager.OpenEnding();
@@ -634,6 +638,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     UIManager.OpenShop();
                     return "ok: opened Shop";
                 case "farmcow":
+                    if (PlayerData.CowWasFedToday) return "error: Milki was fed today; the game opens the cow nook again tomorrow";
                     UIManager.OpenFarmCow();
                     return "ok: opened FarmCow";
                 case "delivery":
@@ -724,6 +729,29 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         UIManager.OpenDialogue(data);
                     }
                     return "ok: opened sample multi-line Dialogue";
+                }
+                case "dialogue_chain":
+                {
+                    // Two dialogues in a row, as after a delivery. The game names the speaker on the first line only.
+                    if (!Singleton<ActionsManager>.HasInstance || ActionsManager.IsActing) return "error: another action is running";
+                    Vector2 pos = Singleton<Bike>.HasInstance ? (Vector2)Bike.Position : Vector2.zero;
+                    for (int i = 1; i <= 2; i++)
+                    {
+                        ActionsManager.AddActionToQueue(new DialogueData
+                        {
+                            WorldPosition = pos,
+                            DialogueInfo = new DialogueInfo
+                            {
+                                Lines = new[]
+                                {
+                                    new DialogueLine { Name = "Yoyo", Dialogue = $"Dialogue {i}, line one." },
+                                    new DialogueLine { Name = string.Empty, Dialogue = $"Dialogue {i}, line two." }
+                                }
+                            }
+                        });
+                    }
+                    ActionsManager.StartActionQueue();
+                    return "ok: opened two sample dialogues in a row";
                 }
                 default:
                     return $"error: unknown menu '{menu}'";

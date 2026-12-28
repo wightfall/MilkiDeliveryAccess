@@ -24,6 +24,9 @@ namespace MilkiDeliveryAccess.Core.Localization
         private static readonly Regex DistancePattern = new Regex(@"^(\d+(?:\.\d+)?)\s*m$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex QuantityPrefixPattern = new Regex(@"^x\s*(\d+)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex RatioPattern = new Regex(@"^(\d+)\s*/\s*(\d+)$", RegexOptions.Compiled);
+        /// <summary>Thai clock times are read from 0:00 to 23:59, without morning or afternoon.</summary>
+        private static bool Uses24HourClock(string lang) => string.Equals(lang, "th", StringComparison.OrdinalIgnoreCase);
+
         private static readonly Regex TimeAmPmPattern = new Regex(@"^(\d{1,2}):(\d{2})\s*(AM|PM)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex LastSaveMinutesPattern = new Regex(@"^Last save:\s*(\d+)\s*minute(?:s)?\s*ago\.?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex LastSaveSecondsPattern = new Regex(@"^Last save:\s*(\d+)\s*second(?:s)?\s*ago\.?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -542,6 +545,10 @@ namespace MilkiDeliveryAccess.Core.Localization
                 string hour = timeMatch.Groups[1].Value;
                 string minute = timeMatch.Groups[2].Value;
                 bool isPm = string.Equals(timeMatch.Groups[3].Value, "PM", StringComparison.OrdinalIgnoreCase);
+                if (Uses24HourClock(CurrentLanguage) && int.TryParse(hour, out int hour12))
+                {
+                    hour = (hour12 % 12 + (isPm ? 12 : 0)).ToString(CultureInfo.InvariantCulture);
+                }
                 translated = T(isPm ? "pattern.time_pm" : "pattern.time_am", hour, minute);
                 return true;
             }

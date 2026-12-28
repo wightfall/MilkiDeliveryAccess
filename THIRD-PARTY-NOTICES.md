@@ -11,7 +11,7 @@ MilkiDeliveryAccess uses and/or distributes the following third-party open-sourc
 - **Project URL:** <https://github.com/ethindp/prism>
 - **License:** Mozilla Public License 2.0 (`MPL-2.0`) — <https://www.mozilla.org/en-US/MPL/2.0/>
 - **Usage:** Screen reader and text-to-speech abstraction library (`prism.dll`) used by the mod (and optionally the installer) to communicate with NVDA, JAWS, Windows Narrator (via UIA), OneCore, SAPI, and other assistive technologies.
-- **Notice:** Unmodified prebuilt release binaries of `prism.dll` are distributed together with Prism's upstream `NOTICE` and `LICENSES/` directory in release packages. Source code for Prism is available at <https://github.com/ethindp/prism>.
+- **Notice:** Unmodified prebuilt release binaries of `prism.dll` are distributed. Prism's upstream `NOTICE` and `LICENSES` directory come with the Demo package, in the folder `BepInEx\plugins\MilkiDeliveryAccess\prism-licenses`. Source code for Prism is available at <https://github.com/ethindp/prism>.
 
 ---
 

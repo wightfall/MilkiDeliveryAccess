@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using MilkiDeliveryAccess.Core.Edition;
 
@@ -97,7 +98,8 @@ namespace MilkiDeliveryAccess.Core.Updating
         }
 
         /// <summary>
-        /// Infers whether a valid game directory is the Demo or Full edition.
+        /// Infers whether a game directory is the Demo or Full edition. Returns <see cref="GameEdition.Unknown"/>
+        /// when nothing there tells them apart, for example in a renamed or copied folder.
         /// </summary>
         public static GameEdition DetectEdition(string directory)
         {
@@ -156,11 +158,12 @@ namespace MilkiDeliveryAccess.Core.Updating
                 // Ignore path inspection errors
             }
 
-            return IsValidGameDirectory(directory) ? GameEdition.Full : GameEdition.Unknown;
+            return GameEdition.Unknown;
         }
 
         /// <summary>
         /// Scans default Steam root folders, libraryfolders.vdf entries, and optional extra candidate paths.
+        /// Demo installs come first, whichever library they are in, because they are the ones the mod supports.
         /// </summary>
         public static List<DetectedGameInstall> DiscoverInstallations(IEnumerable<string>? extraSteamRoots = null, IEnumerable<string>? extraGameDirs = null)
         {
@@ -234,8 +237,7 @@ namespace MilkiDeliveryAccess.Core.Updating
 
                 var edition = DetectEdition(fullPath);
                 bool hasBepInEx = File.Exists(Path.Combine(fullPath, "BepInEx", "core", "BepInEx.dll"));
-                var manifest = ModInstallerEngine.ReadInstallManifest(fullPath);
-                found.Add(new DetectedGameInstall(fullPath, edition, hasBepInEx, manifest?.Version));
+                found.Add(new DetectedGameInstall(fullPath, edition, hasBepInEx, ModInstallerEngine.ReadInstalledVersion(fullPath)));
             }
 
             for (int i = 0; i < steamLibraries.Count; i++)
@@ -255,7 +257,7 @@ namespace MilkiDeliveryAccess.Core.Updating
                 }
             }
 
-            return found;
+            return found.OrderBy(i => i.Edition == GameEdition.Demo ? 0 : 1).ToList();
         }
 
         private static bool AcfMatchesInstallDir(string acfPath, string folderName)

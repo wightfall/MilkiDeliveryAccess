@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using MilkiDeliveryAccess.Core.Input;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 
 namespace MilkiDeliveryAccess.Demo.Input
 {
@@ -40,6 +41,7 @@ namespace MilkiDeliveryAccess.Demo.Input
         private const int VkControl = 0x11;
         private const int VkMenu = 0x12;
         private const int VkEscape = 0x1B;
+        private const int VkF8 = 0x77;
 
         private static readonly bool IsWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
@@ -53,6 +55,35 @@ namespace MilkiDeliveryAccess.Demo.Input
         private int _lastRStickX;
         private int _lastRStickY;
 
+        private readonly HeldKeyLatch _f8Latch = new HeldKeyLatch();
+        private float _ignoreF8Seconds;
+        private bool _awaitF8Release;
+
+        /// <summary>True when Unity saw an F8 press this frame, also one that <see cref="CloseOverlayF8"/> leaves out.</summary>
+        public bool UnityReceivedF8 { get; private set; }
+
+        /// <summary>True once, a moment after F8 closed the overlay, when F8 is no longer held.</summary>
+        public bool F8ReleasedAfterOverlayClose { get; private set; }
+
+        public delegate bool TabFilter(out bool withShift);
+
+        /// <summary>Asked for every Tab press from Unity: whether it counts, and whether Shift was really held.</summary>
+        public TabFilter? AcceptUnityTab { get; set; }
+
+        public bool IsUnityTabDown => Keyboard.current != null && Keyboard.current.tabKey.isPressed;
+
+        /// <summary>True when the player let go of Tab this frame.</summary>
+        public bool TabReleased { get; private set; }
+
+        /// <summary>
+        /// Call when F8 closed Steam Overlay: while it is still held, its key repeats must not count as new presses.
+        /// </summary>
+        public void OnOverlayClosedByF8()
+        {
+            _ignoreF8Seconds = 0.6f;
+            _awaitF8Release = true;
+        }
+
         private readonly Queue<Action<ModInput>> _syntheticQueue = new Queue<Action<ModInput>>();
         private readonly object _textLock = new object();
         private readonly List<char> _pendingTextChars = new List<char>(16);
@@ -61,6 +92,7 @@ namespace MilkiDeliveryAccess.Demo.Input
         private readonly Queue<ControllerDeviceNotice> _pendingDeviceNotices = new Queue<ControllerDeviceNotice>();
         private readonly InputModeTracker _modeTracker;
         private readonly TabKeyRecoveryTracker _tabRecovery = new TabKeyRecoveryTracker();
+        private readonly TabBurstTracker _tabBurst = new TabBurstTracker();
         private Keyboard? _subscribedKeyboard;
         private bool _subscribedDeviceChange;
         private int _swallowNativeTextFrames;
@@ -92,6 +124,20 @@ namespace MilkiDeliveryAccess.Demo.Input
         [DllImport("user32.dll")]
         private static extern short GetAsyncKeyState(int vKey);
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetKeyboardLayout(uint idThread);
+
+        [DllImport("user32.dll", EntryPoint = "MapVirtualKeyExW")]
+        private static extern uint MapVirtualKeyEx(uint uCode, uint uMapType, IntPtr dwhkl);
+
+        // Set 1 scan codes: the place of the key on the keyboard, the same on every layout.
+        private const uint ScanMinus = 0x0C;
+        private const uint ScanEquals = 0x0D;
+        private const uint ScanLeftBracket = 0x1A;
+        private const uint ScanRightBracket = 0x1B;
+        private const uint MapVkToChar = 2;
+        private const uint MapScanToVk = 3;
+
         public bool Up { get; private set; }
         public bool Down { get; private set; }
         public bool Left { get; private set; }
@@ -107,6 +153,8 @@ namespace MilkiDeliveryAccess.Demo.Input
         public bool Home { get; private set; }
         public bool End { get; private set; }
         public bool Enter { get; private set; }
+        /// <summary>Numpad Enter alone. <see cref="Enter"/> is also true.</summary>
+        public bool NumpadEnter { get; private set; }
         public bool Space { get; private set; }
         public bool Confirm => Enter || Space || GamepadSouth;
         public bool Cancel { get; private set; }
@@ -294,6 +342,7 @@ namespace MilkiDeliveryAccess.Demo.Input
             try
             {
                 InputSystem.onDeviceChange += HandleDeviceChange;
+                InputSystem.onEvent += HandleInputEvent;
                 _subscribedDeviceChange = true;
             }
             catch
@@ -313,6 +362,7 @@ namespace MilkiDeliveryAccess.Demo.Input
             try
             {
                 InputSystem.onDeviceChange -= HandleDeviceChange;
+                InputSystem.onEvent -= HandleInputEvent;
             }
             catch
             {
@@ -427,8 +477,19 @@ namespace MilkiDeliveryAccess.Demo.Input
         /// Optionally also swallows delayed native WM_CHAR characters arriving on the next frame
         /// without blocking later user typing or synthetic debug text injection.
         /// </summary>
-        public void DiscardTypedText(bool swallowNextNativeFrame = false)
+        /// <param name="screenChanged">True when the game changed the screen by itself. Tab presses that still wait after a
+        /// long frame then stay, because the player may have pressed them for the new screen.</param>
+        public void DiscardTypedText(bool swallowNextNativeFrame = false, bool screenChanged = false)
         {
+            if (screenChanged)
+            {
+                _tabBurst.DiscardActivations();
+            }
+            else
+            {
+                _tabBurst.Discard();
+            }
+
             _typedChars.Clear();
             ClearPendingText();
             if (swallowNextNativeFrame && _swallowNativeTextFrames < 1)
@@ -442,6 +503,30 @@ namespace MilkiDeliveryAccess.Demo.Input
             lock (_textLock)
             {
                 _pendingTextChars.Clear();
+            }
+        }
+
+        private bool TypesLetter(uint scanCode)
+        {
+            return LetterKeyGuard.TypesLetter(ReadLayoutChar(scanCode), _typedChars);
+        }
+
+        private static uint ReadLayoutChar(uint scanCode)
+        {
+            if (!IsWindows)
+            {
+                return 0;
+            }
+
+            try
+            {
+                IntPtr layout = GetKeyboardLayout(0);
+                uint virtualKey = MapVirtualKeyEx(scanCode, MapScanToVk, layout);
+                return virtualKey == 0 ? 0 : MapVirtualKeyEx(virtualKey, MapVkToChar, layout);
+            }
+            catch
+            {
+                return 0;
             }
         }
 
@@ -472,6 +557,7 @@ namespace MilkiDeliveryAccess.Demo.Input
         {
             ClearButtonsOnly();
             ClearPendingText();
+            _tabBurst.Discard();
             _swallowNativeTextFrames = 0;
             _shiftUnverifiedHeldSeconds = 0f;
             _ctrlUnverifiedHeldSeconds = 0f;
@@ -486,7 +572,7 @@ namespace MilkiDeliveryAccess.Demo.Input
             WorldTargetPrev = WorldTargetNext = false;
             Tab = ShiftTab = ShiftHeld = CtrlTab = false;
             PageUp = PageDown = Home = End = false;
-            Enter = Space = Cancel = false;
+            Enter = NumpadEnter = Space = Cancel = false;
             TabPrev = TabNext = Comma = Period = false;
             GamepadSouth = GamepadEast = GamepadWest = GamepadNorth = false;
             GamepadStart = GamepadLeftShoulder = GamepadRightShoulder = false;
@@ -533,6 +619,7 @@ namespace MilkiDeliveryAccess.Demo.Input
                 "home" => m => m.Home = true,
                 "end" => m => m.End = true,
                 "enter" or "return" => m => m.Enter = true,
+                "numpadenter" => m => { m.Enter = true; m.NumpadEnter = true; },
                 "space" => m => m.Space = true,
                 "esc" or "escape" or "cancel" => m => m.Cancel = true,
                 "f1" => m => m.HelpF1 = true,
@@ -699,6 +786,42 @@ namespace MilkiDeliveryAccess.Demo.Input
             }
         }
 
+        private void HandleInputEvent(InputEventPtr eventPtr, InputDevice device)
+        {
+            if (!(device is Keyboard kb) || !(eventPtr.IsA<StateEvent>() || eventPtr.IsA<DeltaStateEvent>()))
+            {
+                return;
+            }
+
+            try
+            {
+                if (!kb.tabKey.ReadValueFromEvent(eventPtr, out float tab))
+                {
+                    return;
+                }
+
+                _tabBurst.OnKeyboardEvent(new TabBurstKeys
+                {
+                    Tab = tab > 0.5f,
+                    Shift = IsDownInEvent(kb.leftShiftKey, eventPtr) || IsDownInEvent(kb.rightShiftKey, eventPtr),
+                    Ctrl = IsDownInEvent(kb.leftCtrlKey, eventPtr) || IsDownInEvent(kb.rightCtrlKey, eventPtr),
+                    Alt = IsDownInEvent(kb.leftAltKey, eventPtr) || IsDownInEvent(kb.rightAltKey, eventPtr),
+                    Enter = IsDownInEvent(kb.enterKey, eventPtr),
+                    NumpadEnter = IsDownInEvent(kb.numpadEnterKey, eventPtr),
+                    Space = IsDownInEvent(kb.spaceKey, eventPtr)
+                });
+            }
+            catch (Exception)
+            {
+                // Tab still works the normal way, so a problem here must not disturb the game's input.
+            }
+        }
+
+        private static bool IsDownInEvent(UnityEngine.InputSystem.Controls.KeyControl key, InputEventPtr eventPtr)
+        {
+            return key.ReadValueFromEvent(eventPtr, out float value) && value > 0.5f;
+        }
+
         public void OnFocusChanged(bool hasFocus)
         {
             Clear();
@@ -725,7 +848,8 @@ namespace MilkiDeliveryAccess.Demo.Input
         /// double-fires if still held), clears confirmed-stuck Unity keyboard state immediately when safe
         /// (no other non-modifier key freshly pressed this frame), and arms full OS verification in <see cref="Poll"/>.
         /// </summary>
-        public void OnSilentOverlayDismissed()
+        /// <param name="tabReleased">True when Tab was let go while the overlay was open, so the next press is a new one.</param>
+        public void OnSilentOverlayDismissed(bool tabReleased)
         {
             ClearButtonsOnly();
             ClearPendingText();
@@ -735,7 +859,8 @@ namespace MilkiDeliveryAccess.Demo.Input
             bool osEscKnown = TryIsOsKeyDown(VkEscape, out bool osEscDown);
             // Hold OS Tab edge re-arming briefly across GameOverlayRenderer64's teardown so its
             // temporary GetAsyncKeyState==0 -> 1 snap on a still-held Shift+Tab never double-fires.
-            _tabRecovery.NotifyOverlaySilentClosed();
+            _tabRecovery.NotifyOverlaySilentClosed(tabReleased: tabReleased);
+            _tabBurst.ForgetModifiers();
 
             var kb = Keyboard.current;
             if (kb != null)
@@ -760,6 +885,28 @@ namespace MilkiDeliveryAccess.Demo.Input
 
             _verifyModifiersAfterFocusRegain = true;
             _skipFramesAfterFocusRegain = 0;
+        }
+
+        /// <summary>
+        /// Reads whether the player let go of Tab or Shift on this frame. Call it before the overlay is checked: once the
+        /// overlay counts as open, <see cref="Poll"/> is not called any more and the release would go unnoticed.
+        /// </summary>
+        public void ReadReleasesBeforeOverlay(out bool tabReleased, out bool shiftReleased)
+        {
+            tabReleased = false;
+            shiftReleased = false;
+
+            var kb = Keyboard.current;
+            // Resetting the keyboard also looks like a release.
+            if (kb == null || !Application.isFocused || _recentDeviceResetFrames > 0 || _tabRecovery.IsInPostOverlayOsSettle)
+            {
+                return;
+            }
+
+            tabReleased = kb.tabKey.wasReleasedThisFrame && !kb.tabKey.isPressed;
+            shiftReleased = (kb.leftShiftKey.wasReleasedThisFrame || kb.rightShiftKey.wasReleasedThisFrame)
+                && !kb.leftShiftKey.isPressed
+                && !kb.rightShiftKey.isPressed;
         }
 
         private static bool HasFreshNonModifierKeyPressed(Keyboard kb)
@@ -829,7 +976,8 @@ namespace MilkiDeliveryAccess.Demo.Input
             bool injectLowLevelShiftTab = false,
             bool suppressEscape = false,
             bool externalShiftHeld = false,
-            bool injectLowLevelForwardTab = false)
+            bool injectLowLevelForwardTab = false,
+            bool firstLetterNavigation = false)
         {
             if (!Application.isFocused)
             {
@@ -843,6 +991,7 @@ namespace MilkiDeliveryAccess.Demo.Input
             if (_skipFramesAfterFocusRegain > 0)
             {
                 _skipFramesAfterFocusRegain--;
+                _tabBurst.Discard();
                 ClearButtonsOnly();
                 ClearPendingText();
                 return;
@@ -885,11 +1034,13 @@ namespace MilkiDeliveryAccess.Demo.Input
             {
                 bool altOsTabKnown = TryIsOsKeyDown(VkTab, out bool altOsTabDown);
                 _tabRecovery.SyncPhysicalTabState(altOsTabKnown, altOsTabDown);
+                _tabBurst.Discard();
                 ClearButtonsOnly();
                 ClearPendingText();
                 if (anyStuck)
                 {
                     ResetInputDevicesSafe();
+                    _tabBurst.ForgetModifiers();
                     _recentDeviceResetFrames = 2;
                 }
                 return;
@@ -977,7 +1128,19 @@ namespace MilkiDeliveryAccess.Demo.Input
             ReconnectF5 = !ctrl && WasPressed(kb, Key.F5, KeyCode.F5);
             ModSettingsF6 = (!ctrl && WasPressed(kb, Key.F6, KeyCode.F6)) || gpModSettings;
             WorldScannerF7 = !ctrl && WasPressed(kb, Key.F7, KeyCode.F7);
-            CloseOverlayF8 = !ctrl && !shift && WasPressed(kb, Key.F8, KeyCode.F8);
+            bool osF8Known = TryIsOsKeyDown(VkF8, out bool osF8Down);
+            UnityReceivedF8 = WasPressed(kb, Key.F8, KeyCode.F8);
+            F8ReleasedAfterOverlayClose = false;
+            if (_ignoreF8Seconds > 0f)
+            {
+                _ignoreF8Seconds -= dt;
+            }
+            if (_awaitF8Release && _ignoreF8Seconds <= 0f && !(osF8Known && osF8Down))
+            {
+                _awaitF8Release = false;
+                F8ReleasedAfterOverlayClose = osF8Known;
+            }
+            CloseOverlayF8 = _f8Latch.Accept(!ctrl && !shift && UnityReceivedF8, osF8Known, osF8Down, ignore: _ignoreF8Seconds > 0f);
             bool f9 = WasPressed(kb, Key.F9, KeyCode.F9);
             ShiftF9 = f9 && shift && !ctrl;
             DebugF9 = f9 && !shift && !ctrl;
@@ -998,6 +1161,14 @@ namespace MilkiDeliveryAccess.Demo.Input
             bool unityTabPressed = WasPressed(kb, Key.Tab, KeyCode.Tab);
             bool unityTabStuckHeld = kb != null && kb.tabKey != null && kb.tabKey.isPressed && !unityTabPressed;
             bool osTabKnown = TryIsOsKeyDown(VkTab, out bool osTabDownNow);
+            // Resetting the keyboard after the overlay closed can also look like a release.
+            bool unityTabReleased = kb != null && kb.tabKey != null && kb.tabKey.wasReleasedThisFrame
+                && !recentDeviceReset
+                && !_tabRecovery.IsInPostOverlayOsSettle;
+            // Unity can miss the release. Windows then says that Tab is up; Shift still being down shows that Steam is not
+            // hiding the keys at that moment.
+            TabReleased = (unityTabReleased && !(osTabKnown && osTabDownNow))
+                || (tabStuck && TryIsOsKeyDown(VkShift, out bool osShiftStillDown) && osShiftStillDown);
             bool tabRaw = _tabRecovery.EvaluateTabPress(
                 unityTabPressed,
                 unityTabStuckHeld,
@@ -1005,7 +1176,8 @@ namespace MilkiDeliveryAccess.Demo.Input
                 osTabDownNow,
                 allowOsRisingFallback: !ctrl && !alt,
                 dtSeconds: dt,
-                out bool recoveredTabViaOsEdge);
+                out bool recoveredTabViaOsEdge,
+                unityTabReleased: unityTabReleased);
 
             bool shiftPressedThisFrame = kb != null
                 && ((kb.leftShiftKey != null && kb.leftShiftKey.wasPressedThisFrame)
@@ -1026,17 +1198,34 @@ namespace MilkiDeliveryAccess.Demo.Input
                     $"ModInput: Recovered Tab press via OS edge (shift={shiftForTab}, unityTabHeld={kb != null && kb.tabKey != null && kb.tabKey.isPressed}).");
             }
 
-            CtrlTab = tabRaw && ctrl;
-            ShiftTab = enableShiftTabNavigation && ((tabRaw && shiftForTab && !ctrl) || injectLowLevelShiftTab);
-            Tab = (tabRaw && !shiftForTab && !ctrl) || (!injectLowLevelShiftTab && injectLowLevelForwardTab);
+            TabBurstKeys keys = _tabBurst.NextFrame(new TabBurstKeys
+            {
+                Tab = tabRaw,
+                Shift = shiftForTab,
+                Ctrl = ctrl,
+                Enter = WasPressed(kb, Key.Enter, KeyCode.Return),
+                NumpadEnter = WasPressed(kb, Key.NumpadEnter, KeyCode.KeypadEnter),
+                Space = WasPressed(kb, Key.Space, KeyCode.Space)
+            });
+
+            if (keys.Tab && AcceptUnityTab != null)
+            {
+                keys.Tab = AcceptUnityTab(out bool withShift);
+                keys.Shift |= withShift;
+            }
+
+            CtrlTab = keys.Tab && keys.Ctrl;
+            ShiftTab = enableShiftTabNavigation && ((keys.Tab && keys.Shift && !keys.Ctrl) || injectLowLevelShiftTab);
+            Tab = (keys.Tab && !keys.Shift && !keys.Ctrl) || (!injectLowLevelShiftTab && injectLowLevelForwardTab);
 
             PageUp = WasPressed(kb, Key.PageUp, KeyCode.PageUp);
             PageDown = WasPressed(kb, Key.PageDown, KeyCode.PageDown);
             Home = WasPressed(kb, Key.Home, KeyCode.Home);
             End = WasPressed(kb, Key.End, KeyCode.End);
 
-            Enter = WasPressed(kb, Key.Enter, KeyCode.Return) || WasPressed(kb, Key.NumpadEnter, KeyCode.KeypadEnter);
-            Space = WasPressed(kb, Key.Space, KeyCode.Space);
+            NumpadEnter = keys.NumpadEnter;
+            Enter = keys.Enter || NumpadEnter;
+            Space = keys.Space;
 
             GamepadSouth = gp != null && gp.buttonSouth.wasPressedThisFrame;
             GamepadEast = gp != null && gp.buttonEast.wasPressedThisFrame;
@@ -1057,10 +1246,15 @@ namespace MilkiDeliveryAccess.Demo.Input
             bool rb = gp != null && gp.rightShoulder.wasPressedThisFrame;
             GamepadLeftShoulder = lb;
             GamepadRightShoulder = rb;
-            bool lBracketRaw = !ctrl && WasPressed(kb, Key.LeftBracket, KeyCode.LeftBracket);
-            bool rBracketRaw = !ctrl && WasPressed(kb, Key.RightBracket, KeyCode.RightBracket);
-            TabPrev = (lBracketRaw && !shift) || lb;
-            TabNext = (rBracketRaw && !shift) || rb || CtrlTab;
+            bool lBracketPressed = WasPressed(kb, Key.LeftBracket, KeyCode.LeftBracket);
+            bool rBracketPressed = WasPressed(kb, Key.RightBracket, KeyCode.RightBracket);
+            bool lBracketRaw = !ctrl && lBracketPressed;
+            bool rBracketRaw = !ctrl && rBracketPressed;
+            // Ctrl+[ and Ctrl+] always switch tabs, so layouts where [ and ] type letters keep both directions.
+            bool tabPrevAnyLayout = lb || (ctrl && lBracketPressed);
+            bool tabNextAnyLayout = rb || CtrlTab || (ctrl && rBracketPressed);
+            TabPrev = (lBracketRaw && !shift) || tabPrevAnyLayout;
+            TabNext = (rBracketRaw && !shift) || tabNextAnyLayout;
             // World-stop target cycling: Arrow Left/Right, D-Pad Left/Right, Tab/Shift+Tab, Gamepad LB/RB
             // (deliberately excludes Left Stick X so Gamepad Left Stick can ride the bike manually without cycling targets!)
             WorldTargetPrev = arrowLeft || dpadLeft || ShiftTab || lb;
@@ -1092,16 +1286,30 @@ namespace MilkiDeliveryAccess.Demo.Input
                 Key1 = WasPressed(kb, Key.Digit1, KeyCode.Alpha1) || WasPressed(kb, Key.Numpad1, KeyCode.Keypad1);
                 Key2 = WasPressed(kb, Key.Digit2, KeyCode.Alpha2) || WasPressed(kb, Key.Numpad2, KeyCode.Keypad2);
                 Key3 = WasPressed(kb, Key.Digit3, KeyCode.Alpha3) || WasPressed(kb, Key.Numpad3, KeyCode.Keypad3);
-                KeyPlus = WasPressed(kb, Key.Equals, KeyCode.Equals) || WasPressed(kb, Key.NumpadPlus, KeyCode.KeypadPlus);
-                KeyMinus = WasPressed(kb, Key.Minus, KeyCode.Minus) || WasPressed(kb, Key.NumpadMinus, KeyCode.KeypadMinus);
+                bool numpadPlus = WasPressed(kb, Key.NumpadPlus, KeyCode.KeypadPlus);
+                bool numpadMinus = WasPressed(kb, Key.NumpadMinus, KeyCode.KeypadMinus);
+                KeyPlus = WasPressed(kb, Key.Equals, KeyCode.Equals) || numpadPlus;
+                KeyMinus = WasPressed(kb, Key.Minus, KeyCode.Minus) || numpadMinus;
                 CtrlKeyB = CtrlKeyC = CtrlKeyH = CtrlKeyP = CtrlKeyX = false;
                 DrainPendingTextIntoTypedChars();
+
+                // Where these keys type a letter (Thai: [ ] - = are บ ล ข ช), the letter belongs to first-letter search.
+                if (firstLetterNavigation)
+                {
+                    if (lBracketRaw && TypesLetter(ScanLeftBracket)) TabPrev = tabPrevAnyLayout;
+                    if (rBracketRaw && TypesLetter(ScanRightBracket)) TabNext = tabNextAnyLayout;
+                    if (KeyPlus && !numpadPlus && TypesLetter(ScanEquals)) KeyPlus = false;
+                    if (KeyMinus && !numpadMinus && TypesLetter(ScanMinus)) KeyMinus = false;
+                }
             }
             else
             {
                 Comma = Period = false;
                 KeyB = KeyH = KeyT = KeyG = KeyI = KeyM = KeyQ = KeyN = KeyP = KeyC = KeyR = KeyE = KeyX = false;
-                KeyDelete = Key1 = Key2 = Key3 = KeyPlus = KeyMinus = false;
+                KeyDelete = Key1 = Key2 = Key3 = false;
+                // With Ctrl these work on every keyboard layout, like Ctrl+[ and Ctrl+].
+                KeyPlus = WasPressed(kb, Key.Equals, KeyCode.Equals) || WasPressed(kb, Key.NumpadPlus, KeyCode.KeypadPlus);
+                KeyMinus = WasPressed(kb, Key.Minus, KeyCode.Minus) || WasPressed(kb, Key.NumpadMinus, KeyCode.KeypadMinus);
                 CtrlKeyB = WasPressed(kb, Key.B, KeyCode.B);
                 CtrlKeyC = WasPressed(kb, Key.C, KeyCode.C);
                 CtrlKeyH = WasPressed(kb, Key.H, KeyCode.H);
@@ -1182,6 +1390,7 @@ namespace MilkiDeliveryAccess.Demo.Input
             {
                 MilkiDeliveryAccessPlugin.LogDebug($"ModInput: Resetting stuck keyboard state (shiftStuck={shiftStuck}, tabStuck={tabStuck}).");
                 ResetInputDevicesSafe();
+                _tabBurst.ForgetModifiers();
                 _recentDeviceResetFrames = 2;
             }
         }
@@ -1276,6 +1485,14 @@ namespace MilkiDeliveryAccess.Demo.Input
                 // is never misread as Shift+Tab.
                 if (_verifyModifiersAfterFocusRegain || virtualKey == VkShift)
                 {
+                    // Unity gets keys once per frame, so during a long frame Windows is ahead: after a quick Shift+Tab, Shift
+                    // can already be up there while Unity is only now getting the Tab. It is stuck if the next frame agrees.
+                    if (!_verifyModifiersAfterFocusRegain && unverifiedHeldSeconds <= 0f)
+                    {
+                        unverifiedHeldSeconds = Mathf.Max(dt, 0.001f);
+                        return true;
+                    }
+
                     unverifiedHeldSeconds = 0f;
                     anyStuck = true;
                     return false;

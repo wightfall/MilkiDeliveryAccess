@@ -22,6 +22,10 @@ namespace MilkiDeliveryAccess.Demo.Systems
         private readonly ModSettingsData _settings;
         private readonly MessageBufferModel _model;
 
+        // A held stick repeats its input, and would cut the message off each time.
+        private const float DisabledMessageRepeatSeconds = 2f;
+        private float _disabledMessageAllowedAt;
+
         public MessageBufferModel Model => _model;
 
         public MessageBufferController(
@@ -76,9 +80,23 @@ namespace MilkiDeliveryAccess.Demo.Systems
         /// </summary>
         public bool HandleInput(ModInput input, ScreenId currentScreen)
         {
-            if (!_settings.BufferEnabled || !IsGameplayScreen(currentScreen))
+            if (!IsGameplayScreen(currentScreen))
             {
                 return false;
+            }
+            if (!_settings.BufferEnabled)
+            {
+                if (!input.BufferPrevMsg && !input.BufferNextMsg && !input.BufferFirstMsg && !input.BufferLastMsg
+                    && !input.BufferPrevCat && !input.BufferNextCat && !input.BufferFirstCat && !input.BufferLastCat)
+                {
+                    return false;
+                }
+                if (UnityEngine.Time.unscaledTime >= _disabledMessageAllowedAt)
+                {
+                    _speech.Enqueue(_loc.T("buffer.disabled"), SpeechPriority.Interrupt);
+                }
+                _disabledMessageAllowedAt = UnityEngine.Time.unscaledTime + DisabledMessageRepeatSeconds;
+                return true;
             }
 
             SyncSettings();

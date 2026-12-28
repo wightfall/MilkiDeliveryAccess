@@ -220,7 +220,7 @@ if ((-not (Test-Path -LiteralPath $DestGameThTxt)) -and (-not (Test-Path -Litera
 # Ensure Unity exceptions and runtime logs are written to BepInEx\LogOutput.log
 Ensure-BepInExDiskLogging -TargetGameDir $GameDir
 
-foreach ($docName in @("README.md", "THIRD-PARTY-NOTICES.md", "LICENSE")) {
+foreach ($docName in @("README.md", "README.th.md", "THIRD-PARTY-NOTICES.md", "LICENSE")) {
     $docPath = Join-Path $RepoRoot $docName
     if (Test-Path -LiteralPath $docPath) {
         Copy-Item -LiteralPath $docPath -Destination (Join-Path $PluginDir $docName) -Force

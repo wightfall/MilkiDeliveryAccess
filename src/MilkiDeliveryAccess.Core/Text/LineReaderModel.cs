@@ -92,15 +92,21 @@ namespace MilkiDeliveryAccess.Core.Text
         /// Replaces stored lines by splitting each raw item on line breaks, normalizing for the
         /// active language via <see cref="TextSanitizer"/>, and discarding empty lines.
         /// </summary>
-        public void SetLines(IEnumerable<string>? rawLines, string langCode = "en", bool splitInlineBullets = false)
+        /// <param name="keepPosition">True when the same text is only set again in another language.</param>
+        public void SetLines(
+            IEnumerable<string>? rawLines,
+            string langCode = "en",
+            bool splitInlineBullets = false,
+            bool keepPosition = false)
         {
+            int previous = _index;
             _lines.Clear();
             _index = -1;
             ParseNormalizedLines(rawLines, _lines, langCode, splitInlineBullets, splitSingleLineSentences: false);
 
             if (_lines.Count > 0)
             {
-                _index = 0;
+                _index = keepPosition && previous > 0 ? Math.Min(previous, _lines.Count - 1) : 0;
             }
         }
 

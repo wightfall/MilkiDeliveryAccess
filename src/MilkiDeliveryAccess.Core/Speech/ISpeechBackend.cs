@@ -12,6 +12,13 @@ namespace MilkiDeliveryAccess.Core.Speech
         string ActiveBackendName { get; }
         bool IsAvailable { get; }
         bool IsScreenReaderBackend { get; }
+
+        /// <summary>
+        /// True when a screen reader reads windows and controls by itself, also when it cannot read the mod's messages and
+        /// they use the Windows voice, as with Narrator.
+        /// </summary>
+        bool IsScreenReaderRunning { get; }
+
         string? LastSpokenText { get; }
 
         bool Initialize(string? dllSearchDir = null);

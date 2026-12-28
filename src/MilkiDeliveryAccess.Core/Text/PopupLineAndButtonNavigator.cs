@@ -197,7 +197,8 @@ namespace MilkiDeliveryAccess.Core.Text
         /// <summary>
         /// Configures read-only text lines and real interactive buttons, placing initial focus on
         /// <paramref name="initialButtonIndex"/> (clamped to valid buttons; defaults to Button 0),
-        /// or on text line 0 when no buttons are active yet.
+        /// or on text line 0 when no buttons are active yet. With <paramref name="keepFocus"/> the player stays on the
+        /// same text line or button, for when the same popup is set up again, for example in another language.
         /// </summary>
         public void Configure(
             IEnumerable<string>? rawTextLines,
@@ -205,8 +206,15 @@ namespace MilkiDeliveryAccess.Core.Text
             string langCode = "en",
             int initialButtonIndex = 0,
             bool splitInlineBullets = false,
-            bool splitSingleLineSentences = false)
+            bool splitSingleLineSentences = false,
+            bool keepFocus = false)
         {
+            int keptTextLine = keepFocus ? FocusedTextLineIndex : -1;
+            if (keepFocus && IsOnButton)
+            {
+                initialButtonIndex = _buttonIndex;
+            }
+
             _textLines.Clear();
             _buttons.Clear();
             _hasFocus = false;
@@ -223,7 +231,12 @@ namespace MilkiDeliveryAccess.Core.Text
 
             PopulateButtons(buttons, langCode);
 
-            if (_buttons.Count > 0)
+            if (keptTextLine >= 0 && _textLines.Count > 0)
+            {
+                _hasFocus = true;
+                _textLineIndex = Math.Min(keptTextLine, _textLines.Count - 1);
+            }
+            else if (_buttons.Count > 0)
             {
                 int idx = initialButtonIndex;
                 if (idx < 0) idx = 0;
@@ -715,6 +728,13 @@ namespace MilkiDeliveryAccess.Core.Text
             if (parts.Count == 0)
             {
                 return string.Empty;
+            }
+
+            if (parts.Count > 1 && parts[0] == btn.Label)
+            {
+                // A label can be a whole sentence, such as "Sleep until tomorrow."; more words follow it here.
+                string trimmed = btn.Label.TrimEnd(' ', '.');
+                if (trimmed.Length > 0) parts[0] = trimmed;
             }
 
             return TextSanitizer.NormalizeForSpeech(string.Join(", ", parts), loc.CurrentLanguage);

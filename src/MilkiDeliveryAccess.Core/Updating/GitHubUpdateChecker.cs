@@ -86,7 +86,7 @@ namespace MilkiDeliveryAccess.Core.Updating
             }
             catch (Exception ex)
             {
-                return UpdateCheckResult.Fail(currentVersion, ex.Message);
+                return UpdateCheckResult.Fail(currentVersion, ex);
             }
         }
 

@@ -105,6 +105,85 @@ namespace MilkiDeliveryAccess.Demo
             return Application.isFocused && !IsAnyModOverlayOpen && !IsSteamOverlayOpen;
         }
 
+        /// <summary>How long to wait after the game window gets focus, so the screen reader's own window title does not cut the text off.</summary>
+        private const float MissedOpeningFocusDelaySeconds = 0.5f;
+
+        private Func<string>? _missedOpening;
+        private ScreenId _missedOpeningScreen;
+        private float _missedOpeningReadyAt;
+        private bool _overlayClosingByF8;
+
+        /// <summary>
+        /// Speaks the text of a dialogue or popup that just opened. If the player is in another window, the Steam
+        /// Overlay or a mod menu, it is spoken when they come back and that screen is still open.
+        /// </summary>
+        /// <param name="buildMessage">Called when the text is spoken, so it has the language and focus of that moment.</param>
+        internal void SpeakOpening(ScreenId screen, Func<string> buildMessage, SpeechPriority priority = SpeechPriority.Queued)
+        {
+            if (CanSpeakGameEvent())
+            {
+                _missedOpening = null;
+                Speech.Enqueue(buildMessage(), priority);
+                return;
+            }
+            _missedOpening = buildMessage;
+            _missedOpeningScreen = screen;
+        }
+
+        private const int MaxMissedBubbles = 4;
+        private readonly List<Func<string>> _missedBubbles = new List<Func<string>>();
+
+        /// <summary>
+        /// Speaks a tutorial or shop bubble. These appear next to a screen instead of being one, so when the player is
+        /// away they are kept apart from <see cref="SpeakOpening"/> and spoken after it.
+        /// </summary>
+        /// <param name="buildMessage">Returns an empty text when the bubble is no longer there.</param>
+        internal void SpeakBubble(Func<string> buildMessage, SpeechPriority priority)
+        {
+            if (CanSpeakGameEvent())
+            {
+                Speech.Enqueue(buildMessage(), priority);
+                return;
+            }
+            if (_missedBubbles.Count == MaxMissedBubbles) _missedBubbles.RemoveAt(0);
+            _missedBubbles.Add(buildMessage);
+        }
+
+        private bool IsMissedOpeningFor(ScreenId screen)
+        {
+            return _missedOpening != null && screen == _missedOpeningScreen;
+        }
+
+        private void SpeakMissedOpening(ScreenId current)
+        {
+            if ((_missedOpening == null && _missedBubbles.Count == 0)
+                || IsAnyModOverlayOpen
+                || Time.unscaledTime < _missedOpeningReadyAt
+                || current == ScreenId.Unknown
+                || current == ScreenId.SceneTransition
+                || current == ScreenId.MenuTransition
+                || current == ScreenId.GameplayActionSequence)
+            {
+                return;
+            }
+
+            Func<string>? buildMessage = _missedOpening;
+            bool stillOpen = IsMissedOpeningFor(current);
+            _missedOpening = null;
+            if (stillOpen && buildMessage != null)
+            {
+                Speech.Enqueue(buildMessage(), SpeechPriority.Queued);
+            }
+
+            var bubbles = _missedBubbles.ToArray();
+            _missedBubbles.Clear();
+            foreach (Func<string> buildBubble in bubbles)
+            {
+                string text = buildBubble();
+                if (text.Length > 0) Speech.Enqueue(text, SpeechPriority.Queued);
+            }
+        }
+
         private void Awake()
         {
             Instance = this;
@@ -112,6 +191,7 @@ namespace MilkiDeliveryAccess.Demo
 
             // 1. Bind & load all 46 ModSettingsData entries from BepInEx config
             _configStore = new ModConfigStore(Config);
+            _configStore.WriteFailed += OnSettingsWriteFailed;
             Settings = _configStore.Load();
 
             string pluginDir = Path.GetDirectoryName(Info.Location) ?? AppDomain.CurrentDomain.BaseDirectory;
@@ -244,6 +324,8 @@ namespace MilkiDeliveryAccess.Demo
                 Speech.LanguageCode = newCode;
             }
             FocusManager?.OnLanguageChanged();
+            _fsi?.OnLanguageChanged();
+            if (_worldNav != null) _worldScanner?.OnLanguageChanged(_worldNav);
             LogDebug($"LanguageChanged -> '{newCode}'");
         }
 
@@ -255,6 +337,11 @@ namespace MilkiDeliveryAccess.Demo
             }
 
             ScreenId underlying = _screenDetector.Detect(false, false, false);
+            if (IsMissedOpeningFor(underlying))
+            {
+                // The whole text, with the focused button, is spoken next.
+                announce = false;
+            }
             if (underlying == ScreenId.FarmCow && ScreenDetector.IsFarmResultsOpen)
             {
                 _fsi?.RestoreFarmResultsAfterOverlayClose(announce);
@@ -275,6 +362,28 @@ namespace MilkiDeliveryAccess.Demo
                 return;
             }
             FocusManager?.RestoreAfterOverlayClose(savedSelection, underlying, announce);
+        }
+
+        private bool _settingsWriteFailureSpoken;
+        private bool _settingsWriteFailurePending;
+        private int _settingsWriteFailureFrame;
+
+        private void OnSettingsWriteFailed()
+        {
+            if (_settingsWriteFailureSpoken) return;
+            _settingsWriteFailurePending = true;
+            _settingsWriteFailureFrame = Time.frameCount;
+        }
+
+        /// <summary>
+        /// Speaks the notice a frame later, after the changed setting itself, which interrupts anything already queued.
+        /// </summary>
+        private void SpeakPendingSettingsWriteFailure()
+        {
+            if (!_settingsWriteFailurePending || !_announcedWelcome || Time.frameCount <= _settingsWriteFailureFrame) return;
+            _settingsWriteFailurePending = false;
+            _settingsWriteFailureSpoken = true;
+            Speech?.Enqueue(Loc.T("settings.not_saved"), SpeechPriority.Queued);
         }
 
         private void OnSettingsChangedFromMenu(ModSettingsData settings, string? changedId, string? changedValue)
@@ -321,6 +430,7 @@ namespace MilkiDeliveryAccess.Demo
             ScreenDetector.IsSaveResetOpen = false;
             ScreenDetector.IsFarmResultsOpen = false;
             ScreenDetector.IsFarmResultsClosing = false;
+            _missedOpening = null;
             RunSubsystem("ModSettings", () => _modSettings?.Close(announce: false));
             RunSubsystem("HelpBrowser", () => _helpBrowser?.CloseIfOpen(announce: false));
             RunSubsystem("WorldScanner", () => _worldScanner?.Close(announce: false));
@@ -349,11 +459,21 @@ namespace MilkiDeliveryAccess.Demo
             _appliedAutoClickPref = false;
             _lastScreen = ScreenId.Unknown;
 
-            // Probe for a dedicated screen reader (e.g. Windows Narrator UIA) as early as possible
+            // Probe for a dedicated screen reader as early as possible
             // before scene Start() / TEMP_LettersManager speaks on a fallback engine.
             Speech?.RefreshBackend(onlyIfUnavailableOrFallback: true);
 
             StartCoroutine(RefreshAfterSceneLoad());
+        }
+
+        /// <summary>
+        /// Remembers the player's own choice in the game's settings, so the mod does not switch the option back on later.
+        /// </summary>
+        internal void RememberAutoClickChoice(bool enabled)
+        {
+            if (Settings.AutoEnableAutoClickAnimals == enabled) return;
+            Settings.AutoEnableAutoClickAnimals = enabled;
+            _configStore.Save(Settings);
         }
 
         internal void EnsureWelcomeAnnounced()
@@ -364,7 +484,7 @@ namespace MilkiDeliveryAccess.Demo
             }
 
             _announcedWelcome = true;
-            // Upgrade fallback engine before queuing welcome so NVDA/Narrator speaks mod.loaded FIRST,
+            // Upgrade fallback engine before queuing welcome so the screen reader speaks mod.loaded FIRST,
             // ahead of either the Demo welcome notice (when enabled) or Main Menu (when Demo notice is disabled).
             Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
             Speech.Enqueue(Loc.T("mod.loaded"), SpeechPriority.Queued);
@@ -381,11 +501,11 @@ namespace MilkiDeliveryAccess.Demo
 
         private IEnumerator RefreshAfterSceneLoad()
         {
-            // Wait two frames so the Unity window & scene managers are live (enables Windows Narrator UIA)
+            // Wait two frames so the Unity window & scene managers are live (UIA needs the window)
             yield return null;
             yield return null;
 
-            // CRITICAL FIX: Never stop/recreate an already-working dedicated screen reader (like NVDA/JAWS/Narrator)!
+            // CRITICAL FIX: Never stop/recreate an already-working dedicated screen reader (like NVDA/JAWS)!
             // Only probe if backend is unavailable or on a fallback engine (OneCore/SAPI).
             Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
 
@@ -413,6 +533,7 @@ namespace MilkiDeliveryAccess.Demo
         private void OnApplicationFocus(bool hasFocus)
         {
             _input?.OnFocusChanged(hasFocus);
+            _steamOverlay?.OnFocusChanged();
 
             if (!hasFocus)
             {
@@ -423,6 +544,8 @@ namespace MilkiDeliveryAccess.Demo
             }
             else
             {
+                _missedOpeningReadyAt = Time.unscaledTime + MissedOpeningFocusDelaySeconds;
+
                 // Upgrade fallback speech engine to UIA/NVDA as soon as Unity's HWND gains focus
                 // so the very first spoken popup never starts on OneCore and gets cut off later.
                 Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
@@ -512,16 +635,45 @@ namespace MilkiDeliveryAccess.Demo
             Speech.EndEmissionHold(Loc?.CurrentLanguage);
         }
 
+        private Vector2 _lastPointerPosition;
+        private float _lastPointerMoveTime = -10f;
+
+        /// <summary>
+        /// True when the player is moving the mouse, as opposed to it resting wherever it was left.
+        /// </summary>
+        internal bool PointerMovedRecently()
+        {
+            Vector2 position = CursorManager.CursorPosition;
+            if (position != _lastPointerPosition)
+            {
+                _lastPointerPosition = position;
+                _lastPointerMoveTime = Time.unscaledTime;
+            }
+            return Time.unscaledTime - _lastPointerMoveTime < 1f;
+        }
+
+        private const int ScreenReaderProbeIntervalMs = 5000;
+        private float _nextScreenReaderProbeAt;
+
         private void LateUpdate()
         {
             try
             {
+                PointerMovedRecently();
                 UpdateShiftTabSpeechHold();
+                SpeakPendingSettingsWriteFailure();
 
                 // If queued speech is about to flush on a fallback engine (e.g. OneCore at startup),
                 // upgrade to UIA/screen reader BEFORE flushing so the utterance is never cut off mid-speech.
-                if (Speech != null && Speech.PendingQueueCount > 0 && !Speech.IsScreenReaderBackend)
+                // Menu speech interrupts and never waits in the queue, so also look again every few seconds while the
+                // mod is speaking. That finds a screen reader that was restarted during the game. UIA counts as a screen
+                // reader, but NVDA or JAWS may only have been starting when it was chosen.
+                if (Speech != null && (!Speech.IsScreenReaderBackend || Speech.IsGeneralScreenReaderRoute)
+                    && ((Speech.PendingQueueCount > 0 && !Speech.IsScreenReaderBackend)
+                        || (Time.unscaledTime >= _nextScreenReaderProbeAt
+                            && Speech.GetRecentDispatchedText(ScreenReaderProbeIntervalMs) != null)))
                 {
+                    _nextScreenReaderProbeAt = Time.unscaledTime + ScreenReaderProbeIntervalMs / 1000f;
                     Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
                 }
 
@@ -542,6 +694,10 @@ namespace MilkiDeliveryAccess.Demo
         {
             // Monitor Steam Overlay state and low-level Shift+Tab / F8 hook before focus gate
             // because Steam Overlay keeps Application.isFocused == true while stealing Unity keyboard input.
+            _input.ReadReleasesBeforeOverlay(out bool tabReleasedNow, out bool shiftReleasedNow);
+            if (tabReleasedNow) _steamOverlay.NotifyUnityTabReleased();
+            if (shiftReleasedNow) _steamOverlay.NotifyUnityShiftReleased();
+
             _steamOverlay.Update(
                 Settings.EnableShiftTabNavigation,
                 out bool steamOverlayOpened,
@@ -583,11 +739,17 @@ namespace MilkiDeliveryAccess.Demo
                 _input.DiscardPendingDeviceNotices();
                 Logger.LogInfo("Steam Overlay opened — paused mod input and beacon.");
                 Speech.Enqueue(Loc.T("mod.steam_overlay.opened"), SpeechPriority.High);
+                _overlayClosingByF8 = false;
             }
             else if (steamOverlayClosed)
             {
                 ReleaseShiftTabSpeechHold(notifyNoOverlayIfPreHold: false);
                 _input.OnFocusChanged(true);
+                if (_overlayClosingByF8)
+                {
+                    _input.OnOverlayClosedByF8();
+                }
+                _overlayClosingByF8 = false;
                 Speech.RefreshBackend(onlyIfUnavailableOrFallback: true);
                 if (EventSystem.current != null)
                 {
@@ -607,7 +769,7 @@ namespace MilkiDeliveryAccess.Demo
             }
             else if (steamOverlaySilentRecovered)
             {
-                _input.OnSilentOverlayDismissed();
+                _input.OnSilentOverlayDismissed(_steamOverlay.TabReleasedWhileOpen);
                 if (EventSystem.current != null)
                 {
                     EventSystem.current.sendNavigationEvents = false;
@@ -628,6 +790,7 @@ namespace MilkiDeliveryAccess.Demo
                 Logger.LogInfo("Closing Steam Overlay via F8 shortcut.");
                 Speech.Enqueue(Loc.T("mod.steam_overlay.closing"), SpeechPriority.High);
                 _steamOverlay.TriggerCloseOverlayAsync();
+                _overlayClosingByF8 = true;
             }
 
             UpdateShiftTabSpeechHold();
@@ -678,21 +841,27 @@ namespace MilkiDeliveryAccess.Demo
                 // Ignore if PlayerPrefsController layout changes in a future build
             }
 
+            _input.AcceptUnityTab ??= _steamOverlay.AcceptUnityTab;
             _input.Poll(
                 Settings.EnableShiftTabNavigation,
                 lowLevelShiftTab,
                 _steamOverlay.ShouldSuppressCancel,
                 _steamOverlay.IsShiftPhysicallyHeld,
-                lowLevelForwardTab);
+                lowLevelForwardTab,
+                Settings.FirstLetterNavigation);
 
-            if (_input.CloseOverlayF8)
+            if (_input.UnityReceivedF8)
             {
                 _steamOverlay.NotifyUnityObservedF8();
+            }
+            if (_input.F8ReleasedAfterOverlayClose)
+            {
+                _steamOverlay.NotifyF8ReleasedAfterClose();
             }
             _steamOverlay.NotifyUnityShiftState(_input.ShiftHeld);
             if (_input.ShiftTab && !lowLevelShiftTab)
             {
-                _steamOverlay.NotifyUnityShiftTab();
+                _steamOverlay.NotifyUnityShiftTab(_input.IsUnityTabDown);
                 if (_steamOverlay.ShouldPreHoldShiftTabSpeech)
                 {
                     _preOverlayHoldActive = true;
@@ -706,6 +875,10 @@ namespace MilkiDeliveryAccess.Demo
             else if (_preOverlayHoldActive && !_speechHoldForAutoDismiss && _input.HasNonShiftTabInputThisFrame)
             {
                 ReleaseShiftTabSpeechHold(notifyNoOverlayIfPreHold: false);
+            }
+            if (_input.TabReleased)
+            {
+                _steamOverlay.NotifyUnityTabReleased();
             }
 
             // Announce controller plug/unplug events (InputSystem.onDeviceChange) cleanly on the Unity main thread
@@ -797,6 +970,11 @@ namespace MilkiDeliveryAccess.Demo
                     });
                     return;
                 }
+                if (!IsAnyModOverlayOpen)
+                {
+                    Speech.Enqueue(Loc.T("scanner.only_stopped"), SpeechPriority.Interrupt);
+                    return;
+                }
             }
 
             // 3a. Controller Start opens Pause Menu during gameplay (and resumes from Pause Menu via FocusManager)
@@ -841,6 +1019,7 @@ namespace MilkiDeliveryAccess.Demo
                 _lastScreen = currentScreen;
                 OnScreenTransition(prev, currentScreen);
             }
+            SpeakMissedOpening(currentScreen);
 
             // 5b. Gameplay-only categorized message buffer review (, / . / [ / ] + Shift + Controller Right Stick)
             if (MessageBuffer != null && RunSubsystem("MessageBuffer", () => MessageBuffer.HandleInput(_input, currentScreen), false))
@@ -911,7 +1090,7 @@ namespace MilkiDeliveryAccess.Demo
 
             // Always reset type-ahead buffers AND discard opening-hotkey text bleed
             // whenever the active screen changes (e.g. pressing I, M, Q, G, or E).
-            _input?.DiscardTypedText(swallowNextNativeFrame: true);
+            _input?.DiscardTypedText(swallowNextNativeFrame: true, screenChanged: true);
             FocusManager?.ResetFirstLetter();
             _menuCtrl?.ResetFirstLetter();
 
@@ -1146,15 +1325,15 @@ namespace MilkiDeliveryAccess.Demo
             _input?.DiscardTypedText(swallowNextNativeFrame);
         }
 
-        internal void SetupFarmResults(IReadOnlyList<string> lines, string summaryAnnouncement, bool announceOpen = true)
+        internal void SetupFarmResults(IReadOnlyList<string> lines, Func<string> buildSummary)
         {
             if (_fsi != null)
             {
-                _fsi.SetupFarmResults(lines, summaryAnnouncement, announceOpen);
+                _fsi.SetupFarmResults(lines, buildSummary);
             }
-            else if (announceOpen && !string.IsNullOrEmpty(summaryAnnouncement))
+            else
             {
-                Speech?.Enqueue(summaryAnnouncement, SpeechPriority.Queued);
+                SpeakOpening(ScreenId.FarmCow, buildSummary);
             }
         }
 
@@ -1239,7 +1418,7 @@ namespace MilkiDeliveryAccess.Demo
         {
             try
             {
-                var inputsMgr = GameReflection.GetMultiSceneSingleton<InputsManager>();
+                var inputsMgr = GameReflection.GetSingleton<InputsManager>();
                 if (inputsMgr != null)
                 {
                     var playerInput = GameReflection.GetField<UnityEngine.InputSystem.PlayerInput>(GameReflection.Inputs_PlayerInput, inputsMgr);

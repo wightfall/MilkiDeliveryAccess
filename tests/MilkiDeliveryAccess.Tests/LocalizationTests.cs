@@ -13,7 +13,7 @@ namespace MilkiDeliveryAccess.Tests
 {
     public sealed class LocalizationTests
     {
-        private const int ExpectedModKeyCount = 737;
+        private const int ExpectedModKeyCount = 766;
         private const int ExpectedGameThKeyCount = 944;
 
         private static readonly Regex FormatPlaceholderRegex = new Regex(@"\{(\d+)(?:[^}]*)\}", RegexOptions.Compiled);
@@ -42,12 +42,11 @@ namespace MilkiDeliveryAccess.Tests
                 dir = Directory.GetParent(dir!)?.FullName;
             }
 
-            const string explicitLocales = @"c:\Users\User\MDAccess-work\MilkiDeliveryAccess\locales";
-            return File.Exists(Path.Combine(explicitLocales, "game_th.txt")) ? explicitLocales : null;
+            return null;
         }
 
         [Fact]
-        public void EmbeddedModLocales_EnAndTh_Have538IdenticalKeysMatchingPlaceholdersAndCleanPunctuation()
+        public void EmbeddedModLocales_EnAndTh_HaveIdenticalKeysMatchingPlaceholdersAndCleanPunctuation()
         {
             var en = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_en.txt");
             var th = LoadEmbeddedCatalog("MilkiDeliveryAccess.Core.Resources.mod_th.txt");
@@ -337,8 +336,12 @@ namespace MilkiDeliveryAccess.Tests
             Assert.Equal("12.5 เมตร", loc.TranslateGameText("12.5 m"));
             Assert.Equal("จำนวน 10", loc.TranslateGameText("x10"));
             Assert.Equal("3 จาก 5", loc.TranslateGameText("3 / 5"));
-            Assert.Equal("8:30 น. เช้า", loc.TranslateGameText("8:30 AM"));
-            Assert.Equal("2:15 น. บ่าย", loc.TranslateGameText("2:15 PM"));
+            Assert.Equal("8:30 น.", loc.TranslateGameText("8:30 AM"));
+            Assert.Equal("14:15 น.", loc.TranslateGameText("2:15 PM"));
+            Assert.Equal("20:00 น.", loc.TranslateGameText("8:00 PM"));
+            Assert.Equal("12:00 น.", loc.TranslateGameText("12:00 PM"));
+            Assert.Equal("0:00 น.", loc.TranslateGameText("0:00 AM"));
+            Assert.Equal("0:00 น.", loc.TranslateGameText("12:00 AM"));
             Assert.Equal("บันทึกล่าสุด: 5 นาทีที่แล้ว", loc.TranslateGameText("Last save: 5 minutes ago"));
             Assert.Equal("บันทึกล่าสุด: 5 นาทีที่แล้ว", loc.TranslateGameText("Last save: 5 minutes ago."));
             Assert.Equal("บันทึกล่าสุด: 10 วินาทีที่แล้ว", loc.TranslateGameText("Last save: 10 seconds ago"));

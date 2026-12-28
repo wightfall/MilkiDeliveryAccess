@@ -10,6 +10,7 @@ using MilkiDeliveryAccess.Core.Text;
 using MilkiDeliveryAccess.Demo.Audio;
 using MilkiDeliveryAccess.Demo.Config;
 using MilkiDeliveryAccess.Demo.Input;
+using MilkiDeliveryAccess.Demo.Patches;
 using MilkiDeliveryAccess.Demo.Reflection;
 using TMPro;
 using UnityEngine;
@@ -112,7 +113,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _farmResultsNav.Clear();
         }
 
-        public void SetupFarmResults(IReadOnlyList<string> lines, string summaryAnnouncement, bool announceOpen = true)
+        public void SetupFarmResults(IReadOnlyList<string> lines, Func<string> buildSummary)
         {
             var results = (Singleton<UIManager>.HasInstance && UIManager.FarmCow != null)
                 ? GameReflection.GetField<FarmPanelResults>(GameReflection.FarmCowUI_Results, UIManager.FarmCow)
@@ -124,17 +125,26 @@ namespace MilkiDeliveryAccess.Demo.Systems
             _farmResultsNav.Configure(lines, buttonItems, _loc.CurrentLanguage, initialButtonIndex: 0);
             SyncFarmResultsEventSystem(liveButtons);
 
-            if (!announceOpen) return;
+            MilkiDeliveryAccessPlugin.Instance?.SpeakOpening(
+                ScreenId.FarmCow,
+                () => _loc.JoinSentences(buildSummary(), _farmResultsNav.FormatCurrentAnnouncement(_loc)));
+        }
 
-            if (!string.IsNullOrEmpty(summaryAnnouncement))
-            {
-                _speech.Enqueue(summaryAnnouncement, SpeechPriority.Queued);
-            }
-            string btnSpeech = _farmResultsNav.FormatCurrentAnnouncement(_loc);
-            if (!string.IsNullOrEmpty(btnSpeech))
-            {
-                _speech.Enqueue(btnSpeech, SpeechPriority.Queued);
-            }
+        public void OnLanguageChanged()
+        {
+            // The results text is set up once when the panel opens. The button follows the language by itself.
+            if (!ScreenDetector.IsFarmResultsOpen || ScreenDetector.IsFarmResultsClosing || !_farmResultsNav.HasContent) return;
+
+            var results = (Singleton<UIManager>.HasInstance && UIManager.FarmCow != null)
+                ? GameReflection.GetField<FarmPanelResults>(GameReflection.FarmCowUI_Results, UIManager.FarmCow)
+                : null;
+            var liveButtons = GetFarmResultsButtons(results);
+            _farmResultsNav.Configure(
+                DialogueAndPopupPatches.BuildFarmResultLines(_loc, out _),
+                BuildFarmResultsButtonItems(liveButtons),
+                _loc.CurrentLanguage,
+                keepFocus: true);
+            SyncFarmResultsEventSystem(liveButtons);
         }
 
         public void RestoreFarmResultsAfterOverlayClose(bool announce)
@@ -2121,7 +2131,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                     case EResourceChangeType.Money:
                     {
                         string moneyStr = _loc.T("mod.ui.cost_money", c.Amount);
-                        if (includeOwned && !EffectsHelper.IsCostPossible(c))
+                        if (includeOwned && (!_settings.ConciseSpeech || !EffectsHelper.IsCostPossible(c)))
                         {
                             moneyStr = $"{moneyStr} ({_loc.T("mod.ui.have_amount", PlayerData.Money)})";
                         }
@@ -2144,7 +2154,7 @@ namespace MilkiDeliveryAccess.Demo.Systems
                         var itemObj = Database.Items.GetItemDataObject(c.ItemId);
                         string itemName = itemObj != null ? _loc.TranslateGameText(itemObj.DisplayName) : c.ItemId.ToString();
                         string itemStr = _loc.T("mod.ui.cost_item", c.Amount, itemName);
-                        if (includeOwned && PlayerData.Inventory != null && !EffectsHelper.IsCostPossible(c))
+                        if (includeOwned && PlayerData.Inventory != null && (!_settings.ConciseSpeech || !EffectsHelper.IsCostPossible(c)))
                         {
                             int owned = PlayerData.Inventory.HasInventoryItem(c.ItemId, 1)
                                 ? PlayerData.Inventory.GetInventoryItem(c.ItemId).Amount

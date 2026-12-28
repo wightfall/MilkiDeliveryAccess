@@ -25,6 +25,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
         private const float AutosaveThrottleSeconds = 2f;
 
         private static bool _announcedSpeedTuto;
+        private static int _newDayFrame = -1;
         private static bool _hasEnteredGameplay;
         private static float _lastAutosaveAnnouncedTime = -10f;
 
@@ -113,7 +114,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "ActionsManager_CancelAction", "ActionsManager", "CancelAction", self, prefixMethodName: nameof(ActionsManager_CancelAction_Prefix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "RoadEventsManager_SpawnRandomAnimal", "RoadEventsManager", "SpawnRandomAnimal", self, postfixMethodName: nameof(RoadEventsManager_SpawnRandomAnimal_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "DayNightManager_ChangeDayState", "DayNightManager", "ChangeDayState", self, prefixMethodName: nameof(DayNightManager_ChangeDayState_Prefix), postfixMethodName: nameof(DayNightManager_ChangeDayState_Postfix));
-            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "DayNightManager_StartNewDay", "DayNightManager", "StartNewDay", self, postfixMethodName: nameof(DayNightManager_StartNewDay_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "DayNightManager_StartNewDay", "DayNightManager", "StartNewDay", self, prefixMethodName: nameof(DayNightManager_StartNewDay_Prefix), postfixMethodName: nameof(DayNightManager_StartNewDay_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "PlayerData_ChangeEnergy", "PlayerData", "ChangeEnergy", self, prefixMethodName: nameof(PlayerData_ChangeEnergy_Prefix), postfixMethodName: nameof(PlayerData_ChangeEnergy_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Quest_StartQuest", "Quest", "StartQuest", self, prefixMethodName: nameof(Quest_StartOrStep_Prefix), postfixMethodName: nameof(Quest_StartQuest_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "Quest_ChangeStep", "Quest", "ChangeStep", self, prefixMethodName: nameof(Quest_StartOrStep_Prefix), postfixMethodName: nameof(Quest_ChangeStep_Postfix));
@@ -127,6 +128,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "ProgressData_UnblockPath", "ProgressData", "UnblockPath", self, postfixMethodName: nameof(ProgressData_UnblockPath_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "HUDMenuButtons_Refresh", "HUDMenuButtons", "Refresh", self, postfixMethodName: nameof(HUDMenuButtons_Refresh_Postfix));
             ResilientPatcher.ApplyHook(harmony, report, logger, Group, "FullScreenAnimationsManager_LaunchLoveGain", "FullScreenAnimationsManager", "LaunchLoveGain", self, postfixMethodName: nameof(FullScreenAnimationsManager_LaunchLoveGain_Postfix));
+            ResilientPatcher.ApplyHook(harmony, report, logger, Group, "MenuPanelSettings_OnToggleAutoClickAnimals", "MenuPanelSettings", "OnToggleAutoClickAnimals", self, postfixMethodName: nameof(MenuPanelSettings_OnToggleAutoClickAnimals_Postfix));
         }
 
         private static void SaveManager_SyncSettingsSaveData_Postfix()
@@ -213,9 +215,9 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 if (plugin == null || !plugin.CanSpeakGameEvent()) return;
 
                 var bubble = GameReflection.GetField<GameObject>(GameReflection.SpeedButtons_TutoBubble, __instance);
-                if (bubble == null || !bubble.activeSelf) return;
+                // The bubble is switched on at a stop too, but its parent only shows during a trip.
+                if (bubble == null || !bubble.activeInHierarchy || TripManager.State != ETripState.Traveling) return;
 
-                _announcedSpeedTuto = true;
                 var tmps = bubble.GetComponentsInChildren<TMP_Text>(includeInactive: false);
                 var parts = new List<string>(tmps.Length);
                 var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -230,6 +232,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
 
                 if (parts.Count > 0)
                 {
+                    _announcedSpeedTuto = true;
                     string msg = plugin.Loc.JoinSentences(parts.ToArray());
                     plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
                     plugin.RecordGameplayMessage(BufferCategory.Travel, msg);
@@ -311,11 +314,13 @@ namespace MilkiDeliveryAccess.Demo.Patches
             try
             {
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || !plugin.CanSpeakGameEvent()) return;
+                if (plugin == null) return;
+
+                string cueMsg = plugin.Loc.T(SettingsData.IsAutoClickAnimals ? "mod.animal_passing_auto" : "mod.animal_passing");
+                plugin.RecordGameplayMessage(BufferCategory.Travel, cueMsg);
+                if (!plugin.CanSpeakGameEvent()) return;
 
                 plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing, pan: 0.6f);
-                string cueMsg = plugin.Loc.T("key.catch_animal.desc");
-                plugin.RecordGameplayMessage(BufferCategory.Travel, cueMsg);
                 if (!SettingsData.IsAutoClickAnimals && plugin.Settings.AutoAnnouncePassingObjects)
                 {
                     // When spawned during ConfirmDestination() while MapUI is still closing, defer briefly
@@ -363,7 +368,10 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 string time = plugin.Loc.TranslateGameText($"{PlayerData.GetDisplayedTimeOfDay()} {PlayerData.GetDisplayedAmPm().ToUpperInvariant()}");
                 string msg = $"{phase}, {time}";
                 plugin.RecordGameplayMessage(BufferCategory.TimeAndStatus, msg);
-                if (plugin.CanSpeakGameEvent())
+
+                // On waking and on loading a save, the location announcement that follows already says the phase and time.
+                bool spokenWithLocation = Time.frameCount == _newDayFrame || TripManager.State == ETripState.None;
+                if (!spokenWithLocation && plugin.CanSpeakGameEvent())
                 {
                     plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
                 }
@@ -372,6 +380,11 @@ namespace MilkiDeliveryAccess.Demo.Patches
             {
                 ResilientPatcher.LogPatchError("DayNightManager.ChangeDayState", ex);
             }
+        }
+
+        private static void DayNightManager_StartNewDay_Prefix()
+        {
+            _newDayFrame = Time.frameCount;
         }
 
         private static void DayNightManager_StartNewDay_Postfix()
@@ -383,7 +396,12 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 if (SceneTransitionManager.CurrentScene != SceneTransitionManager.SCENE_GAME_MAIN) return;
                 if (PlayerData.Day <= 0) return;
 
-                plugin.RecordGameplayMessage(BufferCategory.TimeAndStatus, plugin.Loc.T("pattern.day", PlayerData.Day));
+                string day = plugin.Loc.T("pattern.day", PlayerData.Day);
+                plugin.RecordGameplayMessage(BufferCategory.TimeAndStatus, day);
+                if (plugin.CanSpeakGameEvent())
+                {
+                    plugin.Speech.Enqueue(day, SpeechPriority.Queued);
+                }
             }
             catch (Exception ex)
             {
@@ -414,10 +432,13 @@ namespace MilkiDeliveryAccess.Demo.Patches
 
                 if (__state > 0 && PlayerData.Energy <= 0)
                 {
-                    if (plugin.Settings.AnnounceVisualCues && plugin.CanSpeakGameEvent())
+                    if (plugin.Settings.AnnounceVisualCues)
                     {
                         string slowMsg = plugin.Loc.T("mod.visual.low_energy_slow");
-                        plugin.Speech.Enqueue(slowMsg, SpeechPriority.Queued);
+                        if (plugin.CanSpeakGameEvent())
+                        {
+                            plugin.Speech.Enqueue(slowMsg, SpeechPriority.Queued);
+                        }
                         plugin.RecordGameplayMessage(BufferCategory.TimeAndStatus, slowMsg);
                     }
                     else
@@ -521,17 +542,21 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 }
 
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || __instance == null || !plugin.CanSpeakGameEvent()) return;
+                if (plugin == null || __instance == null) return;
 
-                plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing);
+                bool canSpeak = plugin.CanSpeakGameEvent();
                 string msg = plugin.Loc.T("mod.ui.quest_completed", plugin.Loc.TranslateGameText(__instance.DisplayedName));
-                plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                if (canSpeak)
+                {
+                    plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing);
+                    plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                }
                 plugin.RecordGameplayMessage(BufferCategory.Quests, msg);
 
                 if (!string.IsNullOrEmpty(pendingReward) && plugin.Settings.AnnounceQuestRewards)
                 {
                     string rewardMsg = plugin.Loc.T("mod.quest.reward_received", pendingReward!);
-                    plugin.Speech.Enqueue(rewardMsg, SpeechPriority.Queued);
+                    if (canSpeak) plugin.Speech.Enqueue(rewardMsg, SpeechPriority.Queued);
                     plugin.RecordGameplayMessage(BufferCategory.Quests, rewardMsg);
                 }
             }
@@ -569,10 +594,13 @@ namespace MilkiDeliveryAccess.Demo.Patches
                     // Defer so Quest.CompleteQuest speaks "Quest completed" BEFORE "Quest reward received".
                     _pendingQuestRewards[__instance] = summary;
                 }
-                else if (plugin.CanSpeakGameEvent())
+                else
                 {
                     string rewardMsg = plugin.Loc.T("mod.quest.reward_received", summary);
-                    plugin.Speech.Enqueue(rewardMsg, SpeechPriority.Queued);
+                    if (plugin.CanSpeakGameEvent())
+                    {
+                        plugin.Speech.Enqueue(rewardMsg, SpeechPriority.Queued);
+                    }
                     plugin.RecordGameplayMessage(BufferCategory.Quests, rewardMsg);
                 }
             }
@@ -592,7 +620,7 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 }
 
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || !plugin.Settings.AnnounceResourceChanges || !plugin.CanSpeakGameEvent())
+                if (plugin == null || !plugin.Settings.AnnounceResourceChanges)
                 {
                     return;
                 }
@@ -648,7 +676,10 @@ namespace MilkiDeliveryAccess.Demo.Patches
 
                 if (!string.IsNullOrEmpty(msg))
                 {
-                    plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                    if (plugin.CanSpeakGameEvent())
+                    {
+                        plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                    }
                     plugin.RecordGameplayMessage(category, msg);
                 }
             }
@@ -698,14 +729,17 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 if (SceneTransitionManager.CurrentScene != SceneTransitionManager.SCENE_GAME_MAIN) return;
 
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || !plugin.Settings.AnnounceVisualCues || !plugin.CanSpeakGameEvent())
+                if (plugin == null || !plugin.Settings.AnnounceVisualCues)
                 {
                     return;
                 }
 
-                plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing);
                 string msg = plugin.Loc.T("mod.visual.tent_unlocked");
-                plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                if (plugin.CanSpeakGameEvent())
+                {
+                    plugin.Audio?.PlayModCue(ModAudioCue.NotificationPing);
+                    plugin.Speech.Enqueue(msg, SpeechPriority.Queued);
+                }
                 plugin.RecordGameplayMessage(BufferCategory.Quests, msg);
             }
             catch (Exception ex)
@@ -789,28 +823,43 @@ namespace MilkiDeliveryAccess.Demo.Patches
                 }
 
                 var plugin = MilkiDeliveryAccessPlugin.Instance;
-                if (plugin == null || !_hasEnteredGameplay || !plugin.Settings.AnnounceVisualCues || !plugin.CanSpeakGameEvent())
+                if (plugin == null || !_hasEnteredGameplay || !plugin.Settings.AnnounceVisualCues)
                 {
                     return;
                 }
 
+                bool canSpeak = plugin.CanSpeakGameEvent();
+
                 if (questBadgeAppeared && _suppressQuestBadgeDepth == 0)
                 {
                     string qMsg = plugin.Loc.T("mod.visual.new_quest_badge");
-                    plugin.Speech.Enqueue(qMsg, SpeechPriority.Queued);
+                    if (canSpeak) plugin.Speech.Enqueue(qMsg, SpeechPriority.Queued);
                     plugin.RecordGameplayMessage(BufferCategory.Quests, qMsg);
                 }
 
                 if (itemBadgeAppeared)
                 {
                     string iMsg = plugin.Loc.T("mod.visual.new_item_badge");
-                    plugin.Speech.Enqueue(iMsg, SpeechPriority.Queued);
+                    if (canSpeak) plugin.Speech.Enqueue(iMsg, SpeechPriority.Queued);
                     plugin.RecordGameplayMessage(BufferCategory.Deliveries, iMsg);
                 }
             }
             catch (Exception ex)
             {
                 ResilientPatcher.LogPatchError("HUDMenuButtons.Refresh", ex);
+            }
+        }
+
+        /// <summary>A mouse click on the toggle goes straight to the game, so the choice is remembered here.</summary>
+        private static void MenuPanelSettings_OnToggleAutoClickAnimals_Postfix(bool value)
+        {
+            try
+            {
+                MilkiDeliveryAccessPlugin.Instance?.RememberAutoClickChoice(value);
+            }
+            catch (Exception ex)
+            {
+                ResilientPatcher.LogPatchError("MenuPanelSettings.OnToggleAutoClickAnimals", ex);
             }
         }
 

@@ -14,6 +14,16 @@ namespace MilkiDeliveryAccess.Tests
             return loc;
         }
 
+        [Theory]
+        [InlineData(true, "Sleep until tomorrow, button")]
+        [InlineData(false, "Sleep until tomorrow.")]
+        public void ButtonLabelThatIsASentence_HasNoFullStopInTheMiddle(bool announceRoles, string expected)
+        {
+            var nav = new PopupLineAndButtonNavigator(announceRoles: announceRoles);
+            nav.Configure(new[] { "Day 1" }, new[] { new PopupButtonItem("Sleep until tomorrow.", isInteractable: true) }, "en", initialButtonIndex: 0);
+            Assert.Equal(expected, nav.FormatCurrentAnnouncement(CreateLoc("en")));
+        }
+
         [Fact]
         public void InteractionPopup_InitialFocusOnButton0_DownToNevermindActivatesButton1NotButton0_EnterOnTextLineRepeatsOnly()
         {
@@ -48,7 +58,7 @@ namespace MilkiDeliveryAccess.Tests
             Assert.True(downToCancel.Moved);
             Assert.True(downToCancel.IsOnButton);
             Assert.Equal(1, downToCancel.ButtonIndex);
-            Assert.Contains("Nevermind.", downToCancel.Announcement);
+            Assert.Contains("Nevermind, button", downToCancel.Announcement);
             Assert.Contains("2 of 2", downToCancel.Announcement);
 
             // CRITICAL BUG 1 REGRESSION CHECK: Pressing Enter on Nevermind returns ActivateButton(1), NEVER 0!
@@ -304,7 +314,7 @@ namespace MilkiDeliveryAccess.Tests
             Assert.DoesNotContain("1 of 2", btn0, StringComparison.Ordinal);
 
             var btn1 = navEn.MoveNext(en);
-            Assert.Equal("Nevermind., button", btn1.Announcement);
+            Assert.Equal("Nevermind, button", btn1.Announcement);
             Assert.DoesNotContain("2 of 2", btn1.Announcement, StringComparison.Ordinal);
 
             var line1 = navEn.First(en);
@@ -407,6 +417,40 @@ namespace MilkiDeliveryAccess.Tests
             Assert.False(topEdge.Moved);
             Assert.True(topEdge.HitBoundary);
             Assert.Equal(0, topEdge.TextLineIndex);
+        }
+
+        [Fact]
+        public void Configure_KeepFocus_StaysOnTheSameLineOrButton()
+        {
+            var en = new LocalizationManager(loadEmbeddedResources: true);
+            var nav = new PopupLineAndButtonNavigator();
+            var buttons = new[] { new PopupButtonItem("Go"), new PopupButtonItem("Stay") };
+            nav.Configure(new[] { "One.", "Two.", "Three." }, buttons);
+
+            // Nothing chosen yet: same as a normal opening.
+            Assert.Equal(0, nav.FocusedButtonIndex);
+
+            nav.CycleNextButton(en);
+            nav.Configure(new[] { "A.", "B.", "C." }, buttons, keepFocus: true);
+            Assert.Equal(1, nav.FocusedButtonIndex);
+
+            nav.First(en);
+            nav.MoveNext(en);
+            nav.Configure(new[] { "D.", "E.", "F." }, buttons, keepFocus: true);
+            Assert.Equal(1, nav.FocusedTextLineIndex);
+            Assert.Equal(PopupActivateKind.RepeatLine, nav.Activate(en).Kind);
+
+            // The other language may have fewer lines.
+            nav.Configure(new[] { "Only." }, buttons, keepFocus: true);
+            Assert.Equal(0, nav.FocusedTextLineIndex);
+
+            nav.Clear();
+            nav.Configure(new[] { "New." }, buttons, keepFocus: true);
+            Assert.Equal(0, nav.FocusedButtonIndex);
+
+            nav.First(en);
+            nav.Configure(new[] { "Next popup." }, buttons);
+            Assert.Equal(0, nav.FocusedButtonIndex);
         }
     }
 }
